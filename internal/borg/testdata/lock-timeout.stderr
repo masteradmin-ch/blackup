@@ -1,0 +1,1 @@
+{"type": "log_message", "message": "Failed to create/acquire the lock /home/u/.local/share/blackup/borg/abcd2345/lock.exclusive (timeout).", "levelname": "ERROR", "name": "borg.archiver", "msgid": "LockTimeout"}

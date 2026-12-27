@@ -1,0 +1,19 @@
+[Unit]
+Description=blackup - folder sync daemon
+Documentation=https://github.com/masteradmin-ch/blackup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/blackup daemon
+Restart=on-failure
+RestartSec=5
+# SIGTERM to blackup (which stops Syncthing cleanly), SIGKILL to leftovers after the timeout.
+# The daemon needs up to ~50 s: API 5 s, borg's checkpoint after SIGINT up to 35 s,
+# then Syncthing's own stop (10 s); 120 s leaves margin (checked by a unit test).
+KillMode=mixed
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

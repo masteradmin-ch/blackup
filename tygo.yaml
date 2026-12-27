@@ -1,0 +1,9 @@
+# TypeScript types for the GUI from the API's Go types (Phase-4 spec §4.4).
+# Run `make gen-ts`; never edit the output by hand.
+packages:
+  - path: "github.com/masteradmin-ch/blackup/internal/model"
+    output_path: "gui/src/lib/gen/model.ts"
+    exclude_files:
+      - "notes.go" # request-scoped helpers, not part of the wire format
+    type_mappings:
+      time.Time: "string /* RFC 3339 */"

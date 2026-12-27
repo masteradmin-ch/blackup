@@ -1,0 +1,2 @@
+{"type": "log_message", "message": "Remote: ssh: connect to host x port 23: Connection refused", "levelname": "WARNING", "name": "root"}
+{"type": "log_message", "message": "Connection closed by remote host. Is borg working on the server?", "levelname": "ERROR", "name": "borg.archiver", "msgid": "ConnectionClosedWithHint"}

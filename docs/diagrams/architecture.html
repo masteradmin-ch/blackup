@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>blackup architecture</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --border: #c7cdd6;
+    --border-strong: #8b95a5;
+    --text: #1f2430;
+    --muted: #5b6472;
+    --accent: #2f6fed;
+    --accent-bg: #eaf1fe;
+    --accent2: #1f8a5f;
+    --accent2-bg: #e8f7ef;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: var(--bg);
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--text);
+  }
+  .page {
+    width: 1200px;
+    padding: 32px 40px 40px;
+    background: var(--bg);
+  }
+  h1 {
+    font-size: 22px;
+    margin: 0 0 4px;
+    font-weight: 600;
+  }
+  p.sub {
+    margin: 0 0 28px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .machine {
+    border: 2px solid var(--border-strong);
+    border-radius: 14px;
+    background: #fcfdff;
+    padding: 22px 28px 26px;
+    position: relative;
+  }
+  .machine-label {
+    position: absolute;
+    top: -13px;
+    left: 24px;
+    background: var(--bg);
+    padding: 0 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+  }
+  .box {
+    border: 1.5px solid var(--border);
+    background: var(--card);
+    border-radius: 10px;
+    padding: 14px 18px;
+    text-align: center;
+    box-shadow: 0 1px 2px rgba(20,25,35,0.06);
+  }
+  .box h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .box p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
+  .box.cli { min-width: 150px; }
+  .box.daemon-outer {
+    border: 1.5px dashed var(--border-strong);
+    background: #fbfcfe;
+    padding: 16px 20px 18px;
+    min-width: 620px;
+  }
+  .daemon-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; }
+  .inner-row { display: flex; gap: 12px; justify-content: center; }
+  .box.inner {
+    background: var(--accent-bg);
+    border-color: #b7cdfb;
+    min-width: 150px;
+  }
+  .box.syncthing {
+    background: var(--accent2-bg);
+    border-color: #a8ddc3;
+    min-width: 170px;
+  }
+  .arrow-h {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 96px;
+  }
+  .arrow-h .line {
+    width: 100%;
+    height: 2px;
+    background: var(--border-strong);
+    position: relative;
+  }
+  .arrow-h .line::after {
+    content: "";
+    position: absolute;
+    right: -1px; top: -4px;
+    border-left: 8px solid var(--border-strong);
+    border-top: 5px solid transparent;
+    border-bottom: 5px solid transparent;
+  }
+  .arrow-h .label {
+    font-size: 10.5px;
+    color: var(--muted);
+    text-align: center;
+    margin-bottom: 4px;
+    max-width: 130px;
+    line-height: 1.3;
+  }
+  .vert-gap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin: 10px 0;
+  }
+  .vert-gap .line {
+    width: 2px;
+    height: 30px;
+    background: var(--border-strong);
+    position: relative;
+  }
+  .vert-gap .line::after {
+    content: "";
+    position: absolute;
+    bottom: -1px; left: -4px;
+    border-top: 8px solid var(--border-strong);
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+  }
+  .vert-gap .label {
+    font-size: 11px;
+    color: var(--muted);
+    margin: 3px 0;
+    text-align: center;
+    max-width: 480px;
+  }
+  .peers {
+    display: flex;
+    gap: 28px;
+    justify-content: center;
+    margin-top: 8px;
+  }
+  .peer {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 10px;
+    padding: 10px 22px;
+    background: #fcfdff;
+    font-size: 13px;
+    color: var(--muted);
+    text-align: center;
+  }
+  .peer strong { display: block; color: var(--text); font-size: 13.5px; margin-bottom: 2px; }
+  .legend {
+    margin-top: 22px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .clients { display: flex; flex-direction: column; gap: 14px; }
+  .box.client { width: 150px; padding: 12px 12px; }
+  .box.daemon-outer { min-width: 0; width: 568px; }
+  .inner-row + .inner-row { margin-top: 10px; }
+  .box.inner { min-width: 0; width: 166px; padding: 11px 10px; }
+  .box.inner.ops { background: #f3effc; border-color: #cfc2f2; }
+  .box.syncthing { min-width: 0; width: 140px; padding: 14px 10px; }
+  .arrow-h { min-width: 0; width: 108px; }
+  .arrow-h .label { max-width: 108px; }
+  .outside {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-top: 26px;
+  }
+  .ext {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: 10px;
+    padding: 10px 14px 12px;
+    background: #fcfdff;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .ext .via {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--accent);
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .ext strong { display: block; color: var(--text); font-size: 13.5px; margin-bottom: 3px; }
+  code { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 11px; }
+
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>blackup – architecture (one machine)</h1>
+  <p class="sub">CLI and GUI talk only to the local daemon. The daemon controls its own Syncthing instance, which moves the data to the other machines; backup, notifications and versions are parts of the same daemon.</p>
+
+  <div class="machine">
+    <div class="machine-label">ONE MACHINE</div>
+
+    <div class="row">
+      <div class="clients">
+        <div class="box client">
+          <h3>blackup CLI</h3>
+          <p>cobra commands,<br>text / --json</p>
+        </div>
+        <div class="box client">
+          <h3>blackup-gui</h3>
+          <p>Tauri 2 + Svelte 5,<br>tray + window,<br>can start the daemon</p>
+        </div>
+      </div>
+
+      <div class="arrow-h">
+        <div class="label">HTTP/JSON over the Unix socket <code>blackup.sock</code> (0600); GUI also <code>/v1/watch</code> (SSE)</div>
+        <div class="line"></div>
+      </div>
+
+      <div class="box daemon-outer">
+        <div class="daemon-title">blackup daemon</div>
+        <div class="inner-row">
+          <div class="box inner">
+            <h3>Join guard</h3>
+            <p>unknown devices,<br>join offers</p>
+          </div>
+          <div class="box inner">
+            <h3>pool.Manager</h3>
+            <p>tick: state transitions,<br>reconciler</p>
+          </div>
+          <div class="box inner">
+            <h3>Ledger / store</h3>
+            <p>device logs,<br>local state</p>
+          </div>
+        </div>
+        <div class="inner-row">
+          <div class="box inner ops">
+            <h3>Backup</h3>
+            <p>borg slot: create,<br>prune, compact, index</p>
+          </div>
+          <div class="box inner ops">
+            <h3>Notify</h3>
+            <p>alarms, outbox,<br>disk / "not seen" checks</p>
+          </div>
+          <div class="box inner ops">
+            <h3>Versions / remote</h3>
+            <p>versions, restore,<br>hub requests</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="arrow-h">
+        <div class="label">REST over the Unix socket <code>gui.sock</code> (0600), new API key per start</div>
+        <div class="line"></div>
+      </div>
+
+      <div class="box syncthing">
+        <h3>Syncthing</h3>
+        <p>child process,<br>own home</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="outside">
+    <div class="ext">
+      <div class="via">from Syncthing</div>
+      <strong>Other machines</strong>
+      own daemon + own Syncthing; Syncthing protocol (TLS, P2P, discovery / relay fallback)
+    </div>
+    <div class="ext">
+      <div class="via">from Backup</div>
+      <strong>borg repository</strong>
+      borg as a child process; local folder or <code>ssh://</code> target (e.g. a Storage Box)
+    </div>
+    <div class="ext">
+      <div class="via">from Notify</div>
+      <strong>Notification channels</strong>
+      ntfy and Uptime Kuma (HTTPS), mail (SMTP)
+    </div>
+    <div class="ext">
+      <div class="via">from Versions / remote (clients)</div>
+      <strong>Hub</strong>
+      ssh with a forced command: <code>blackup remote-serve</code> answers versions, restore, alarms and backup settings
+    </div>
+  </div>
+
+  <div class="legend">blackup is the only writer of its Syncthing instance: the reconciler brings devices, folders and shares idempotently to the desired state computed from the store and the ledgers. Backup, notify and remote requests run only where they are set up (<code>backup init</code>, channels, <code>backup remote set</code>); in the code there is no hub special case.</div>
+</div>
+</body>
+</html>

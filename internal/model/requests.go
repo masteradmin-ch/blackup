@@ -1,0 +1,126 @@
+package model
+
+import "time"
+
+// Request and small answer bodies of the local API. They used to be private
+// to internal/api; they live here so that the GUI's TypeScript types are
+// generated from them (Phase-4 spec §4.4). JSON names are unchanged.
+
+type CreatePoolRequest struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+type JoinRequest struct {
+	Code string `json:"code"`
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+type RemoveMemberRequest struct {
+	Device string `json:"device"`
+}
+
+type DeviceNameRequest struct {
+	Name string `json:"name"`
+}
+
+type DeviceAddressesRequest struct {
+	Addresses []string `json:"addresses"`
+}
+
+// IgnorePatterns is both the request and the answer of the ignore routes.
+type IgnorePatterns struct {
+	Patterns []string `json:"patterns"`
+}
+
+type InviteView struct {
+	Code string `json:"code"`
+}
+
+// ConflictSide is what is known about one side of a conflict (from a stat).
+type ConflictSide struct {
+	Exists bool      `json:"exists"`
+	Size   int64     `json:"size"`
+	MTime  time.Time `json:"mtime"`
+}
+
+// ConflictItem describes one conflict copy and the file it conflicts with.
+type ConflictItem struct {
+	Path        string       `json:"path"` // the copy, relative, slash-separated
+	CurrentPath string       `json:"current_path"`
+	Origin      string       `json:"origin"` // device name or short ID
+	Copy        ConflictSide `json:"copy"`
+	Current     ConflictSide `json:"current"`
+	Regular     bool         `json:"regular"` // the copy is a regular file
+}
+
+// ConflictsView lists conflict copies. Files is kept for older clients.
+type ConflictsView struct {
+	Files []string       `json:"files"`
+	Items []ConflictItem `json:"items"`
+}
+
+// DiffLine is one line of a unified diff. Op is " ", "+", "-", "@" or "\\"
+// (a single backslash); a "@" line carries the hunk header ("@@ -l,n +l,n @@")
+// as Text, a "\\" line the marker " No newline at end of file" that follows
+// the line it concerns.
+type DiffLine struct {
+	Op   string `json:"op"`
+	Text string `json:"text"`
+}
+
+// ConflictDiffView is the answer for one conflict: Text is false when the
+// sides are binary or too big to diff (Lines is then empty); TooLarge then
+// tells that a side is bigger than the text limit or has too many lines.
+type ConflictDiffView struct {
+	Item     ConflictItem `json:"item"`
+	Text     bool         `json:"text"`
+	TooLarge bool         `json:"too_large,omitempty"`
+	Lines    []DiffLine   `json:"lines"`
+}
+
+// ResolveExpect is what the caller saw of both sides of a copy (from the
+// listing); resolve skips the copy as "changed" if either side differs.
+type ResolveExpect struct {
+	Copy    ConflictSide `json:"copy"`
+	Current ConflictSide `json:"current"`
+}
+
+// ResolveItem names one conflict copy to resolve.
+type ResolveItem struct {
+	Path   string        `json:"path"`
+	Expect ResolveExpect `json:"expect"`
+}
+
+// ResolveRequest resolves conflict copies; Keep is "current" or "copy".
+type ResolveRequest struct {
+	Keep  string        `json:"keep"`
+	Items []ResolveItem `json:"items"`
+}
+
+// ResolveItemResult is the outcome for one copy. Result is "resolved" or
+// "skipped"; Reason is set when skipped ("changed", "not_found",
+// "ambiguous", "not_regular" or "error: ...").
+type ResolveItemResult struct {
+	Path        string `json:"path"`
+	CurrentPath string `json:"current_path"`
+	Result      string `json:"result"`
+	Reason      string `json:"reason,omitempty"`
+	Origin      string `json:"origin,omitempty"`
+}
+
+// ResolveResult lists every requested copy in request order.
+type ResolveResult struct {
+	Items    []ResolveItemResult `json:"items"`
+	Resolved int                 `json:"resolved"`
+	Skipped  int                 `json:"skipped"`
+}
+
+type NotifyTestRequest struct {
+	Channel string `json:"channel"`
+}
+
+type RemoteSetRequest struct {
+	Target string `json:"target"`
+}

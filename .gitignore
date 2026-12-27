@@ -1,0 +1,46 @@
+# Go
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Tauri / Node
+node_modules/
+src-tauri/target/
+target/
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Lokale Konfiguration, Schlüssel
+.env
+*.key
+*.pem
+
+# Local tooling, not versioned
+.claude/
+.claude-flow/
+.swarm/
+.mcp.json
+agentdb.rvf
+agentdb.rvf.lock
+ruvector.db
+.env.local
+.env.*.local
+CLAUDE.md
+
+# GUI build output
+gui/dist/
+gui/src-tauri/gen/
+
+# GUI e2e runtime state (cluster.json, failure screenshots)
+gui/e2e/.run/
+__pycache__/
+
+# Desktop e2e suite: build context, artifacts, host venv
+/out/
+/.venv-desk/

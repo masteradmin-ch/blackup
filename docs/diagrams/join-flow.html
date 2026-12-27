@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>blackup join</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --border: #c7cdd6;
+    --border-strong: #8b95a5;
+    --text: #1f2430;
+    --muted: #5b6472;
+    --accent: #2f6fed;
+    --accent-bg: #eaf1fe;
+    --warn: #b45309;
+    --warn-bg: #fef3e2;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: var(--bg);
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--text);
+  }
+  .page { width: 1200px; padding: 32px 40px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; font-weight: 600; }
+  p.sub { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+
+  .actors { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-bottom: 4px; }
+  .actor {
+    text-align: center; font-weight: 700; font-size: 15px;
+    border: 1.5px solid var(--border-strong); border-radius: 10px;
+    background: var(--card); padding: 10px; margin: 0 60px;
+  }
+
+  .lanes { position: relative; display: grid; grid-template-columns: 1fr 1fr; }
+  .lane-line {
+    position: absolute; top: 0; bottom: 0; width: 2px;
+    background: repeating-linear-gradient(to bottom, var(--border) 0 6px, transparent 6px 12px);
+  }
+  .lane-line.left { left: calc(25% - 1px); }
+  .lane-line.right { left: calc(75% - 1px); }
+
+  .steps { position: relative; padding: 18px 0 6px; }
+  .step { display: grid; grid-template-columns: 1fr 1fr; align-items: center; min-height: 78px; }
+  .step .num {
+    position: absolute; left: 50%; transform: translateX(-50%);
+    background: var(--bg); border: 1.5px solid var(--border-strong); border-radius: 50%;
+    width: 22px; height: 22px; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; color: var(--muted);
+  }
+  .msg {
+    grid-column: 1 / span 2; position: relative;
+    margin: 0 90px; padding-top: 4px;
+  }
+  .msg .text { font-size: 12.5px; text-align: center; color: var(--text); margin-bottom: 5px; line-height: 1.35; }
+  .msg .code { font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent); }
+  .msg .arrowline { position: relative; height: 2px; background: var(--border-strong); }
+  .msg.rtl .arrowline::before {
+    content: ""; position: absolute; left: -1px; top: -4px;
+    border-right: 8px solid var(--border-strong); border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  }
+  .msg.ltr .arrowline::after {
+    content: ""; position: absolute; right: -1px; top: -4px;
+    border-left: 8px solid var(--border-strong); border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+  }
+  .msg.self .arrowline { background: transparent; border-bottom: 2px dashed var(--border-strong); }
+
+  .note {
+    margin: 14px 90px 0; background: var(--warn-bg); border: 1.5px solid #f1c896;
+    border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: var(--warn); text-align: center;
+  }
+  .timeouts {
+    margin-top: 24px; display: flex; gap: 18px; justify-content: center;
+  }
+  .to {
+    border: 1.5px solid var(--border); border-radius: 8px; background: var(--card);
+    padding: 8px 14px; font-size: 11.5px; color: var(--muted); width: 340px; text-align: center;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>blackup – joining as a sequence</h1>
+  <p class="sub">A joining device and a member that is already in the pool; there is no master, every member can admit.</p>
+
+  <div class="actors">
+    <div class="actor">Joining device</div>
+    <div class="actor">Existing member</div>
+  </div>
+
+  <div class="steps">
+
+    <div class="step">
+      <div class="msg ltr">
+        <div class="text">Enter the code and decode it (pool ID, secret, devices); connect to a device from the code</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="msg self">
+        <div class="text">Syncthing reports a "pending device" → added provisionally, <b>without</b> sharing a folder</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="msg ltr">
+        <div class="text">Join offer <span class="code">bk-&lt;pool-id&gt;-join</span>, label <span class="code">blackup-join:v1:&lt;proof&gt;</span> (HMAC over secret + pool ID + own device ID)</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="msg self">
+        <div class="text">Check the proof against the current secret; the pool must be open → valid</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="msg self">
+        <div class="text">Write "joined" to its own log (only if its own log exists locally or the control folder is already in sync)</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="msg rtl">
+        <div class="text">The reconciler shares the control and data folders; the other members pick up "joined" automatically as well</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+    <div class="step">
+      <div class="msg self">
+        <div class="text">The ledger has "joined" for its own device → status <b>member</b>, join offer removed; the data folder is created only now (exclusions apply from the first scan)</div>
+        <div class="arrowline"></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="timeouts">
+    <div class="to">Invalid proof or pool closed → device removed and banned for <b>10 min</b></div>
+    <div class="to"><b>60 s</b> without an offer → device only removed (no ban, short cool-down) – a device that has just left can rejoin right away</div>
+    <div class="to"><b>2 min</b> of contact without admission → status <b>rejected</b> with an explanation; the join keeps being offered</div>
+  </div>
+</div>
+</body>
+</html>

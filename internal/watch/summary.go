@@ -1,0 +1,87 @@
+package watch
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/masteradmin-ch/blackup/internal/model"
+)
+
+// Summarize builds the watch summary (Phase-4 spec §4.1) from the pools (as
+// ListPools returns them), the cached number of conflict copies per pool ID
+// and this device's own active alarms. Only unacknowledged, unresolved
+// alarms of severity "alarm" count; hints never make the overall state
+// "problem". Problems come in a fixed order: rejected, folder errors,
+// conflicts, alarms per pool, device-wide alarms.
+func Summarize(pools []model.PoolSummary, conflicts map[string]int, alarms []model.AlarmView) model.WatchSummary {
+	s := model.WatchSummary{Pools: len(pools), Problems: []model.WatchProblem{}}
+	names := make(map[string]string, len(pools))
+	for _, p := range pools {
+		names[p.ID] = p.Name
+		if syncing(p) {
+			s.SyncingPools++
+		}
+	}
+	add := func(kind string, p model.PoolSummary, count int) {
+		s.Problems = append(s.Problems, model.WatchProblem{Kind: kind, PoolID: p.ID, Pool: p.Name, Count: count})
+	}
+	for _, p := range pools {
+		if p.Status == "rejected" {
+			add(model.ProblemRejected, p, 0)
+		}
+	}
+	for _, p := range pools {
+		if p.Status != "rejected" && p.Error != "" {
+			add(model.ProblemFolderError, p, 0)
+		}
+	}
+	for _, p := range pools {
+		if n := conflicts[p.ID]; n > 0 {
+			s.Conflicts += n
+			add(model.ProblemConflict, p, n)
+		}
+	}
+	perPool, device := map[string]int{}, 0
+	for _, a := range alarms {
+		if a.Severity != model.SeverityAlarm || a.Acked != nil || a.Resolved != nil {
+			continue
+		}
+		s.AlarmsUnacked++
+		if a.PoolID != "" {
+			perPool[a.PoolID]++
+		} else {
+			device++
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(perPool)) {
+		s.Problems = append(s.Problems, model.WatchProblem{Kind: model.ProblemAlarm, PoolID: id, Pool: names[id], Count: perPool[id]})
+	}
+	if device > 0 {
+		s.Problems = append(s.Problems, model.WatchProblem{Kind: model.ProblemAlarm, Count: device})
+	}
+	switch {
+	case len(s.Problems) > 0:
+		s.Overall = model.OverallProblem
+	case s.SyncingPools > 0:
+		s.Overall = model.OverallSyncing
+	default:
+		s.Overall = model.OverallOK
+	}
+	return s
+}
+
+// syncing: this device is still catching up with the pool (or joining or
+// leaving it). Other members being behind is shown in the pool's detail,
+// not here, or an offline member would keep the tray "syncing" forever.
+func syncing(p model.PoolSummary) bool {
+	switch p.Status {
+	case "joining", "leaving":
+		return true
+	case "member":
+		if p.State == "unknown" { // folder status query failed: not evidence of syncing
+			return false
+		}
+		return p.Completion < 100 || p.State == "syncing" || p.State == "sync-preparing"
+	}
+	return false
+}

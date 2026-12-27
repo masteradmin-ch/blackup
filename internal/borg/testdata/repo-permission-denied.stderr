@@ -1,0 +1,6 @@
+Exception ignored in: <function Repository.__del__ at 0x7f0000000000>
+Traceback (most recent call last):
+  File "borg/repository.py", line 207, in __del__
+AssertionError: cleanup happened in Repository.__del__
+{"type": "log_message", "message": "Local Exception", "levelname": "ERROR", "name": "borg.archiver", "msgid": "Exception"}
+{"type": "log_message", "message": "Traceback (most recent call last):\n  File \"borg/archiver.py\", line 5917, in main\n  File \"borg/archiver.py\", line 5835, in run\n  File \"borg/archiver.py\", line 190, in wrapper\n  File \"borg/repository.py\", line 217, in __enter__\n  File \"borg/repository.py\", line 470, in open\nPermissionError: [Errno 13] Permission denied: '/home/u/.local/share/blackup/borg/abcd2345/config'\n\nPlatform: Linux fedora 7.2.7-200.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Mon Sep 21 18:25:57 UTC 2026 x86_64\nLinux: Unknown Linux  \nBorg: 1.4.5  Python: CPython 3.11.14 msgpack: 1.2.1 fuse: llfuse 1.5.2 [pyfuse3,llfuse]\nPID: 1349373  CWD: /home/u/projects\nsys.argv: ['borg', 'create', '--log-json', '/home/u/.local/share/blackup/borg/abcd2345::a5', '.']\nSSH_ORIGINAL_COMMAND: None\n", "levelname": "ERROR", "name": "borg.archiver"}

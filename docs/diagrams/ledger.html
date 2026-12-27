@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>blackup ledger</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --border: #c7cdd6;
+    --border-strong: #8b95a5;
+    --text: #1f2430;
+    --muted: #5b6472;
+    --mono-bg: #f0f2f6;
+    --accent: #2f6fed;
+    --accent-bg: #eaf1fe;
+    --accent2: #1f8a5f;
+    --accent2-bg: #e8f7ef;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; background: var(--bg);
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    color: var(--text);
+  }
+  .page { width: 1200px; padding: 32px 40px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; font-weight: 600; }
+  p.sub { margin: 0 0 26px; color: var(--muted); font-size: 14px; }
+  .logs { display: flex; gap: 22px; justify-content: center; }
+  .log {
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    box-shadow: 0 1px 2px rgba(20,25,35,0.06);
+    width: 340px;
+    padding: 14px 16px 16px;
+  }
+  .log h3 { margin: 0 0 2px; font-size: 14px; }
+  .log .file { margin: 0 0 10px; font-size: 11.5px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .log .line {
+    font-family: ui-monospace, "SFMono-Regular", monospace;
+    font-size: 10.6px;
+    background: var(--mono-bg);
+    border-radius: 5px;
+    padding: 5px 7px;
+    margin-bottom: 5px;
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #3a4150;
+  }
+  .arrows-down { display: flex; justify-content: center; gap: 22px; margin: 6px 0 2px; }
+  .arrow-cell { width: 340px; display: flex; justify-content: center; }
+  .arrow-cell .glyph { font-size: 22px; color: var(--border-strong); }
+  .merge {
+    margin: 4px auto 0;
+    width: 760px;
+    border: 1.5px solid var(--accent);
+    background: var(--accent-bg);
+    border-radius: 10px;
+    padding: 14px 20px;
+    text-align: center;
+  }
+  .merge h3 { margin: 0 0 4px; font-size: 15px; }
+  .merge p { margin: 0; font-size: 12.5px; color: #2c3e6b; }
+  .vert-gap {
+    display: flex; flex-direction: column; align-items: center; margin: 14px 0;
+  }
+  .vert-gap .line { width: 2px; height: 26px; background: var(--border-strong); position: relative; }
+  .vert-gap .line::after {
+    content: ""; position: absolute; bottom: -1px; left: -4px;
+    border-top: 8px solid var(--border-strong);
+    border-left: 5px solid transparent; border-right: 5px solid transparent;
+  }
+  .state {
+    margin: 0 auto; width: 560px;
+    border: 1.5px solid var(--accent2);
+    background: var(--accent2-bg);
+    border-radius: 10px;
+    padding: 16px 22px;
+  }
+  .state h3 { margin: 0 0 8px; font-size: 15px; text-align: center; }
+  .state table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .state td { padding: 3px 6px; vertical-align: top; }
+  .state td.k { color: #1c6b4a; font-weight: 600; width: 130px; }
+  .footnote { margin-top: 20px; font-size: 11.5px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>blackup – ledger: three device logs → pool state</h1>
+  <p class="sub">Every device writes only to its own file in the control folder (append only, fsync); the state is the merge of all files.</p>
+
+  <div class="logs">
+    <div class="log">
+      <h3>Device A (creator)</h3>
+      <div class="file">log/AAAA…-AAAA….jsonl</div>
+      <div class="line">{"seq":1,"lamport":1,"type":"created","data":{"name":"projects",…}}</div>
+      <div class="line">{"seq":2,"lamport":4,"type":"joined","data":{"device":"B…"}}</div>
+    </div>
+    <div class="log">
+      <h3>Device B</h3>
+      <div class="file">log/BBBB…-BBBB….jsonl</div>
+      <div class="line">{"seq":1,"lamport":6,"type":"joined","data":{"device":"C…"}}</div>
+      <div class="line">{"seq":2,"lamport":9,"type":"ignores_set","data":{…}}</div>
+    </div>
+    <div class="log">
+      <h3>Device C</h3>
+      <div class="file">log/CCCC…-CCCC….jsonl</div>
+      <div class="line">{"seq":1,"lamport":8,"type":"closed","data":{}}</div>
+      <div class="line">{"seq":2,"lamport":11,"type":"renamed","data":{"name":"C-Laptop"}}</div>
+    </div>
+  </div>
+
+  <div class="arrows-down">
+    <div class="arrow-cell"><span class="glyph">↓</span></div>
+    <div class="arrow-cell"><span class="glyph">↓</span></div>
+    <div class="arrow-cell"><span class="glyph">↓</span></div>
+  </div>
+
+  <div class="merge">
+    <h3>Merge in total order (Lamport, device, seq)</h3>
+    <p>All events of all devices, sorted and applied in order – identical on every device, independent of file or arrival order. A duplicate or decreasing seq per device is discarded and logged; a gap is accepted and logged (only the missing line is lost); lines over 1 MiB are skipped.</p>
+  </div>
+
+  <div class="vert-gap"><div class="line"></div></div>
+
+  <div class="state">
+    <h3>Pool state (PoolState)</h3>
+    <table>
+      <tr><td class="k">Exists / Open</td><td>true / false (last writer wins)</td></tr>
+      <tr><td class="k">Members</td><td>A, B, C (device → display name)</td></tr>
+      <tr><td class="k">Secret</td><td>current secret (after secret_rotated)</td></tr>
+      <tr><td class="k">Ignores</td><td>whole list from the last ignores_set</td></tr>
+      <tr><td class="k">Removed / Lamport</td><td>removed devices, each with time and Lamport</td></tr>
+    </table>
+  </div>
+
+  <div class="footnote">Events of a device count only while it is a member at that point (in the total order) – except for the first "created".</div>
+</div>
+</body>
+</html>

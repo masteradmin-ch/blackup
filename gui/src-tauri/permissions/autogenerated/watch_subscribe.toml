@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-watch-subscribe"
+description = "Enables the watch_subscribe command without any pre-configured scope."
+commands.allow = ["watch_subscribe"]
+
+[[permission]]
+identifier = "deny-watch-subscribe"
+description = "Denies the watch_subscribe command without any pre-configured scope."
+commands.deny = ["watch_subscribe"]

@@ -1,0 +1,17 @@
+fn main() {
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "api",
+            "watch_subscribe",
+            "set_tray",
+            "notify",
+            "start_daemon",
+            "get_settings",
+            "set_settings",
+            "get_state",
+            "set_state",
+            "app_info",
+        ]),
+    ))
+    .expect("failed to run tauri-build");
+}

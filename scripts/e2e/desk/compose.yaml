@@ -1,0 +1,36 @@
+# desk-e2e topology (spec §2). Variables come from test/desk/cluster.py.
+name: ${DESK_PROJECT}
+x-podman:
+  in_pod: false        # plain containers: network connect/disconnect per container
+networks:
+  internal:
+    name: ${DESK_PROJECT}-net
+    internal: true
+services:
+  gui:
+    image: blackup-desk-e2e:${DESK_GUI_DISTRO}
+    container_name: ${DESK_PROJECT}-gui
+    hostname: gui
+    command: ["/opt/desk/image/entrypoint-client.sh", "gui"]
+    networks: [internal]
+    init: true
+    shm_size: 256m
+    cap_add: [NET_ADMIN]
+  peer:
+    image: blackup-desk-e2e:${DESK_PEER_DISTRO}
+    container_name: ${DESK_PROJECT}-peer
+    hostname: peer
+    command: ["/opt/desk/image/entrypoint-client.sh", "peer"]
+    networks: [internal]
+    init: true
+    shm_size: 256m
+    cap_add: [NET_ADMIN]
+  hub:
+    image: blackup-desk-e2e:debian
+    container_name: ${DESK_PROJECT}-hub
+    hostname: hub
+    user: root
+    command: ["/opt/desk/image/entrypoint-hub.sh"]
+    networks: [internal]
+    init: true
+    cap_add: [NET_ADMIN]

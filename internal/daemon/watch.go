@@ -1,0 +1,77 @@
+package daemon
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/watch"
+)
+
+// conflictMinInterval: the conflict copies are counted by walking every
+// pool folder, at most this often (Phase-4 spec §4.1, Review Focus 2).
+var conflictMinInterval = 60 * time.Second
+
+func newConflictCounts(count func(context.Context) (map[string]int, error), changed func()) *watch.Throttled[map[string]int] {
+	return watch.NewThrottled(count, conflictMinInterval, changed)
+}
+
+// watchDeps are the cheap reads one watch evaluation is made of. None of
+// them walks the file system or asks the hub.
+type watchDeps struct {
+	Status    func(context.Context) (model.StatusView, error)
+	Conflicts func() (map[string]int, bool)                           // cached; see newConflictCounts
+	Alarms    func() []model.AlarmView                                // this device's own, never the hub's
+	Backup    func(context.Context) ([]model.BackupStatusView, error) // nil: no backup manager
+}
+
+// watchSource evaluates the summary and one fingerprint per topic. Every
+// evaluation builds a fresh summary. Only a failing Status fails the
+// evaluation; a backup error is part of the backup fingerprint.
+func watchSource(d watchDeps) watch.Source {
+	return func(ctx context.Context) (watch.Snapshot, error) {
+		sv, err := d.Status(ctx)
+		if err != nil {
+			return watch.Snapshot{}, err
+		}
+		pools := sv.Pools
+		sv.Pools = nil
+		conflicts, ok := d.Conflicts()
+		if !ok { // before the first walk: the same fingerprint as "no copies"
+			conflicts = map[string]int{}
+		}
+		alarms := d.Alarms()
+		var bk any = []model.BackupStatusView{}
+		if d.Backup != nil {
+			if b, err := d.Backup(ctx); err != nil {
+				bk = "error: " + err.Error()
+			} else {
+				bk = stableBackup(b, time.Now())
+			}
+		}
+		return watch.Snapshot{
+			Summary: watch.Summarize(pools, conflicts, alarms),
+			Fingerprints: map[string]string{
+				model.TopicStatus:    watch.Fingerprint(sv),
+				model.TopicPools:     watch.Fingerprint(pools),
+				model.TopicConflicts: watch.Fingerprint(conflicts),
+				model.TopicAlarms:    watch.Fingerprint(alarms),
+				model.TopicBackup:    watch.Fingerprint(bk),
+			},
+		}, nil
+	}
+}
+
+// stableBackup drops Next where it is not after now: a due or running backup
+// reports Next = the time of the query, which would change the fingerprint
+// on every evaluation; "due now" says nothing beyond State and Reason.
+func stableBackup(views []model.BackupStatusView, now time.Time) []model.BackupStatusView {
+	out := slices.Clone(views)
+	for i := range out {
+		if out[i].Next != nil && !out[i].Next.After(now) {
+			out[i].Next = nil
+		}
+	}
+	return out
+}

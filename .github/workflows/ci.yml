@@ -1,0 +1,48 @@
+name: ci
+# Minimaler Actions-Verbrauch: auf PRs nur lint + Unit-Tests; die
+# Integrationstests laufen lokal (`make integration` bzw. `make check`)
+# und hier nur bei manuellem Start (workflow_dispatch).
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "gui/**"
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install shellcheck
+        run: |
+          command -v shellcheck || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck --version
+      - run: make lint
+      - run: make test
+  integration:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SYNCTHING_VERSION: v2.1.3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Syncthing
+        run: |
+          curl -fsSL -o st.tgz "https://github.com/syncthing/syncthing/releases/download/${SYNCTHING_VERSION}/syncthing-linux-amd64-${SYNCTHING_VERSION}.tar.gz"
+          tar xzf st.tgz
+          sudo install "syncthing-linux-amd64-${SYNCTHING_VERSION}/syncthing" /usr/local/bin/syncthing
+          syncthing --version
+      - run: make integration

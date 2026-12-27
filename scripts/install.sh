@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Installs or updates blackup (daemon + GUI) for the current user from a
+# GitHub release. Run it on each device one after another (rolling update).
+#
+#   install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--prefix DIR]
+#
+#   --version  release tag (default: the latest release)
+#   --no-gui   daemon only (headless client)
+#   --no-service  do not touch the systemd user unit or the daemon (implied by
+#              a custom --prefix, so a test install never restarts your real daemon)
+#              A custom --prefix also puts the menu entry and icon below DIR/share
+#              instead of the real XDG data folder.
+#   --from     use release files from DIR instead of downloading (offline, tests)
+#   --prefix   install below DIR (default ~/.local)
+#
+# The hub is installed and updated with scripts/hub/setup.sh, never with
+# this script.
+#
+# Needs: gh (logged in), sha256sum. No root.
+set -euo pipefail
+
+REPO=masteradmin-ch/blackup
+prefix_given=0
+version='' gui=1 service=1 from='' prefix=${HOME:?}/.local
+default_prefix=$prefix
+gh_bin=${BLACKUP_INSTALL_GH:-gh}
+
+usage() { sed -n '2,/^# Needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version)
+      [ $# -ge 2 ] || usage
+      case $2 in v[0-9]*) ;; *) echo "--version must look like v1.2.3, got: $2" >&2; exit 2 ;; esac
+      version=$2; shift 2 ;;
+    --no-gui) gui=0; shift ;;
+    --no-service) service=0; shift ;;
+    --from) [ $# -ge 2 ] || usage; from=$2; shift 2 ;;
+    --prefix) [ $# -ge 2 ] || usage; prefix=$2; prefix_given=1; shift 2 ;;
+    -h | --help) usage ;;
+    *) echo "unknown option: $1" >&2; usage ;;
+  esac
+done
+
+bindir=$prefix/bin
+datadir=${XDG_DATA_HOME:-$HOME/.local/share}
+unitdir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+# A custom prefix (test install) never touches the real menu entry, icon,
+# unit or daemon.
+if [ "$prefix" != "$default_prefix" ]; then
+  service=0
+  datadir=$prefix/share
+fi
+
+# These paths end up in a .desktop file and a systemd unit (and in sed
+# replacements): refuse whitespace and \ & | % " in any of them. An explicit
+# --prefix is also held to the reserved characters of the desktop entry Exec
+# key; the default paths below $HOME / XDG_* are not (an unusual $HOME must
+# not break a default install).
+for path in "$bindir" "$datadir" "$unitdir"; do
+  case $path in
+    *[[:space:]\\\&\|%\"]*)
+      echo "refusing path with whitespace or one of & \\ | % \" in it: $path" >&2
+      exit 2 ;;
+  esac
+done
+if [ "$prefix_given" = 1 ]; then
+  case $prefix in
+    *[\'\$\;\`\<\>\~\?\*\#\(\)]*)
+      echo "refusing --prefix with one of ' \$ ; \` < > ~ ? * # ( ) in it: $prefix" >&2
+      exit 2 ;;
+  esac
+fi
+
+files=(blackup-linux-amd64 blackup.service.in)
+if [ "$gui" = 1 ]; then
+  files+=(blackup-gui-linux-amd64.AppImage blackup-gui.desktop.in blackup-gui.png)
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+if [ -n "$from" ]; then
+  for f in "${files[@]}" SHA256SUMS; do
+    cp "$from/$f" "$tmp/" 2>/dev/null || { echo "missing in $from: $f" >&2; exit 1; }
+  done
+else
+  command -v "$gh_bin" >/dev/null || { echo "gh is needed to download the release" >&2; exit 1; }
+  if [ -z "$version" ]; then
+    version=$("$gh_bin" release view -R "$REPO" --json tagName -q .tagName) ||
+      { echo "cannot find the latest release (is gh logged in? try --version vX.Y.Z)" >&2; exit 1; }
+  fi
+  args=()
+  for f in "${files[@]}" SHA256SUMS; do args+=(-p "$f"); done
+  "$gh_bin" release download "$version" -R "$REPO" -D "$tmp" "${args[@]}" ||
+    { echo "download of $version failed" >&2; exit 1; }
+fi
+
+# Every file we install must be listed in SHA256SUMS and match it.
+for f in "${files[@]}"; do
+  grep -qE "^[0-9a-f]{64}  $f\$" "$tmp/SHA256SUMS" || { echo "not listed in SHA256SUMS: $f" >&2; exit 1; }
+done
+(cd "$tmp" && grep -E "  ($(IFS='|'; echo "${files[*]//./\\.}"))\$" SHA256SUMS | sha256sum -c --quiet -) ||
+  { echo "checksum mismatch: nothing was installed" >&2; exit 1; }
+
+# Atomic replace: a running daemon keeps its old file until it restarts.
+place() { # <src> <dest> <mode>
+  install -d "$(dirname "$2")"
+  install -m "$3" "$1" "$2.new"
+  mv -f "$2.new" "$2"
+}
+
+place "$tmp/blackup-linux-amd64" "$bindir/blackup" 755
+echo "installed $bindir/blackup"
+
+if [ "$gui" = 1 ]; then
+  place "$tmp/blackup-gui-linux-amd64.AppImage" "$bindir/blackup-gui" 755
+  icon=$datadir/icons/hicolor/128x128/apps/blackup-gui.png
+  place "$tmp/blackup-gui.png" "$icon" 644
+  exec_line=$bindir/blackup-gui
+  # Without FUSE (e.g. in containers) an AppImage must unpack itself first.
+  # BLACKUP_INSTALL_NO_FUSE=1 / 0 forces either case (tests); unset = look.
+  no_fuse=${BLACKUP_INSTALL_NO_FUSE:-}
+  [ -n "$no_fuse" ] || { [ -e /dev/fuse ] && no_fuse=0 || no_fuse=1; }
+  if [ "$no_fuse" = 1 ]; then
+    exec_line="env APPIMAGE_EXTRACT_AND_RUN=1 $exec_line"
+  fi
+  sed -e "s|@EXEC@|$exec_line|" -e "s|@ICON@|$icon|" "$tmp/blackup-gui.desktop.in" >"$tmp/blackup-gui.desktop"
+  place "$tmp/blackup-gui.desktop" "$datadir/applications/blackup-gui.desktop" 644
+  echo "installed $bindir/blackup-gui (menu entry: blackup; it adds its own autostart entry on first start)"
+fi
+
+if [ "$service" = 0 ]; then
+  echo "systemd unit and daemon left alone (--no-service or custom --prefix)"
+elif systemctl --user show-environment >/dev/null 2>&1; then
+  # Enable on a first install; on an update respect a unit the user disabled
+  # or masked (read the state before the file is replaced: a mask is a
+  # symlink to /dev/null that placing the unit would overwrite).
+  unit_new=0
+  [ -e "$unitdir/blackup.service" ] || unit_new=1
+  state=$(systemctl --user is-enabled blackup 2>/dev/null || true)
+  case $state in
+    masked*)
+      echo "unit blackup is masked: left alone, the daemon was not restarted (unmask it with: systemctl --user unmask blackup)"
+      exit 0 ;;
+  esac
+  sed "s|@BINDIR@|$bindir|" "$tmp/blackup.service.in" >"$tmp/blackup.service"
+  place "$tmp/blackup.service" "$unitdir/blackup.service" 644
+  systemctl --user daemon-reload
+  if [ "$unit_new" = 0 ] && [ "$state" = disabled ]; then
+    echo "unit blackup is disabled: left that way (enable it with: systemctl --user enable blackup)"
+  else
+    systemctl --user enable blackup >/dev/null
+  fi
+  systemctl --user restart blackup ||
+    { echo "daemon failed to start, see: journalctl --user -u blackup" >&2; exit 1; }
+  echo "daemon restarted (systemd user unit blackup)"
+else
+  echo "no systemd user session: restart the daemon yourself, e.g."
+  echo "  pkill -u \"\$(id -u)\" -f '^$bindir/blackup daemon'; nohup setsid $bindir/blackup daemon >>~/.local/state/blackup/daemon.log 2>&1 &"
+  echo "or start it from the GUI (\"Start daemon\")."
+  echo "CLI and GUI find the daemon with or without XDG_RUNTIME_DIR."
+fi

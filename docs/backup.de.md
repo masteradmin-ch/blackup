@@ -1,0 +1,713 @@
+# Sicherung, Benachrichtigungen, Versionen
+
+> **Hinweis:** Dies ist die deutsche Übersetzung von [backup.md](backup.md).
+> Massgeblich ist die englische Fassung; bei Abweichungen gilt sie.
+
+Diese Seite ist für den Betreiber des Hubs (Abschnitte 1 bis 5 und 7) und für
+alle, die Dateien zurückholen wollen (Abschnitt 6). Die Einrichtung des Hubs
+und seines Sicherungsziels steht in [`hub.de.md`](hub.de.md) (Abschnitt 8), der
+Aufbau des Codes in
+[`architecture.de.md`](architecture.de.md#10-sicherung-benachrichtigungen-versionen).
+
+Kurz: Der Hub sichert die Pools, in denen er Mitglied ist, mit **borg 1.4.5**,
+verschlüsselt und dedupliziert, auf eine **Hetzner Storage Box** (ein
+Repository pro Pool). Geht etwas schief, meldet er es per **ntfy**, **Mail**
+und/oder **Uptime Kuma**. Frühere Stände von Dateien und Ordnern holst du mit
+`blackup pool versions` und `blackup pool restore` zurück, auf dem Hub und auf
+jedem Client, der den Hub fragen darf.
+
+Alle Adressen auf dieser Seite sind Platzhalter (`example.org`,
+`u000000-sub0`); echte Zugangsdaten gehören nie ins Repo. `<hub>` ist das
+SSH-Ziel des Dienstbenutzers auf dem Hub, `blackup@<host>`, wobei `<host>` die
+Hub-Maschine ist (alle Platzhalter: [`hub.de.md`](hub.de.md)).
+
+## 1. Was gesichert wird
+
+- Der **Datenordner** jedes Pools, für den `blackup backup enable <pool>`
+  ausgeführt wurde (standardmässig keiner). Ein Archiv heisst
+  `<pool-name>-<UTC time>`, z. B. `projekte-2026-10-09T16:02:11Z`; andere
+  Zeichen als `A–Z a–z 0–9 . _ -` im Pool-Namen werden zu `_`.
+- **Nicht** gesichert: Syncthings eigene Dateien im Wurzelordner des Pools
+  (`.stfolder`, `.stversions`, `.stignore`; blackup schreibt `.stignore` aus
+  dem Ledger neu) und temporäre Dateien (`.syncthing.*.tmp`, `~syncthing~*.tmp`)
+  in allen Ordnern. Eine `.stignore` in einem Unterordner ist eine normale
+  Datei und wird gesichert.
+- **Nicht** gesichert: Steuerordner und Ledger (sie enthalten das
+  Pool-Geheimnis; ein Pool lässt sich mit einer neuen Einladung wieder
+  einrichten).
+- Was die Ausschlussliste des Pools ausschliesst, erreicht den Hub gar nicht
+  erst und ist daher auch nicht in der Sicherung.
+- Das Ziel ist `<target>/<pool-id>`, z. B.
+  `ssh://u000000-sub0@u000000-sub0.your-storagebox.de:23/./blackup/<pool-id>`.
+  Ein Repository ist borgs Speicher für alle Archive eines Pools. Die
+  Verschlüsselung ist `repokey-blake2`; der Schlüssel liegt im Repository,
+  geschützt durch eine Passphrase (eine pro Hub).
+
+## 2. Auf dem Hub einrichten
+
+Voraussetzung: Die Hub-Instanz läuft (`scripts/hub/setup.sh`, siehe
+[`hub.de.md`](hub.de.md) Abschnitt 2). Dann auf deiner Maschine in einem
+Checkout des Repositorys:
+
+```bash
+scripts/hub/backup-setup.sh <hub> --storagebox uNNNNNN-subN --subdir <base-directory>
+# test instance: blackup-test@<host> … --instance test
+# only show: … --dry-run
+```
+
+Das Skript lädt borg 1.4.5 herunter (Standalone-Binary, SHA256 im Skript
+festgenagelt), legt den Hub-Schlüssel `~/.ssh/blackup_storagebox` an, lässt dich
+die Host-Schlüssel der Box bestätigen, fügt den Schlüssel über den Hauptaccount
+zu den `authorized_keys` des Sub-Accounts hinzu (und fragt **einmal nach dem
+Passwort des Hauptaccounts**) und ruft zuletzt `blackup backup init` auf. Alle
+Schritte im Detail: [`hub.de.md`](hub.de.md) Abschnitt 8.1.
+
+**In einem echten Terminal ausführen:** Wegen dieser Abfragen
+(Host-Schlüssel-Bestätigung, Passwort des Hauptaccounts) nicht über nicht
+interaktive Wrapper (z. B. ein Wrapper-Skript, CI) starten.
+
+**Passphrase:** `backup init` zeigt sie **genau einmal** im Terminal. Sofort in
+den Passwortmanager legen. Auf dem Hub liegt sie in
+`<state>/backup/passphrase` (0600).
+
+Danach die Pools einzeln auf dem Hub hinzufügen:
+
+```bash
+blackup backup enable projekte     # creates the repository, shows the paper key once
+blackup backup status
+```
+
+**Papierschlüssel** (der Schlüssel des Repositorys als tippbarer Text):
+`backup enable` gibt `borg key export --paper` des neuen Repositorys einmal
+aus, aber nur, wenn es das Repository anlegt; bei einem bestehenden zeigt es
+stattdessen, wie man ihn erneut bekommt
+(`eval "$(blackup backup env <pool>)" && borg key export --paper`). Ebenfalls in
+den Passwortmanager legen (einer pro Pool). Er wird nur gebraucht, wenn der
+Schlüssel im Repository selbst beschädigt ist (Abschnitt 7).
+
+`backup disable <pool>` hört auf zu sichern, das Repository bleibt. blackup
+löscht nie ein Repository.
+
+Ein lokales Ziel (`blackup backup init --target /abs/folder`) funktioniert
+ebenfalls, z. B. für Tests oder eine USB-Platte; dann ohne `--ssh-key`.
+
+## 3. Wann gesichert wird
+
+Der Daemon prüft jeden aktivierten Pool jede Minute. Eine Sicherung entsteht,
+wenn **alle** Bedingungen erfüllt sind:
+
+1. Seit dem letzten erfolgreichen Lauf hat sich etwas geändert (ein
+   Daemon-Neustart oder eine Lücke im Verlauf zählt ebenfalls als Änderung).
+2. Die letzte Änderung liegt mindestens die **Ruhezeit** (`quiet`) zurück.
+3. Der Pool ist auf dem Hub **vollständig** (Syncthing-Ordner `idle`, nichts
+   ausstehend).
+
+Gibt es Änderungen, sichert der Hub spätestens nach `max_interval` seit dem
+letzten Erfolg trotzdem; ist der Pool dann nicht vollständig, erscheint
+`partial_sync` im Status ("the last archive was taken while the pool was still
+syncing"). Ohne Änderungen läuft nichts.
+
+Ein Lauf ist `borg create` (neues Archiv) → `borg prune` (löscht alte Archive
+nach den Aufbewahrungsregeln) → höchstens alle 7 Tage `borg compact` (gibt den
+Platz gelöschter Archive frei); Fristen 6 h / 1 h / 1 h. Pro Gerät läuft immer
+nur ein borg; Wiederherstellungen warten darauf. Fährt der Daemon herunter,
+bekommt ein laufendes borg das Signal zum Abbrechen (SIGINT) und darf sauber
+anhalten; der unterbrochene Lauf zählt nicht als Fehler.
+
+Einstellungen (ohne Pool: global; mit Pool: eine Abweichung für diesen Pool;
+`--reset` verwirft die Abweichungen eines Pools):
+
+| Flag | Standard | Bedeutung |
+|---|---|---|
+| `--quiet` | `1m` | Ruhezeit nach der letzten Änderung (`0` = sofort) |
+| `--max-interval` | `6h` | mindestens so oft sichern, wenn sich etwas geändert hat |
+| `--keep-within` | `2d` | alle Archive dieses Zeitraums behalten |
+| `--keep-daily` / `--keep-weekly` / `--keep-monthly` | `7` / `4` / `12` | ein Archiv pro Tag/Woche/Monat |
+| `--shrink-guard` | `50` | Schwund-Schutz in Prozent (`0` = aus) |
+
+```bash
+blackup backup set --keep-daily 14              # global
+blackup backup set projekte --quiet 5m          # this pool only
+blackup backup set projekte --reset             # back to the global values
+```
+
+**Jetzt sichern:** `blackup backup run <pool>` wartet und zeigt das Ergebnis;
+`--no-wait` stellt den Lauf nur in die Warteschlange. Ein `run` löscht auch
+einen Zustand `CONFIG ERROR` oder `FAILING` (sofort neuer Versuch; der Alarm
+bleibt, bis das Ergebnis bekannt ist, sodass es mitten im Lauf kein falsches
+"Resolved" gibt). Endet der Lauf mit `FAILING`, `CONFIG ERROR` oder
+`SUSPICIOUS`, ist der Exit-Code 1 (nach der Statuszeile), damit Skripte es
+bemerken.
+
+**Schutzregeln:**
+
+- **Leer-Schutz:** Ist der Pool-Ordner leer, obwohl das letzte Archiv Dateien
+  hatte, sichert der Hub nicht, der Pool wird `SUSPICIOUS`, und es gibt einen
+  Alarm. Er prüft stündlich erneut. War das Leeren Absicht:
+  `blackup backup run <pool> --accept-shrink`. Fehlt der Ordner ganz, hilft
+  `--accept-shrink` nicht; dann stimmt etwas mit dem Ordner nicht.
+- **Schwund-Schutz:** Hat ein neues Archiv weniger als `shrink_guard` % der
+  Dateien des vorherigen Archivs, bleibt das Archiv, aber `prune` wird
+  ausgesetzt (alte Stände bleiben), der Pool ist `SUSPICIOUS`, und es gibt
+  einen Alarm. Das bleibt so (auch über weitere Läufe und Fehler hinweg), bis
+  du mit `backup run <pool> --accept-shrink` bestätigst.
+- **Fehler:** Ein Fehler führt zu `FAILING` mit Wiederholungen (Backoff =
+  Wartezeit bis zum nächsten Versuch) nach 5 min, 15 min, 1 h, danach
+  stündlich, auch ohne neue Änderung. Erst wenn der Pool länger als
+  `alarm_after` (Standard 6 h) `FAILING` ist, gibt es einen Alarm.
+- **Konfigurationsfehler** (Repository fehlt, falsche Passphrase, SSH-Schlüssel
+  abgelehnt, unbekannter Host-Schlüssel, ungültige Einstellungen) →
+  `CONFIG ERROR`, sofort ein Alarm, keine automatische Wiederholung, bis sich
+  die Einstellungen ändern oder `backup run` kommt.
+- **Lock nach einem Absturz:** Während eines Laufs setzt borg einen Lock im
+  Repository. Endete der letzte eigene Lauf nicht sauber (Absturz,
+  Stromausfall oder beim Herunterfahren abgebrochen; borg wurde nach 30 s
+  möglicherweise hart beendet), bricht blackup den verwaisten Lock vor dem
+  nächsten Lauf selbst (`break-lock`), und nur dann.
+- **Kaputte Status-Datei:** Ist `<state>/backup/status/<pool-id>.json`
+  unlesbar, sichert der Hub diesen Pool nicht mehr, meldet aber sofort den
+  Alarm `backup:<pool-id>:status`; `backup status` zeigt den Pool als
+  `CONFIG ERROR` mit dem Grund. Die anderen Pools laufen und alarmieren
+  normal weiter. Abhilfe: die Datei reparieren oder entfernen (der Pool
+  beginnt dann mit einem frischen Status, das Repository bleibt).
+- **Pool verlassen:** Ist der Hub kein Mitglied mehr, pausiert die Sicherung
+  (`DISABLED`); das Repository bleibt.
+
+## 4. Status und Log
+
+```bash
+blackup backup status [<pool>]
+```
+
+```
+POOL      STATE    LAST SUCCESS  NEXT       ARCHIVES  SIZE (dedup)
+projekte  OK       today 14:02   on change  38        1.2 GB
+notizen   FAILING  2 days ago    in 12 min  12        80 MB
+                   since 2026-10-11 03:10: ssh: connect to host … timed out
+```
+
+(Beispiel.) Zustände:
+
+| Zustand | Bedeutung |
+|---|---|
+| `OK` | der letzte Lauf war erfolgreich (mit einer Warnung: Hinweiszeile `warning: …`) |
+| `PENDING` | Änderungen vorhanden, wartet auf Ruhezeit oder Vollständigkeit |
+| `RUNNING` | borg läuft gerade |
+| `FAILING` | Fehler, der nächste Versuch steht unter `NEXT` |
+| `CONFIG ERROR` | Einstellung/Zugang kaputt, wartet auf eine Korrektur oder `backup run` |
+| `SUSPICIOUS` | der Leer- oder Schwund-Schutz hat ausgelöst |
+| `DISABLED` | abgeschaltet oder der Pool ist kein Mitglied mehr |
+
+Weitere Werkzeuge:
+
+```bash
+blackup backup log projekte                 # last runs (start, result, archive, files, new, deleted)
+blackup backup log projekte --failed --since 7d
+blackup backup reindex projekte             # rebuild the archive index from the repository
+journalctl --user -u blackup -f             # service log (every borg run, every delivery)
+```
+
+`backup log` liest `<state>/backup/runs/<pool-id>.jsonl` (letzte 2000 Läufe).
+Der Archivindex (die Dateiliste pro Archiv, lokal auf dem Hub) ist die Grundlage
+von `pool versions`. `backup reindex` baut ihn aus dem Repository neu auf; das
+ist nach dem Verlust des Zustandsordners nötig oder wenn `pool versions` meldet,
+Archive seien "not in the local index (run blackup backup reindex)".
+
+Alarme erscheinen auch unter `blackup status` (Abschnitt "Alarms").
+
+Status, `backup log`, Alarme und Benachrichtigungen zeigen einen borg-Fehler
+als einzeilige Zusammenfassung (bei einem Absturz von borg selbst die letzte
+Zeile seines Python-Tracebacks). Die ganze Ausgabe von borg zum
+fehlgeschlagenen Lauf steht im Dienst-Log (`borg_output`).
+
+### 4.1 Backup-Einstellungen des Hubs von einem Client ändern
+
+Standardmässig kann nur der Hub selbst seine Backup-Einstellungen ändern. Der
+Hub-Admin kann den Mitgliedern eines Pools erlauben, die Backup-Einstellungen
+dieses Pools innerhalb von Grenzen von ihren eigenen Geräten aus zu ändern. Der
+Schalter existiert nur lokal auf dem Hub (dort in einer SSH-Shell) und ist
+standardmässig **aus** (`deny`).
+
+Auf dem Hub:
+
+```bash
+blackup backup remote-settings allow [--min-keep-within 1d] [--min-keep-daily 7] \
+  [--min-keep-weekly 4] [--min-keep-monthly 0] [--min-shrink-guard <pct>] \
+  [--max-quiet 1h] [--max-max-interval 1d]
+blackup backup remote-settings deny
+blackup backup remote-settings status
+```
+
+Die Grenzen werden mit `allow` gespeichert; ein erneutes `allow` ersetzt sie.
+
+| Flag | Standard | Bedeutung |
+|---|---|---|
+| `--min-keep-within` | `1d` | Mitglieder können nicht kürzer als dies alle Archive behalten |
+| `--min-keep-daily` | `7` | Mitglieder können nicht weniger tägliche Archive behalten |
+| `--min-keep-weekly` | `4` | Mitglieder können nicht weniger wöchentliche Archive behalten |
+| `--min-keep-monthly` | `0` | Mitglieder können nicht weniger monatliche Archive behalten |
+| `--min-shrink-guard` | der globale Standard-Schwund-Schutz zum Zeitpunkt von `allow` (mindestens 1) | Mitglieder können den Schwund-Schutz nicht unter diesen Prozentwert setzen; er lässt sich nie abschalten |
+| `--max-quiet` | `1h` | Mitglieder können nach einer Änderung nicht länger warten als dies |
+| `--max-max-interval` | `1d` | Mitglieder können kein längeres max. Intervall setzen |
+
+`allow` weist ein `--max-quiet` unter `60s` und ein `--max-max-interval` unter
+`1h` ab: Unter diese festen unteren Grenzen kommen Mitglieder nie (Regel 3),
+ein tieferes Maximum liesse ihnen also keinen Wert übrig. Grenzen unter diesen
+Werten, die ein älteres blackup gespeichert hat, werden weiterhin geladen und
+gelten bis zum nächsten `allow`.
+
+**Wächterregeln** für jede Änderung, die ein Client sendet:
+
+1. Nur Pools, in denen das anfragende Gerät laut Ledger des Hubs aktuell
+   Mitglied ist. Globale Standardwerte bleiben dem Hub vorbehalten. Auf dem Hub
+   wird der Pool über seine exakte ID benannt; der Client-Daemon akzeptiert auch
+   einen Pool-Namen oder ein ID-Präfix (mindestens 4 Zeichen) und löst es auf,
+   bevor er den Hub fragt.
+2. Nur die Felder für Zeitverhalten, Aufbewahrung und Schwund-Schutz (dieselben
+   wie bei `backup set`). `enable`, `disable`, `init` und `reindex` bleiben dem
+   Hub vorbehalten.
+3. Kein Wert unter seiner unteren Grenze, und der Schwund-Schutz lässt sich
+   nicht abschalten (0 zählt als unter der Grenze). Das Zeitverhalten hat obere
+   Grenzen, damit ein Mitglied Sicherungen nicht beliebig aufschieben kann:
+   `quiet` höchstens `--max-quiet`, `max_interval` höchstens
+   `--max-max-interval`. Zusätzliche feste untere Grenzen verhindern, dass ein
+   Mitglied den Hub dauernd sichern lässt: `quiet` mindestens 60 s,
+   `max_interval` mindestens 1 h. Jeder Zeitwert ist höchstens 10 Jahre, jede
+   Anzahl behaltener Archive höchstens 10000 (das gilt auch für `backup set`
+   und für die Grenzen des Hubs). Nur die Felder, die die Anfrage ändert,
+   werden gegen die Grenzen geprüft: Ein Feld gleich seinem aktuell wirksamen
+   Wert fällt vorher weg. Ein vom Hub-Admin ausserhalb der Grenzen gesetzter
+   Wert blockiert also weder die unabhängige Änderung eines Mitglieds, noch
+   lässt er eine Anfrage scheitern, die ihn nur wiederholt (eine solche Anfrage
+   gelingt und ändert nichts). Ein Verstoss weist die ganze Anfrage ab; nichts
+   wird teilweise angewendet.
+4. Jede akzeptierte Änderung löst einen Hinweis über die konfigurierten Kanäle
+   des Hubs aus (Titel "Backup settings of projekte changed", Text "laptop
+   changed the backup settings of projekte: keep_daily 14 → 7") und wird mit
+   Gerät, altem und neuem Wert im Backup-Log (Ergebnis `settings`) und im
+   Hub-Log festgehalten. Der Hinweis ist einmalig: Startet der Hub vor der
+   Zustellung neu, geht er verloren, aber beide Logs behalten die Änderung
+   (jeder Kanal hält höchstens 500 nicht zugestellte Nachrichten; darüber
+   fallen die ältesten Hinweise weg, Alarme nie). Ein Wert gleich dem aktuell
+   wirksamen ist keine Änderung: Er wird nicht als Pool-Abweichung
+   gespeichert, der Pool folgt also weiter den Standardwerten des Hubs. Pro
+   Gerät und Pool werden höchstens 6 Änderungen pro Stunde angenommen;
+   weitere werden abgewiesen ("try again later"), bis die Stunde um ist.
+5. Der Hub verrät Mitgliedern nie das Sicherungsziel (Storage-Box-Host und
+   -Benutzer).
+
+Auf einem Client mit eingerichtetem Hub (`blackup backup remote set`,
+Abschnitt 6):
+
+```bash
+blackup backup status --via-hub                    # the hub's backups of this device's pools, their settings, and whether they can be changed from here
+blackup backup set projekte --via-hub --keep-daily 14
+```
+
+`--via-hub` braucht bei `backup set` einen Pool, und `--reset` gibt es nur auf
+dem Hub. Die GUI-Ansicht "Sicherung" ("Backups on the hub") macht dasselbe und
+zeigt neben jedem Feld das erlaubte Minimum oder Maximum (siehe
+[`gui.de.md`](gui.de.md)). Das Lesen des Backup-Zustands des Hubs über
+`--via-hub` funktioniert auch mit `deny`; nur das Ändern von Einstellungen
+braucht `allow`.
+
+**Abschalten:** `blackup backup remote-settings deny` auf dem Hub wirkt ab
+der nächsten Anfrage. Werte, die Mitglieder schon geändert haben, bleiben, wie
+sie sind; mit `blackup backup status` prüfen und mit
+`blackup backup set <pool> …` auf dem Hub zurücksetzen. Eine kaputte
+`remote-settings.json` zählt für Mitglieder als `deny` (der Hub protokolliert
+eine Warnung), bis sie repariert ist; `blackup backup remote-settings status`
+auf dem Hub meldet dann den Fehler, und `allow` oder `deny` ersetzt die Datei.
+
+Fehler:
+
+- **"only changeable on the hub":** Der Hub hat den Schalter auf `deny`
+  (Fehlercode `remote_settings_denied`). Text: "the backup settings can only be
+  changed on the hub (there: blackup backup remote-settings allow)". Die GUI
+  zeigt denselben Hinweis.
+- **"hub too old":** Der Hub läuft mit einem älteren blackup ohne diese
+  Funktion (Fehlercode `hub_unsupported`): "the hub runs an older blackup
+  without this feature; update blackup on the hub". Den Hub mit
+  `scripts/hub/setup.sh` aktualisieren ([`hub.de.md`](hub.de.md) Abschnitt 5).
+- **"hub not reachable":** Der Client hat den Hub per SSH nicht erreicht, der
+  Hub hat nicht innert 60 s geantwortet, oder seine Antwort war unlesbar ("the
+  hub answered nonsense: …") (Fehlercode `hub_unreachable`). Die GUI zeigt den
+  Fehler unter "Im Moment nicht möglich"; erneut versuchen, sobald der Hub
+  wieder da ist.
+
+## 5. Benachrichtigungen
+
+Normalerweise meldet nur der Hub (Kanäle sind nur dort eingerichtet). Jeder
+Kanal ist unabhängig: eigene Zugangsdaten, eigener Ein/Aus-Schalter; ntfy und
+Mail haben je eine eigene Auswahl der Ereignisarten
+(`--events alarm,recovery,hint`, Standard alle), Kuma bekommt nur up/down. Fällt
+ein Kanal aus, laufen die anderen und die Sicherung ungestört weiter.
+`notify set` konfiguriert einen Kanal nur; eingeschaltet wird er mit
+`blackup notify enable <channel>` und ausgeschaltet mit
+`blackup notify disable <channel>` (die Einstellungen bleiben).
+
+Geheimnisse (Topic, Token, Passwort, Push-URL) werden immer als **Datei** auf
+dem Hub übergeben, die nur der Besitzer lesen darf (`chmod 600`, sonst lehnt
+blackup sie ab). blackup merkt sich nur den Pfad, die Datei muss also dort
+bleiben. Zum Beispiel:
+
+```bash
+mkdir -m 700 -p ~/.blackup-secrets
+( umask 077; cat > ~/.blackup-secrets/smtp-password )   # paste, Enter, Ctrl-D
+```
+
+### ntfy (Handy-Push)
+
+```bash
+blackup notify set ntfy --generate-topic
+blackup notify enable ntfy
+```
+
+`--generate-topic` erzeugt ein zufälliges Topic (ntfys Name für den Kanal)
+(`blackup-` + 24 Zeichen) und zeigt es **einmal**. In der ntfy-App dieses Topic
+auf dem Server `https://ntfy.sh` abonnieren. Das Topic ist das Geheimnis: Wer
+es kennt, liest mit. Um ein eigenes Topic statt eines zufälligen zu nutzen:
+`--topic-file <file>`; anderer Server: `--url` (nur `https://`; `http://` nur zu
+`localhost`/`127.0.0.1`/`::1`, damit Topic und Token nie unverschlüsselt über
+das Netz laufen; eine ältere `notify.json` mit einer anderen `http://`-URL
+lädt nicht mehr: Alarm `notify:config-file`, dann
+`notify set ntfy --url https://…`); geschützter Server: `--token-file <file>`.
+
+ntfy bekommt bewusst nur **Titel und Zeit** (z. B. "Backup of projekte is
+failing", "2026-10-10 03:10 UTC"), nie Dateinamen, Pfade oder Fehlertexte.
+Details stehen in der Mail und in `blackup notify status`.
+Alarme kommen mit hoher Priorität an.
+
+### Mail
+
+Ein eigenes Absender-Postfach auf deinem eigenen Mailserver, Anmeldung nur über
+TLS:
+
+```bash
+blackup notify set mail --host smtp.example.org --port 587 --tls starttls \
+  --user blackup@example.org --password-file ~/.blackup-secrets/smtp-password \
+  --from blackup@example.org --to alerts@example.org
+blackup notify enable mail
+```
+
+`--tls tls` für Port 465; `--to` darf mehrfach angegeben werden.
+
+### Uptime Kuma
+
+In Kuma einen Monitor vom Typ **Push** anlegen und sein **Intervall auf 30
+Minuten** setzen. Die Push-URL (`https://kuma.example.org/api/push/TOKEN`)
+enthält den Token, daher als Datei übergeben (wie bei ntfy nur `https://`,
+`http://` nur zur eigenen Maschine):
+
+```bash
+( umask 077; cat > ~/.blackup-secrets/kuma-push-url )
+blackup notify set kuma --push-url-file ~/.blackup-secrets/kuma-push-url
+blackup notify enable kuma
+```
+
+Der Hub meldet seinen Gesamtzustand alle 10 Minuten (`--interval`) an Kuma und
+zusätzlich sofort, wenn er sich ändert: `up`, solange kein Alarm ungelöst ist,
+sonst `down` mit dem **Titel** des ältesten ungelösten Alarms ("… (+N more)").
+Quittieren ändert daran nichts. So zeigt Kuma auch "Hub tot/offline" (kein Push
+mehr), ohne Fehlalarme.
+
+### Testen, Status, Alarme
+
+```bash
+blackup notify test              # to all enabled channels; result per channel
+blackup notify test mail
+blackup notify status            # channels (last success/error, queued messages) and unresolved alarms
+blackup notify history --since 30d
+blackup notify ack <id>          # mark as read
+blackup notify ack --all
+```
+
+Was einen Alarm auslöst:
+
+| Alarm | Schlüssel |
+|---|---|
+| Sicherung eines Pools länger als `alarm_after` `FAILING` | `backup:<pool-id>:failing` |
+| Sicherung `CONFIG ERROR` | `backup:<pool-id>:config` |
+| Status-Datei eines Pools unlesbar (Pool wird nicht gesichert) | `backup:<pool-id>:status` |
+| Leer- oder Schwund-Schutz | `backup:<pool-id>:suspicious` |
+| wenig Platz (unter `disk_min_free`) auf dem Pool- oder Zustandsordner | `disk:<mount point>` |
+| `backup.json`/`notify.json` unlesbar, Alarm-Log kaputt | `backup:config-file`, `notify:config-file`, `notify:alarm-log` |
+
+Die Backup-Alarme werden nach jedem Lauf und zusätzlich jede Minute neu
+bewertet, auch während ein langer Lauf eines anderen Pools läuft. Der
+Platz-Alarm heisst "Low disk space on <device>"; welcher Ordner betroffen ist,
+steht nur im Text (Mail, `notify status`), nicht im Titel (ntfy).
+
+Der Alarm für ein fehlschlagendes Backup nennt, seit wann es fehlschlägt (den
+ersten fehlgeschlagenen Lauf): die GUI und `notify status` zeigen diesen
+Beginn in der Ortszeit des Geräts, auf dem man nachschaut ("Problem seit …" in
+der GUI, "since 2026-10-14 17:01: …" in `notify status`), die Mail in UTC
+("since 2026-10-14 15:01 UTC: …"). ntfy zeigt nur den Titel und die Zeit des
+Alarms. Der Hinweis "Gerät lange nicht gesehen" (unten) nennt ebenso, wann
+das Gerät zuletzt gesehen wurde (GUI: "Zuletzt gesehen …"; sein Text nennt das
+Alter, z. B. "last seen 15 days ago").
+
+Jeder neue Alarm wird **genau einmal** gemeldet; ist die Ursache weg, folgt eine
+Entwarnung ("Resolved: …"). Tritt er später wieder auf, ist das ein neuer
+Alarm. Quittierte Alarme bleiben sichtbar, solange sie ungelöst sind.
+Erinnerungen für nicht quittierte Alarme sind aus; einschalten mit
+`blackup notify set --remind 1d` (aus: `--remind off`). Der Platz-Alarm
+verschwindet erst, wenn 2 Prozentpunkte mehr frei sind als die Schwelle (kein
+Flattern).
+
+Allgemeine Einstellungen: `blackup notify set --alarm-after 6h
+--disk-min-free 10%`.
+
+**"Gerät lange nicht gesehen"** ist ein Hinweis, kein Alarm (er geht nie an
+Kuma), pro Gerät und standardmässig aus:
+
+```bash
+blackup notify stale laptop 3d
+blackup notify stale laptop off
+```
+
+Eine Nachricht, die ein Kanal nicht annimmt, wird nach 1 min, 5 min, 15 min,
+danach stündlich wiederholt und nach 24 h aufgegeben (sichtbar in
+`notify status`). Was beim Herunterfahren noch nicht zugestellt war, sendet der
+Daemon nach dem Neustart (wenn jünger als 24 h); ein Neustart meldet nie etwas
+doppelt.
+
+Auf einem **Client** mit eingerichtetem Hub (Abschnitt 6, "Rezept: vom Laptop
+über den Hub") zeigen `notify status`/`history` auch die Alarme des Hubs
+(markiert mit `[hub]`), und `notify ack` quittiert sie dort. Der Client sieht
+nur Alarme seiner eigenen Pools und die allgemeinen des Hubs
+(Einstellungsdateien, Alarm-Log, Platz auf dem Zustandsordner).
+
+## 6. Versionen und Wiederherstellen
+
+Es gibt vier Quellen früherer Stände:
+
+| Quelle | ID | Wo |
+|---|---|---|
+| eigene Syncthing-Versionen (`.stversions`, Standard 7 Tage) | `local:<path>` | jedes Gerät |
+| die Syncthing-Versionen des Hubs | `hub:<path>` | Client über den Hub |
+| borg-Archive | `backup:<archive name>` | Hub; Client über den Hub |
+| aktueller Stand | `current` | überall |
+
+```bash
+blackup pool versions <pool> <path>
+```
+
+- **Datei:** alle Versionen, neueste zuerst, mit ID, Änderungszeit, Grösse,
+  Quelle. Bleibt eine Datei über viele Archive gleich, ist das **eine** Zeile
+  (z. B. "in 38 backups, 2026-09-30 16:02 … 2026-10-09 16:02").
+- **Ordner:** die Zeitpunkte, zu denen ein Stand existiert (jedes Archiv plus
+  `current`), mit Anzahl der Dateien und Grösse.
+- `<path>` ist relativ zum Pool-Ordner oder absolut darin; `.` ist der ganze
+  Pool. Er muss nicht mehr existieren; gelöschte Dateien und Ordner sind der
+  Hauptfall. blackup findet Umlaute auch in der jeweils anderen
+  Unicode-Form (NFC/NFD, nur lateinische Buchstaben).
+
+```bash
+blackup pool restore <pool> <path>... (--at <time> | --version <id>) [--to <folder> | --in-place]
+```
+
+- `--version <id>` nimmt genau diese Version aus `pool versions`.
+- `--at <time>`: bei **Dateien** die neueste Version ≤ Zeit aus allen Quellen,
+  bei **Ordnern** das letzte Archiv ≤ Zeit (ein konsistenter Gesamtstand).
+  Zeitformate: `90s`, `15m`, `2h`, `3d` (so lange her), `2026-10-08 18:00`,
+  `2026-10-08` (= 00:00, also der Stand zu Tagesbeginn), `today 14:00`,
+  `yesterday 18:00` oder RFC 3339.
+- Ohne `--to`/`--in-place` landet alles in einem **neuen** Ordner
+  `~/blackup-restore/<pool>-<timestamp>/`, mit den Pfaden relativ zum Pool
+  (konfigurierbar über `restore_dir` in `config.json`). Der Pool bleibt
+  unverändert.
+- `--to <folder>` muss leer sein oder noch nicht existieren und **ausserhalb**
+  des Pools liegen.
+- Mehrere Pfade, Dateien und Ordner gemischt sind erlaubt; Ordner kommen
+  rekursiv mit Struktur. Der ganze Pool (`.`) muss allein stehen.
+- Am Ende: Ziel, Anzahl der Dateien/Ordner/Links, Bytes und was übersprungen
+  wurde (mit Grund).
+
+### Rezept: eine Datei von gestern zurückholen
+
+```bash
+blackup pool versions projekte notizen/plan.md
+blackup pool restore projekte notizen/plan.md --at "yesterday 18:00"
+# → ~/blackup-restore/projekte-2026-10-09T18-00-00/notizen/plan.md
+diff ~/blackup-restore/projekte-2026-10-09T18-00-00/notizen/plan.md ~/projects/notizen/plan.md
+```
+
+Statt `--at` funktioniert auch eine ID aus der Liste, z. B.
+`--version backup:projekte-2026-10-09T16:02:11Z` oder
+`--version local:notizen/plan~20261009-160211.md`.
+
+### Rezept: einen gelöschten Ordner zurückholen
+
+```bash
+blackup pool versions projekte berichte/2025       # points in time of the folder
+blackup pool restore projekte berichte/2025 --version backup:projekte-2026-10-08T22:00:05Z --in-place
+```
+
+Bist du unsicher, zuerst ohne `--in-place` in einen neuen Ordner
+wiederherstellen und ansehen. `--at 2d` statt `--version` nimmt das letzte
+Archiv von vor zwei Tagen.
+
+### Rezept: den ganzen Pool-Stand in einen neuen Ordner
+
+```bash
+blackup pool restore projekte . --at "2026-10-08 18:00" --to ~/projekte-stand-0810
+```
+
+### `--in-place`: was mit dem aktuellen Stand passiert
+
+`--in-place` schreibt in den Pool zurück; Syncthing verteilt es an alle Geräte.
+
+- Jede Datei, die ersetzt wird, verschiebt blackup zuerst nach
+  `.stversions/<path>~YYYYMMDD-HHMMSS.<extension>` (Syncthing-Schema; ist der
+  Name vergeben, die nächste freie Sekunde). Danach erscheint sie in
+  `pool versions` als `local:`-Version. `.stversions` ist lokal, die ersetzte
+  Version existiert also nur auf dem Gerät, auf dem du `restore` aufrufst.
+- Neue Dateien werden zuerst vollständig unter einem temporären Namen angelegt
+  und dann atomar umbenannt; der aktuelle Stand verschwindet nie vorher.
+- Dateien, die im wiederhergestellten Stand nicht existieren, werden **nicht**
+  gelöscht. Ein bestehender Ordner bleibt; nur Dateien darin werden ersetzt.
+- Liefert `--at` für eine Datei den aktuellen Stand, wird sie übersprungen
+  ("already the current state").
+
+### Rezept: vom Laptop über den Hub
+
+Einmalig den Hub auf dem Laptop setzen (erzeugt den Wiederherstellungs-Schlüssel
+`~/.ssh/blackup_restore`):
+
+```bash
+blackup backup remote set <hub>
+```
+
+Dann auf deiner Maschine in einem Checkout des Repositorys den Laptop auf dem
+Hub berechtigen (`laptop` ist das SSH-Ziel des Laptops):
+
+```bash
+scripts/hub/allow-restore.sh <hub> --client laptop
+```
+
+Der Laptop muss ausserdem den **Host-Schlüssel des Hubs** kennen (blackup fragt
+nie und bricht sonst mit "hub not reachable" ab). Prüfen und, wenn er fehlt,
+einmal von Hand bestätigen:
+
+```bash
+ssh-keygen -F <host>      # shows nothing → host key missing
+ssh -i ~/.ssh/blackup_restore -o IdentitiesOnly=yes -T <hub>
+#   Compare the fingerprint with the hub's, confirm with "yes"; the error
+#   message from remote-serve that follows is normal.
+#   Test instance: -i ~/.blackup-test-home/remote/id_ed25519 … blackup-test@<host>
+```
+
+Ab jetzt zeigt `pool versions` auf dem Laptop auch die `hub:`- und
+`backup:`-Versionen, und `pool restore` holt sie über den Hub (der Hub streamt
+ein tar-Archiv, der Laptop entpackt es sicher). Der Laptop darf nur Pools
+sehen, in denen er aktuell Mitglied ist; wird er aus dem Pool entfernt, ist der
+Zugriff sofort weg. Mehr ist mit diesem Schlüssel auf dem Hub nicht möglich
+(keine Shell). Details: [`hub.de.md`](hub.de.md) Abschnitt 8.2.
+
+Ist der Hub nicht erreichbar (auch: Host-Schlüssel unbekannt, siehe oben), zeigt
+`pool versions` die lokalen Versionen mit einem Hinweis; `restore --at` bricht
+dann ab (sonst würde es stillschweigend einen älteren lokalen Stand nehmen),
+mit `--version local:…` funktioniert es aber weiterhin. `blackup backup remote
+show` zeigt Hub und Schlüssel, `backup remote clear` hört auf, den Hub zu
+fragen. Zum Aussperren: `allow-restore.sh … --client laptop --remove`.
+
+## 7. Notfälle: borg direkt benutzen
+
+### Auf dem Hub
+
+```bash
+eval "$(blackup backup env projekte)"
+borg list                                   # archives
+borg list ::projekte-2026-10-09T16:02:11Z notizen/
+mkdir /tmp/r && cd /tmp/r && borg extract ::projekte-2026-10-09T16:02:11Z notizen/plan.md
+mkdir -p /tmp/mnt && borg mount :: /tmp/mnt && ls /tmp/mnt; borg umount /tmp/mnt
+```
+
+`backup env` gibt `export`-Zeilen aus: `BORG_REPO`, `BORG_BASE_DIR` (blackups
+eigener Cache), `BORG_PASSCOMMAND` (liest die Passphrase-Datei) und für eine
+Storage Box zusätzlich `BORG_RSH` (Hub-Schlüssel, nur bekannte Host-Schlüssel)
+und `BORG_REMOTE_PATH=borg-1.4`. Die Passphrase selbst ist nicht darin. borg
+liegt in `~/.local/bin/borg` des Dienstbenutzers. Pfade im Archiv sind relativ
+zum Pool-Ordner (ohne `./`); `borg extract` schreibt ins aktuelle
+Verzeichnis, rufe es also **nicht** im Pool-Ordner auf. `borg mount`
+(Archive als Ordner einhängen) braucht FUSE (`fusermount`).
+
+Vorsicht: Solange dein eigenes borg (besonders `borg mount`) das Repository
+hält, scheitert in der Zwischenzeit ein Sicherungslauf (`FAILING`, neuer
+Versuch nach dem Backoff). Zuerst `blackup backup status` prüfen (nicht
+`RUNNING`) und danach zügig `borg umount` ausführen. Nie `borg break-lock`,
+während blackup läuft.
+
+### Ohne den Hub (Hub weg, neu eingerichtet, von einer anderen Maschine)
+
+Was du brauchst: die **Passphrase** aus dem Passwortmanager, ein **borg-1.4-Binary**
+und einen **SSH-Schlüssel**, den der Sub-Account akzeptiert.
+
+1. borg 1.4 als Standalone-Binary besorgen (nicht das apt-Paket von Ubuntu, das
+   1.2 ist): `borg-linux-glibc231-x86_64` aus dem GitHub-Release 1.4.5, gegen
+   die SHA256-Summe in `scripts/hub/lib.sh` (`BORG_SHA256`) oder die
+   GPG-Signatur prüfen, `chmod +x`, z. B. als `~/.local/bin/borg`.
+2. SSH-Zugang: ein eigener Schlüssel, der in
+   `<subdir>/.ssh/authorized_keys` des Sub-Accounts steht (z. B. der des
+   Laptops). Um einen neuen über den Hauptaccount hinzuzufügen: die Datei mit
+   `sftp -P 23 uNNNNNN@uNNNNNN.your-storagebox.de` herunterladen
+   (Passwort des Hauptaccounts), die eigene `.pub`-Zeile anhängen, wieder
+   hochladen, Rechte 600 (`chmod 600 …` in sftp); die anderen Zeilen bleiben.
+3. Die Umgebung setzen und lesen:
+
+   ```bash
+   export BORG_RSH='ssh -i ~/.ssh/<own-key>'
+   export BORG_REMOTE_PATH=borg-1.4
+   ssh -p 23 -i ~/.ssh/<own-key> u000000-sub0@u000000-sub0.your-storagebox.de ls blackup   # test: blackup-test
+   #   → one folder per pool (pool ID); which ID belongs to which pool is shown by
+   #     `blackup pool list --json` or the archive name in `borg list`
+   export BORG_REPO='ssh://u000000-sub0@u000000-sub0.your-storagebox.de:23/./blackup/<pool-id>'   # test: ./blackup-test/
+   read -rs BORG_PASSPHRASE && export BORG_PASSPHRASE   # paste the passphrase (not into the history)
+   borg list
+   borg extract ::<archive> [<path>…]
+   ```
+
+4. Nur wenn borg den Schlüssel des Repositorys nicht lesen kann (Repository
+   beschädigt): `borg key import --paper "$BORG_REPO"` und den Papierschlüssel
+   aus dem Passwortmanager eintippen. Bei `repokey` liegt der Schlüssel sonst im
+   Repository; die Passphrase genügt.
+
+## 8. Grenzen
+
+- **Der Hub ist die einzige Sicherungsquelle.** Ist er lange aus, wird nichts
+  gesichert; Kuma meldet das (keine Pushes mehr).
+- **Wer den Hub übernimmt,** kann die Sicherungen lesen und mit dem
+  Storage-Box-Schlüssel löschen (die Passphrase liegt auf dem Hub; bewusst
+  akzeptiert, nicht append-only).
+- **Gemeinsamer Sub-Account:** Der Hub-Schlüssel kann im ganzen Sub-Account
+  schreiben, auch im alten restic-Repository daneben.
+- **Konsistenz:** Die Sicherung entsteht, während Syncthing möglicherweise
+  schreibt; Ruhezeit und Vollständigkeit helfen, ein konsistenter Stand ist nur
+  ohne `partial_sync` garantiert. Git-Repos werden als Dateien gesichert.
+- **Ein gestohlener Client** mit einem Wiederherstellungs-Schlüssel kann die
+  Pools lesen, in denen er Mitglied ist (was er ohnehin kann). Abhilfe: das
+  Gerät mit `blackup pool remove` entfernen.
+- **Hub nicht erreichbar:** Auf dem Client nur lokale Versionen; `--at` bricht
+  ab. `status`/`notify status` warten dann bis zu 15 s auf den Hub.
+- **Wiederherstellen wartet auf eine laufende Sicherung** (ein borg pro Gerät);
+  die erste Sicherung eines grossen Pools kann Stunden dauern. Die CLI sagt,
+  worauf sie wartet.
+- **Der Leer-Schutz prüft stündlich:** Dass ein geleerter Ordner wieder Dateien
+  hat, bemerkt der Hub bis zu 1 h später (`backup run` sofort).
+- **NFC/NFD-Ausweichlösung** nur für lateinische Buchstaben mit einem Akzent
+  (U+00C0 bis U+017F); andere Schriften findet `pool versions` nur so, wie sie
+  getippt wurden.
+- **ntfy** zeigt nur Titel und Zeit, **Kuma** nur den Alarmtitel; Details per
+  Mail oder `notify status`.
+- **Platz auf der Storage Box** wird nicht gezielt geprüft: Ist sie voll,
+  scheitert `borg create` (`FAILING`, Alarm nach `alarm_after`).
+- **Ein Pool-Ordner auf einem anderen Dateisystem** als der Zustandsordner des
+  Hubs: Clients sehen dessen Platz-Alarm nicht (nur auf dem Hub und über die
+  Kanäle).
+- **Mitglieder können die Aufbewahrung senken,** bis zu den Grenzen des Hubs,
+  sobald der Hub-Admin `allow` gesetzt hat (Abschnitt 4.1); der Standard `deny`
+  und der Hinweis bei jeder Änderung wirken dem entgegen.
+- **Ersetzte Versionen** aus einer Wiederherstellung an Ort und Stelle
+  existieren nur lokal in `.stversions` und verfallen nach der Aufbewahrung des
+  Pools (`pool set --keep-versions`).

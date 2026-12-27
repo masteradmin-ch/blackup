@@ -1,0 +1,18 @@
+# One Containerfile for both desk-e2e images (spec §2): BASE is fedora:44 or
+# debian:13-slim. The hub runs from the Debian image.
+ARG BASE
+FROM ${BASE}
+# GSETTINGS_BACKEND=keyfile: the GTK file chooser reads startup-mode='cwd'
+# from ~/.config/glib-2.0/settings/keyfile (spec §12 i, ruling R7).
+ENV LANG=C.UTF-8 DISPLAY=:99 DBUS_SESSION_BUS_ADDRESS=unix:path=/home/bk/.desk/bus GDK_BACKEND=x11 \
+    GSETTINGS_BACKEND=keyfile \
+    PATH=/home/bk/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Layer 1 (cached across runs): packages, pinned Syncthing/borg, user bk, sshd.
+COPY pins.sh desk/image/install.sh /opt/desk/build/
+RUN bash /opt/desk/build/install.sh
+# Layer 2 (changes every build): blackup, the AppImage, the drivers.
+COPY blackup blackup-gui.AppImage /opt/desk/build/
+COPY desk/ /opt/desk/
+RUN bash /opt/desk/image/install-app.sh && /opt/desk/image/ctl.sh selfcheck
+USER bk
+WORKDIR /home/bk

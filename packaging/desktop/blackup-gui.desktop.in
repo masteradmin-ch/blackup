@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=blackup
+GenericName=Folder sync
+Comment=Keep folders in sync between your devices
+Exec=@EXEC@
+Icon=@ICON@
+Terminal=false
+Categories=Utility;FileTools;
+StartupNotify=true
+StartupWMClass=blackup-gui

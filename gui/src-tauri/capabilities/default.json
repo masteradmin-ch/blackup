@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: only the own commands, folder dialog and plain-text clipboard (notifications are sent from Rust).",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-api",
+    "allow-watch-subscribe",
+    "allow-set-tray",
+    "allow-notify",
+    "allow-start-daemon",
+    "allow-get-settings",
+    "allow-set-settings",
+    "allow-get-state",
+    "allow-set-state",
+    "allow-app-info",
+    "dialog:allow-open",
+    "clipboard-manager:allow-write-text",
+    "clipboard-manager:allow-read-text"
+  ]
+}
