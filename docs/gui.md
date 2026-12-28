@@ -25,8 +25,8 @@ On each device, one after another:
 The hub is installed and updated with `scripts/hub/setup.sh`, never with
 `install.sh` (see [hub.md](hub.md)).
 
-The script downloads the release with `gh` (which
-must be logged in; not needed with `--from`), checks every file against
+The script downloads the release with `curl` (no login
+needed; not used with `--from`), checks every file against
 `SHA256SUMS` (this guards against corrupt or partial downloads, not against a
 compromised release, since the checksums come from the same release) and
 installs into `~/.local`. It needs no root.

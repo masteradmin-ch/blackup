@@ -31,7 +31,7 @@ Testebenen, CI und Release. Wie der Code aufgebaut ist, beschreibt
 | Tauri-Systempakete | GUI bauen | siehe unten |
 | `tauri-driver` in `~/.cargo/bin`, `WebKitWebDriver`, `xvfb-run`, `dbus-run-session` | `make gui-e2e` | `cargo install tauri-driver --locked` |
 | Podman mit `podman-compose` oder Docker mit seinem Compose-Plugin | `make gui-desktop-e2e` | |
-| `gh` (angemeldet) | AppImage aus der CI, Releases, `scripts/install.sh` | Zugriff auf GitHub |
+| `gh` (angemeldet) | AppImage aus der CI, Releases | Zugriff auf GitHub |
 
 Tauri-Systempakete, wie die CI sie installiert (Ubuntu 24.04):
 

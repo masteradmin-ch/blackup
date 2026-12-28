@@ -57,7 +57,7 @@ All pages:
   ship 1.x (too old): use Syncthing's own
   [apt repository](https://apt.syncthing.net) or its release binary (see
   [`syncthing_path`](docs/operation.md#3-configuration))
-- `gh`, logged in, for `scripts/install.sh`
+- `curl` for `scripts/install.sh`
 - To build from source: Go ≥ 1.26 (`sudo dnf install golang`)
 - Only on the hub: borg 1.4.5, which `scripts/hub/backup-setup.sh` sets up
   (see [docs/hub.md](docs/hub.md))
@@ -71,7 +71,7 @@ scripts/install.sh                 # latest release: daemon + GUI
 scripts/install.sh --no-gui        # daemon only (headless client)
 ```
 
-The script downloads the release with `gh`, checks every file against
+The script downloads the release with `curl` (no login needed), checks every file against
 `SHA256SUMS`, installs `blackup` and `blackup-gui` (an AppImage, no root
 needed) into `~/.local/bin` together with the menu entry, writes the systemd
 user unit and (re)starts the daemon. On its first start the GUI adds an

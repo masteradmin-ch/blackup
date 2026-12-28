@@ -16,14 +16,19 @@
 # The hub is installed and updated with scripts/hub/setup.sh, never with
 # this script.
 #
-# Needs: gh (logged in), sha256sum. No root.
+# Needs: curl, sha256sum. No login, no root.
 set -euo pipefail
 
-REPO=masteradmin-ch/blackup
+url=https://github.com/masteradmin-ch/blackup/releases
+tag_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
 prefix_given=0
 version='' gui=1 service=1 from='' prefix=${HOME:?}/.local
 default_prefix=$prefix
-gh_bin=${BLACKUP_INSTALL_GH:-gh}
+
+# get <curl args…>: https only, also after a redirect. A stalled download ends.
+get() {
+  curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 20 --speed-limit 1000 --speed-time 60 "$@"
+}
 
 usage() { sed -n '2,/^# Needs/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -31,7 +36,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version)
       [ $# -ge 2 ] || usage
-      case $2 in v[0-9]*) ;; *) echo "--version must look like v1.2.3, got: $2" >&2; exit 2 ;; esac
+      [[ $2 =~ $tag_re ]] || { echo "--version must look like v1.2.3, got: $2" >&2; exit 2; }
       version=$2; shift 2 ;;
     --no-gui) gui=0; shift ;;
     --no-service) service=0; shift ;;
@@ -85,15 +90,16 @@ if [ -n "$from" ]; then
     cp "$from/$f" "$tmp/" 2>/dev/null || { echo "missing in $from: $f" >&2; exit 1; }
   done
 else
-  command -v "$gh_bin" >/dev/null || { echo "gh is needed to download the release" >&2; exit 1; }
+  command -v curl >/dev/null || { echo "curl is needed to download the release" >&2; exit 1; }
   if [ -z "$version" ]; then
-    version=$("$gh_bin" release view -R "$REPO" --json tagName -q .tagName) ||
-      { echo "cannot find the latest release (is gh logged in? try --version vX.Y.Z)" >&2; exit 1; }
+    # /releases/latest redirects to /releases/tag/<tag>
+    latest=$(get -o /dev/null -w '%{url_effective}' "$url/latest") || latest=''
+    version=${latest##*/}
+    [[ $version =~ $tag_re ]] || { echo "cannot find the latest release (no network? try --version vX.Y.Z)" >&2; exit 1; }
   fi
-  args=()
-  for f in "${files[@]}" SHA256SUMS; do args+=(-p "$f"); done
-  "$gh_bin" release download "$version" -R "$REPO" -D "$tmp" "${args[@]}" ||
-    { echo "download of $version failed" >&2; exit 1; }
+  for f in "${files[@]}" SHA256SUMS; do
+    get -o "$tmp/$f" "$url/download/$version/$f" || { echo "download of $f ($version) failed: nothing was installed" >&2; exit 1; }
+  done
 fi
 
 # Every file we install must be listed in SHA256SUMS and match it.
@@ -102,6 +108,11 @@ for f in "${files[@]}"; do
 done
 (cd "$tmp" && grep -E "  ($(IFS='|'; echo "${files[*]//./\\.}"))\$" SHA256SUMS | sha256sum -c --quiet -) ||
   { echo "checksum mismatch: nothing was installed" >&2; exit 1; }
+
+# Whatever an interrupted `blackup update` left to finish is settled now.
+if [ "$prefix" = "$default_prefix" ]; then
+  rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/blackup/update/previous/update.json"
+fi
 
 # Atomic replace: a running daemon keeps its old file until it restarts.
 place() { # <src> <dest> <mode>

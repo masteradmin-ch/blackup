@@ -26,8 +26,8 @@ Auf jedem Gerät, nacheinander:
 Der Hub wird mit `scripts/hub/setup.sh` installiert und aktualisiert, nie mit
 `install.sh` (siehe [hub.de.md](hub.de.md)).
 
-Das Skript lädt das Release mit `gh` herunter (`gh` muss
-angemeldet sein; mit `--from` nicht nötig), prüft jede Datei
+Das Skript lädt das Release mit `curl` herunter (ohne
+Anmeldung; mit `--from` entfällt das), prüft jede Datei
 gegen `SHA256SUMS` (das schützt vor beschädigten oder unvollständigen
 Downloads, nicht vor einem kompromittierten Release, da die Prüfsummen aus
 demselben Release stammen) und installiert nach `~/.local`. Es braucht kein

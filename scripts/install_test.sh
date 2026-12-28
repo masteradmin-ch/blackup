@@ -83,6 +83,15 @@ BLACKUP_INSTALL_NO_FUSE=0 run "$h1d" --from "$rel" >/dev/null || fail "default i
 [ -x "$h1d/.local/bin/blackup" ] || fail "unusual HOME: blackup missing"
 [ "$(stat -c %a "$h1/.local/bin/blackup")" = 755 ] || fail "wrong mode"
 
+# an interrupted `blackup update` is settled by an installation, but not by a test one
+mark=$h1/.local/state/blackup/update/previous/update.json
+mkdir -p "${mark%/*}"
+echo '{}' >"$mark"
+run "$h1" --from "$rel" --prefix "$h1/pfx" >/dev/null || fail "install below a test prefix failed"
+[ -e "$mark" ] || fail "a test install removed the mark of the real one"
+XDG_STATE_HOME='' run "$h1" --from "$rel" >/dev/null || fail "install after an interrupted update failed"
+[ ! -e "$mark" ] || fail "the mark of an interrupted update is still there"
+
 # 2. tampered file: nothing installed, exit 1
 rel2=$work/rel2
 make_release "$rel2"
@@ -128,6 +137,8 @@ run "$h5" --bogus >/dev/null 2>&1 && rc=0 || rc=$?
 [ "$rc" = 2 ] || fail "unknown option: exit $rc, want 2"
 run "$h5" --version 1.2.3 >/dev/null 2>&1 && rc=0 || rc=$?
 [ "$rc" = 2 ] || fail "bad --version: exit $rc, want 2"
+run "$h5" --version "v1.2.3/../x" >/dev/null 2>&1 && rc=0 || rc=$?
+[ "$rc" = 2 ] || fail "--version with a path: exit $rc, want 2"
 run "$h5" --version -x >/dev/null 2>&1 && rc=0 || rc=$?
 [ "$rc" = 2 ] || fail "option-like --version: exit $rc, want 2"
 
@@ -172,43 +183,64 @@ echo "$out" | grep -q "no systemd user session: restart the daemon yourself" || 
 echo "$out" | grep -qF "CLI and GUI find the daemon with or without XDG_RUNTIME_DIR." || fail "no-systemd: socket hint missing"
 ! grep -qE " (enable|restart) blackup" "$h10b/systemctl.log" || fail "no-systemd: systemctl was used"
 
-# 10. download path with a fake gh; and gh missing
+# 10. download with a fake curl; gh is never needed
 cat >"$work/fakebin/gh" <<'EOF'
 #!/bin/sh
-echo "$*" >>"$FAKE_GH_LOG"
-case "$1 $2" in
-  "release view") echo v9.9.9 ;;
-  "release download")
-    dest=''; files=''
-    while [ $# -gt 0 ]; do
-      case "$1" in -D) dest=$2; shift ;; -p) files="$files $2"; shift ;; esac
-      shift
-    done
-    for f in $files; do cp "$FAKE_RELEASE/$f" "$dest/"; done ;;
+echo "$*" >>"$HOME/gh.log"
+exit 1
+EOF
+cat >"$work/fakebin/curl" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$HOME/curl.log"
+case "$*" in *"--proto =https --proto-redir =https"*) ;; *) echo "not limited to https" >&2; exit 99 ;; esac
+out='' url=''
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out=$2; shift ;; https://*) url=$1 ;; esac
+  shift
+done
+[ -z "$FAKE_CURL_FAIL" ] || case "$url" in *"$FAKE_CURL_FAIL") echo part >"$out"; exit 22 ;; esac
+case "$url" in
+  */releases/latest) printf %s "$FAKE_LATEST" ;;
+  *) cp "$FAKE_RELEASE/${url##*/}" "$out" ;;
 esac
 EOF
-chmod +x "$work/fakebin/gh"
+chmod +x "$work/fakebin/gh" "$work/fakebin/curl"
+base=https://github.com/masteradmin-ch/blackup/releases
+export FAKE_RELEASE=$rel FAKE_LATEST=$base/tag/v9.9.9 FAKE_CURL_FAIL=''
+
 h11=$work/h11
 mkdir -p "$h11"
-FAKE_RELEASE=$rel FAKE_GH_LOG=$h11/gh.log run "$h11" >/dev/null || fail "gh download install failed"
-grep -q "release download v9.9.9" "$h11/gh.log" || fail "latest tag not resolved"
-[ -x "$h11/.local/bin/blackup-gui" ] || fail "gh install: gui missing"
+run "$h11" >/dev/null || fail "download install failed"
+grep -q "$base/download/v9.9.9/blackup-linux-amd64\$" "$h11/curl.log" || fail "latest tag not resolved"
+[ -x "$h11/.local/bin/blackup-gui" ] || fail "download install: gui missing"
+[ ! -e "$h11/gh.log" ] || fail "gh was called"
+
 h12=$work/h12
 mkdir -p "$h12"
-FAKE_RELEASE=$rel FAKE_GH_LOG=$h12/gh.log run "$h12" --version v1.0.0 --no-gui >/dev/null || fail "gh --version install failed"
-grep -q "release download v1.0.0" "$h12/gh.log" || fail "explicit tag not used"
-h13=$work/h13
-mkdir -p "$h13"
-out=$(BLACKUP_INSTALL_GH=no-such-gh run "$h13" 2>&1) && rc=0 || rc=$?
-[ "$rc" = 1 ] || fail "gh missing: exit $rc, want 1"
-echo "$out" | grep -q "gh is needed" || fail "gh missing: message missing"
-# gh fails while resolving the latest release: exit 1 with a message (93b)
-printf '#!/bin/sh\nexit 4\n' >"$work/fakebin/gh-fail"
-chmod +x "$work/fakebin/gh-fail"
-h14=$work/h14
-mkdir -p "$h14"
-out=$(BLACKUP_INSTALL_GH=gh-fail run "$h14" 2>&1) && rc=0 || rc=$?
-[ "$rc" = 1 ] || fail "gh release view failing: exit $rc, want 1"
-echo "$out" | grep -q "cannot find the latest release" || fail "gh release view failing: message missing"
+run "$h12" --version v1.0.0 --no-gui >/dev/null || fail "--version install failed"
+grep -q "$base/download/v1.0.0/" "$h12/curl.log" || fail "explicit tag not used"
+! grep -qE "/latest|AppImage" "$h12/curl.log" || fail "--version --no-gui asked for more than it needs"
+
+refused() { # <name> <message>: exit 1, the message, nothing installed
+  local h=$work/refused-$1 out rc
+  mkdir -p "$h"
+  out=$(run "$h" 2>&1) && rc=0 || rc=$?
+  [ "$rc" = 1 ] || fail "$1: exit $rc, want 1"
+  echo "$out" | grep -q "$2" || fail "$1: message missing in: $out"
+  [ ! -e "$h/.local/bin" ] || fail "$1: something was installed"
+}
+FAKE_CURL_FAIL=/latest refused offline "cannot find the latest release"
+FAKE_LATEST=$base refused no-release "cannot find the latest release"
+FAKE_LATEST=$base/tag/v1.0.0-rc.1 refused odd-tag "cannot find the latest release"
+FAKE_LATEST='https://github.com/login?x=/v1.0.0;id' refused login-page "cannot find the latest release"
+FAKE_CURL_FAIL=/blackup-gui.png refused broken-download "download of blackup-gui.png (v9.9.9) failed"
+FAKE_RELEASE=$rel2 refused bad-sum "checksum mismatch"
+
+# without curl: a clear message (a PATH with only what the script needs before)
+mkdir -p "$work/nocurl" "$work/h13"
+for c in bash mktemp rm; do ln -s "$(command -v "$c")" "$work/nocurl/$c"; done
+out=$(HOME=$work/h13 PATH=$work/nocurl bash "$script" 2>&1) && rc=0 || rc=$?
+[ "$rc" = 1 ] || fail "curl missing: exit $rc, want 1"
+echo "$out" | grep -q "curl is needed" || fail "curl missing: message missing in: $out"
 
 echo "install_test.sh: OK"

@@ -62,7 +62,7 @@ Alle Seiten:
   [apt-Repository von Syncthing](https://apt.syncthing.net) oder dessen
   Release-Binary verwenden (siehe
   [`syncthing_path`](docs/operation.de.md#3-konfiguration))
-- `gh`, angemeldet, für `scripts/install.sh`
+- `curl` für `scripts/install.sh`
 - Zum Bauen aus dem Quellcode: Go ≥ 1.26 (`sudo dnf install golang`)
 - Nur auf dem Hub: borg 1.4.5, das `scripts/hub/backup-setup.sh` einrichtet
   (siehe [docs/hub.de.md](docs/hub.de.md))
@@ -77,7 +77,7 @@ scripts/install.sh                 # latest release: daemon + GUI
 scripts/install.sh --no-gui        # daemon only (headless client)
 ```
 
-Das Skript lädt das Release mit `gh` herunter, prüft jede Datei gegen
+Das Skript lädt das Release mit `curl` herunter (ohne Anmeldung), prüft jede Datei gegen
 `SHA256SUMS`, installiert `blackup` und `blackup-gui` (ein AppImage, kein
 root nötig) samt Menüeintrag nach `~/.local/bin`, schreibt die
 systemd-User-Unit und (re)startet den Daemon. Beim ersten Start legt die GUI
