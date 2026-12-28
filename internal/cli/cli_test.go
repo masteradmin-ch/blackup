@@ -19,6 +19,7 @@ import (
 )
 
 type fake struct {
+	git            model.GitSettingsView
 	calls          []string
 	err            error
 	resolveFailAt  int // the n-th ResolveConflicts call (1-based) fails
@@ -144,6 +145,14 @@ func (f *fake) ResolveConflicts(_ context.Context, _ string, req model.ResolveRe
 	return res, f.rec("ResolveConflicts:" + req.Keep)
 }
 func (f *fake) SetDeviceName(_ context.Context, n string) error { return f.rec("SetDeviceName:" + n) }
+func (f *fake) GitSettings(context.Context) (model.GitSettingsView, error) {
+	return f.git, f.rec("GitSettings")
+}
+
+func (f *fake) ApplyGitSettings(context.Context) (model.GitSettingsView, error) {
+	return f.git, f.rec("ApplyGitSettings")
+}
+
 func (f *fake) DeviceAddresses(context.Context) (model.AddressesView, error) {
 	return model.AddressesView{Addresses: []string{"tcp://h:1"}, Pools: []model.AddressPool{{Pool: "p", Announced: true}}}, f.rec("DeviceAddresses")
 }

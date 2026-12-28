@@ -675,6 +675,16 @@ export interface InviteView {
   code: string;
 }
 /**
+ * GitSettingsView holds the two global Git settings that synced repositories
+ * need on every device; a value is empty when it is not set.
+ */
+export interface GitSettingsView {
+  installed: boolean; // git exists on this device
+  check_stat: string;
+  trust_ctime: string;
+  ok: boolean; // both are as they should be
+}
+/**
  * ConflictSide is what is known about one side of a conflict (from a stat).
  */
 export interface ConflictSide {

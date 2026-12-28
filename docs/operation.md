@@ -488,6 +488,12 @@ request fails, the copies done so far are listed and the rest as
 copy by hand; the deletion syncs to all members. The GUI marks pools with
 conflict copies orange and notifies once per new copy.
 
+**Git repositories in a pool** need two global Git settings on every device,
+otherwise Git keeps rewriting `.git/index` and the devices produce conflicts of
+it: `core.checkStat = minimal` and `core.trustctime = false`.
+`blackup device git-settings` shows whether they are set, `--apply` sets them in
+the global Git config of your user. blackup never sets them on its own.
+
 Overwritten and deleted files are not conflicts: they are in `.stversions`
 (by default for 7 days, see `pool set --keep-versions`) and, with a hub backup, in the archives
 ([backup.md, section 6](backup.md#6-versions-and-restore)).

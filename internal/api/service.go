@@ -52,6 +52,10 @@ type Service interface {
 	SetDeviceName(ctx context.Context, name string) error
 	DeviceAddresses(ctx context.Context) (model.AddressesView, error)
 	SetDeviceAddresses(ctx context.Context, addrs []string) (model.AddressesView, error)
+	// GitSettings reads the global Git settings synced repositories need;
+	// ApplyGitSettings sets them (API level 4).
+	GitSettings(ctx context.Context) (model.GitSettingsView, error)
+	ApplyGitSettings(ctx context.Context) (model.GitSettingsView, error)
 }
 
 // BackupService runs backups on this device (Phase-3 spec §7); it is
