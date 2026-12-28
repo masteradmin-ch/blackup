@@ -21,8 +21,8 @@ Contents:
 
 ### 1.1 With `install.sh`
 
-The normal way for clients. It needs a checkout of this repository, `gh`
-(logged in) and `sha256sum`; no root.
+The normal way for clients. It needs a checkout of this repository, `curl`
+and `sha256sum`; no login and no root.
 
 ```bash
 scripts/install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--prefix DIR]
@@ -96,9 +96,8 @@ Every release (tag `v*`) carries these assets:
 Without a checkout you can fetch `install.sh` itself and use it as in 1.1:
 
 ```bash
-gh api 'repos/masteradmin-ch/blackup/contents/scripts/install.sh?ref=v0.5.2' \
-  -H 'Accept: application/vnd.github.raw+json' > install.sh
-bash install.sh --version v0.5.2
+curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.6.0/scripts/install.sh
+bash install.sh --version v0.6.0
 ```
 
 Or do its steps by hand (daemon only):
@@ -117,8 +116,8 @@ blackup version && blackup status
 
 ### 1.4 Offline
 
-Download the assets on a machine with `gh` (`gh release download <tag> -R
-masteradmin-ch/blackup -D <dir>`), copy the folder over and run
+Download the assets on another machine (from the release page, or with
+`gh release download <tag> -R masteradmin-ch/blackup -D <dir>`), copy the folder over and run
 `scripts/install.sh --from <dir>` there. `--from` needs every file the
 install uses plus `SHA256SUMS` (with `--no-gui` only the daemon, the unit
 template and `SHA256SUMS`).
