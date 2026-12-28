@@ -52,8 +52,8 @@ export function t(key: Key | PluralKey, params?: Params): string {
   });
 }
 
-export function formatDate(d: string | Date): string {
-  return new Intl.DateTimeFormat(current.code, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(d));
+export function formatDate(d: string | Date, seconds = false): string {
+  return new Intl.DateTimeFormat(current.code, { dateStyle: 'medium', timeStyle: seconds ? 'medium' : 'short' }).format(new Date(d));
 }
 
 const byteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
@@ -68,19 +68,19 @@ export function formatBytes(n: number): string {
   return `${new Intl.NumberFormat(current.code, { maximumFractionDigits: 1 }).format(v)} ${byteUnits[i]}`;
 }
 
-export function formatDuration(seconds: number): string {
+export function formatDuration(seconds: number, unitDisplay: 'short' | 'long' = 'short'): string {
   const steps: [Intl.NumberFormatOptions['unit'], number][] = [['day', 86400], ['hour', 3600], ['minute', 60]];
   for (const [unit, size] of steps) {
     if (seconds >= size && seconds % size === 0) {
-      return new Intl.NumberFormat(current.code, { style: 'unit', unit, unitDisplay: 'short' }).format(seconds / size);
+      return new Intl.NumberFormat(current.code, { style: 'unit', unit, unitDisplay }).format(seconds / size);
     }
   }
   const pick = steps.find(([, size]) => seconds >= size);
   if (pick) {
-    return new Intl.NumberFormat(current.code, { style: 'unit', unit: pick[0], unitDisplay: 'short', maximumFractionDigits: 1 })
+    return new Intl.NumberFormat(current.code, { style: 'unit', unit: pick[0], unitDisplay, maximumFractionDigits: 1 })
       .format(seconds / pick[1]);
   }
-  return new Intl.NumberFormat(current.code, { style: 'unit', unit: 'second', unitDisplay: 'short' }).format(seconds);
+  return new Intl.NumberFormat(current.code, { style: 'unit', unit: 'second', unitDisplay }).format(seconds);
 }
 
 /** completion is 0..100 as the daemon reports it. */

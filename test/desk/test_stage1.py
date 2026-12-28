@@ -220,12 +220,11 @@ def test_09_resolve_conflict_turns_tray_green(cluster):
     gui.open_window(a)
     gui.nav(a, "Overview")
     gui.open_pool(a, SHARED)
-    gui.wait_text(a, re.escape(copy), 60)                                        # the copy's row in the list
-    gui.click(a, "Select all", role="check box")
-    gui.click(a, "Keep current", role="button")
-    gui.click(a, "Resolve", role="button")                                       # the confirm dialog
+    gui.wait_text(a, r"both\.txt", 60)                                           # the file's entry in the list
+    gui.click(a, "Keep the one in use for all", role="button")
+    gui.click(a, "Yes, do it", role="button")                                    # the confirm dialog
     gui.wait_tray(a, "Everything in sync", 15)                                   # Refresh, not the 60 s throttle
-    gui.wait_text(a, r"[1-9]\d* resolved, 0 skipped", 10)                     # usually one copy, B's
+    gui.wait_text(a, r"Done for 1 file\.", 10, contains=True)
     poll.until(lambda: _copies_on(b, SHARED, False), 120, "conflict copy gone on B",
                retry_on=(LookupError, eng.EngineError))
     assert a.read(base) == "from a\n", a.read(base)                              # current kept

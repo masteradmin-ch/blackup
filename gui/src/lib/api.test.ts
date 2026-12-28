@@ -37,12 +37,12 @@ describe('api', () => {
       copy: { exists: true, size: 1, mtime: '2026-11-01T10:00:00Z' }, current: { exists: true, size: 2, mtime: '2026-11-01T09:00:00Z' },
     };
     fake.on('GET', '/v1/pools/p1/conflicts', { files: ['a.sync-conflict-1.txt'], items: [it1] });
-    expect(await api.conflicts('p1')).toEqual([it1]);
+    expect((await api.conflicts('p1')).items).toEqual([it1]);
     fake.on('GET', '/v1/pools/p1/conflicts', { files: ['b.sync-conflict-2.txt'] });
     const old = await api.conflicts('p1');
-    expect(old.map((i) => i.path)).toEqual(['b.sync-conflict-2.txt']);
+    expect(old.items.map((i) => i.path)).toEqual(['b.sync-conflict-2.txt']);
     fake.on('GET', '/v1/pools/p1/conflicts', {});
-    expect(await api.conflicts('p1')).toEqual([]);
+    expect((await api.conflicts('p1')).items).toEqual([]);
   });
 
   it('asks for one conflict diff with the copy path escaped in the query', async () => {

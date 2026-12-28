@@ -1,73 +1,97 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import * as api from '../lib/api';
   import type { ConflictItem, ResolveItemResult } from '../lib/gen/model';
-  import { t, hasKey, formatBytes, formatDate } from '../lib/i18n/index.svelte';
+  import { t, hasKey, formatDuration } from '../lib/i18n/index.svelte';
   import { canAct } from '../lib/stores/connection.svelte';
   import { reloadTopics } from '../lib/stores/topics.svelte';
-  import { ambiguousCount, batches, expectOf, groupSizes, RESOLVE_BATCH } from '../lib/conflicts';
+  import {
+    batches, bulkPlan, expectOf, groupByFile, RESOLVE_BATCH, takeOneThenKeepRest, versionTimes, type ConflictFileGroup, type Keep,
+  } from '../lib/conflicts';
   import Button from '../lib/ui/Button.svelte';
   import ConfirmDialog from '../lib/ui/ConfirmDialog.svelte';
   import Field from '../lib/ui/Field.svelte';
   import ErrorText from './parts/ErrorText.svelte';
-  import ConflictDetail from './ConflictDetail.svelte';
+  import ConflictFile from './ConflictFile.svelte';
+  import ConflictGitHint from './ConflictGitHint.svelte';
 
-  /** The daemon API level that can resolve conflicts (model.APILevel 3). */
+  /** Daemon API levels: resolving, and Git classes with the Git settings. */
   const RESOLVE_LEVEL = 3;
+  const GIT_LEVEL = 4;
 
-  type Keep = 'current' | 'copy';
+  /** What the confirmation is about: one file (with the version to use, if another), or several. */
+  type Choice =
+    | { file: ConflictFileGroup; other: ConflictItem | null }
+    | { keep: Keep; files: ConflictFileGroup[]; git: number; several: number };
 
-  let { ref, items, apiLevel }: { ref: string; items: ConflictItem[]; apiLevel: number | null } = $props();
+  let { ref, view, apiLevel, versionsHref }: {
+    ref: string; view: api.Conflicts | null; apiLevel: number | null; versionsHref: string;
+  } = $props();
 
   const uid = $props.id();
   let filter = $state('');
-  const selected = new SvelteSet<string>();
-  // reason per copy path from the last resolve; cleared by the next one
-  const reasons = new SvelteMap<string, string>();
-  let result = $state<{ resolved: number; skipped: number } | null>(null);
+  const selected = new SvelteSet<string>(); // file paths
+  const reasons = new SvelteMap<string, string>(); // per file, from the last choice; cleared by the next one
+  let result = $state<{ done: number; left: number; putAway: boolean } | null>(null);
   let error = $state<api.ApiError | null>(null);
-  let confirm = $state<Keep | null>(null);
-  // the row a single-row action targets; null means the bulk selection
-  let single = $state<ConflictItem | null>(null);
-  const expanded = new SvelteSet<string>();
+  let choice = $state.raw<Choice | null>(null);
   let busy = $state(false);
 
+  const items = $derived(view?.items ?? []);
   const canResolve = $derived(apiLevel !== null && apiLevel >= RESOLVE_LEVEL);
-  const groups = $derived(groupSizes(items));
-  const shown = $derived(items.filter((i) => i.path.startsWith(filter)));
-  // actions act on the selected rows the filter shows, never on hidden ones
-  const chosen = $derived(shown.filter((i) => selected.has(i.path)));
-  const allShown = $derived(shown.length > 0 && shown.every((i) => selected.has(i.path)));
-  const todo = $derived(single ? [single] : chosen);
-  const ambiguous = $derived(confirm === 'copy' ? ambiguousCount(todo) : 0);
+  const files = $derived(groupByFile(items));
+  const shown = $derived(files.filter((f) => f.path.startsWith(filter)));
+  // actions act on the files the filter shows, never on hidden ones
+  const chosen = $derived(shown.filter((f) => selected.has(f.path)));
+  const allShown = $derived(shown.length > 0 && chosen.length === shown.length);
+  const locked = $derived(busy || !canAct());
+  const retention = $derived(
+    view?.file_count === undefined || view.keep_versions_s === undefined ? '' // before API level 4
+      : view.keep_versions_s === 0 ? t('conflicts.retentionForever')
+        : t('conflicts.retention', { time: formatDuration(view.keep_versions_s, 'long') }));
+
+  // a file that is gone from the list must not come back selected
+  $effect(() => {
+    if (!view) return;
+    const listed = new Set(files.map((f) => f.path));
+    untrack(() => { for (const p of [...selected]) if (!listed.has(p)) selected.delete(p); });
+  });
 
   function toggle(path: string) {
     if (selected.has(path)) selected.delete(path);
     else selected.add(path);
   }
 
-  function toggleExpanded(path: string) {
-    if (expanded.has(path)) expanded.delete(path);
-    else expanded.add(path);
+  function toggleAll() {
+    const add = !allShown;
+    for (const f of shown) {
+      if (add) selected.add(f.path);
+      else selected.delete(f.path);
+    }
   }
 
-  function ask(keep: Keep, row: ConflictItem | null) {
-    single = row;
-    confirm = keep;
+  function ask(keep: Keep, list: ConflictFileGroup[]) {
+    choice = { keep, ...bulkPlan(list, keep) };
   }
 
   function cancel() {
-    if (busy) return;
-    confirm = null;
-    single = null;
+    if (!busy) choice = null;
   }
 
-  function toggleAll() {
-    const add = !allShown;
-    for (const i of shown) {
-      if (add) selected.add(i.path);
-      else selected.delete(i.path);
-    }
+  function question(c: Choice): string {
+    if ('files' in c) return t(c.keep === 'copy' ? 'conflicts.confirm.takeBulk' : 'conflicts.confirm.keepBulk', { count: c.files.length });
+    const file = c.file.path;
+    if (!c.other) return t(c.file.current.exists ? 'conflicts.confirm.keepOne' : 'conflicts.confirm.leaveDeleted', { file });
+    const text = t(c.file.current.exists ? 'conflicts.confirm.takeOne' : 'conflicts.confirm.bringBack', { file, when: versionTimes(c.file).get(c.other.path) ?? '' });
+    const rest = c.file.others.length - 1;
+    return rest > 0 ? `${text} ${t('conflicts.confirm.restAway', { count: rest })}` : text;
+  }
+
+  /** Whether the choice puts any version away: bringing back a file's only version does not. */
+  function putsAway(c: Choice): boolean {
+    if ('files' in c) return c.keep === 'current' || c.files.some((f) => f.current.exists);
+    return !c.other || c.file.current.exists || c.file.others.length > 1;
   }
 
   function reasonText(reason: string): string {
@@ -76,32 +100,47 @@
     return hasKey(key) ? t(key) : reason;
   }
 
-  async function resolve() {
-    const keep = confirm;
-    if (!keep || busy) return;
-    const rows = todo;
+  async function carryOut(c: Choice, results: ResolveItemResult[]) {
+    if ('file' in c && c.other) {
+      results.push(...(await takeOneThenKeepRest(ref, c.file, c.other.path)));
+      return;
+    }
+    const keep = 'files' in c ? c.keep : 'current';
+    const others = 'files' in c ? c.files.flatMap((f) => f.others) : c.file.others;
+    for (const batch of batches(others, RESOLVE_BATCH)) {
+      results.push(...(await api.resolveConflicts(ref, { keep, items: batch.map(expectOf) })).items);
+    }
+  }
+
+  async function confirm() {
+    const c = choice;
+    if (!c || busy) return;
     busy = true;
     error = null;
-    const done = { resolved: 0, skipped: 0, items: [] as ResolveItemResult[] };
+    // the daemon's answer names the versions; the list and the counts are per file
+    const fileOf = new Map(('files' in c ? c.files : [c.file]).flatMap((f) => f.others.map((o) => [o.path, f.path] as const)));
+    const results: ResolveItemResult[] = [];
     try {
-      for (const batch of batches(rows, RESOLVE_BATCH)) {
-        const r = await api.resolveConflicts(ref, { keep, items: batch.map(expectOf) });
-        done.resolved += r.resolved;
-        done.skipped += r.skipped;
-        done.items.push(...r.items);
-      }
+      await carryOut(c, results);
     } catch (e) {
       error = api.toApiError(e);
     } finally {
       reasons.clear();
-      for (const r of done.items) {
-        // resolved rows leave the list with the reload; skipped ones stay selected
-        if (r.result === 'resolved') selected.delete(r.path);
-        else reasons.set(r.path, r.reason ?? '');
+      const touched = new Set<string>();
+      for (const r of results) {
+        const file = fileOf.get(r.path) ?? r.path;
+        touched.add(file);
+        if (r.result !== 'resolved') reasons.set(file, reasonText(r.reason ?? ''));
       }
-      result = done.items.length > 0 ? { resolved: done.resolved, skipped: done.skipped } : null;
-      confirm = null;
-      single = null;
+      // one of several versions is in use now, but the others could not be put away
+      if ('file' in c && c.other && results.some((r) => r.path === c.other?.path && r.result === 'resolved')) {
+        const reason = reasons.get(c.file.path);
+        if (reason !== undefined) reasons.set(c.file.path, `${t('conflicts.partly')} ${reason}`);
+      }
+      // files that are done leave the selection, the others stay selected
+      for (const f of touched) if (!reasons.has(f)) selected.delete(f);
+      result = touched.size > 0 ? { done: touched.size - reasons.size, left: reasons.size, putAway: putsAway(c) && results.some((r) => r.result === 'resolved') } : null;
+      choice = null;
       busy = false;
       // the watch also sends the conflicts topic; reload now so the list follows right away
       void reloadTopics(['conflicts']);
@@ -109,10 +148,14 @@
   }
 </script>
 
-<!-- the last resolve's outcome; also shown when it emptied the list -->
+<!-- the last choice's outcome; also shown when it emptied the list -->
 {#snippet outcome()}
   {#if result}
-    <p class="result" role="status" data-testid="conflicts-result">{t('conflicts.result', result)}</p>
+    <p class="result" role="status" data-testid="conflicts-result">
+      {#if result.done > 0}{t('conflicts.result', { count: result.done })}{/if}
+      {#if result.left > 0}{t('conflicts.resultSkipped', { count: result.left })}{/if}
+      {#if result.putAway}<a href={versionsHref}>{t('conflicts.resultLink')}</a>{/if}
+    </p>
   {/if}
   <ErrorText {error} />
 {/snippet}
@@ -120,77 +163,65 @@
 {#if items.length === 0}
   {@render outcome()}
   <p class="empty" data-testid="conflicts-empty">{t('detail.noConflicts')}</p>
+{:else if !canResolve}
+  {#if apiLevel !== null}<p class="muted" data-testid="conflicts-old-daemon">{t('conflicts.oldDaemon')}</p>{/if}
+  <ul class="list" data-testid="conflicts">
+    {#each items as i (i.path)}<li class="mono">{i.path}</li>{/each}
+  </ul>
 {:else}
-  {#if canResolve}
-    <div class="controls" data-testid="conflicts-controls">
-      <label class="all">
-        <input type="checkbox" checked={allShown} disabled={shown.length === 0} onchange={toggleAll} data-testid="conflicts-select-all" />
-        {t('conflicts.selectAll')}
-      </label>
-      <Field id="{uid}-filter" label={t('conflicts.filter')} bind:value={filter} mono testid="conflicts-filter" />
-      <div class="actions">
-        <Button variant="secondary" disabled={chosen.length === 0 || busy || !canAct()} onclick={() => ask('current', null)}
-                testid="conflicts-keep-current">{t('conflicts.keepCurrent')}</Button>
-        <Button variant="secondary" disabled={chosen.length === 0 || busy || !canAct()} onclick={() => ask('copy', null)}
-                testid="conflicts-take-copies">{t('conflicts.takeCopies')}</Button>
-      </div>
+  <p data-testid="conflicts-intro"><strong>{t('conflicts.intro', { count: files.length })}</strong> {t('conflicts.introHint')}</p>
+  {#if apiLevel !== null && apiLevel >= GIT_LEVEL && files.some((f) => f.git)}<ConflictGitHint />{/if}
+  <div class="controls" data-testid="conflicts-controls">
+    <label class="all">
+      <input type="checkbox" checked={allShown} disabled={shown.length === 0} onchange={toggleAll} data-testid="conflicts-select-all" />
+      {t('conflicts.selectAll')}
+    </label>
+    <Field id="{uid}-filter" label={t('conflicts.filter')} bind:value={filter} mono testid="conflicts-filter" />
+    <div class="actions">
+      <Button variant="secondary" disabled={locked || bulkPlan(shown, 'current').files.length === 0} onclick={() => ask('current', shown)}
+              testid="conflicts-keep-all">{t('conflicts.keepAll')}</Button>
+      {#if chosen.length > 0}
+        <Button variant="secondary" disabled={locked || bulkPlan(chosen, 'current').files.length === 0} onclick={() => ask('current', chosen)}
+                testid="conflicts-keep-selected">{t('conflicts.keepSelected')}</Button>
+        <Button variant="secondary" disabled={locked || bulkPlan(chosen, 'copy').files.length === 0} onclick={() => ask('copy', chosen)}
+                testid="conflicts-take-selected">{t('conflicts.takeSelected')}</Button>
+      {/if}
     </div>
-    {@render outcome()}
-  {:else if apiLevel !== null}
-    <p class="hint" data-testid="conflicts-old-daemon">{t('conflicts.oldDaemon')}</p>
-  {/if}
+  </div>
+  {@render outcome()}
 
   {#if shown.length === 0}
     <p class="empty" data-testid="conflicts-no-match">{t('conflicts.noMatch')}</p>
   {:else}
     <ul class="list" data-testid="conflicts">
-      {#each shown as c (c.path)}
-        {@const reason = reasons.get(c.path)}
-        {@const group = groups.get(c.current_path) ?? 0}
-        <li class="conflict" class:skipped={reason !== undefined} data-testid="conflict-row-{c.path}">
-          <div class="line">
-            {#if canResolve}
-              <label class="pick">
-                <input type="checkbox" checked={selected.has(c.path)} onchange={() => toggle(c.path)} data-testid="conflict-select-{c.path}" />
-                <span class="mono">{c.path}</span>
-              </label>
-              <span class="meta">
-                {#if c.origin}<span>{t('conflicts.from', { origin: c.origin })}</span> · {/if}<span>{formatDate(c.copy.mtime)}</span> · <span>{formatBytes(c.copy.size)}</span>
-              </span>
-              {#if !c.current.exists}<span class="marker">{t('conflicts.currentMissing')}</span>{/if}
-              {#if group > 1}<span class="marker" title={c.current_path}>{t('conflicts.group', { count: group })}</span>{/if}
-              {#if reason !== undefined}<span class="reason" data-testid="conflict-reason-{c.path}">{reasonText(reason)}</span>{/if}
-              <button type="button" class="expander" aria-expanded={expanded.has(c.path)} aria-label={t('conflicts.details', { path: c.path })}
-                      data-testid="conflict-expand-{c.path}" onclick={() => toggleExpanded(c.path)}>{expanded.has(c.path) ? '▾' : '▸'}</button>
-            {:else}
-              <span class="mono">{c.path}</span>
-            {/if}
-          </div>
-          {#if canResolve && expanded.has(c.path)}
-            <ConflictDetail {ref} item={c} disabled={busy || !canAct()} onresolve={(keep) => ask(keep, c)} />
-          {/if}
-        </li>
+      {#each shown as f (f.path)}
+        <ConflictFile {ref} file={f} disabled={locked} reason={reasons.get(f.path)} selected={selected.has(f.path)}
+                      onselect={() => toggle(f.path)} onkeep={() => { choice = { file: f, other: null }; }}
+                      ontake={(other) => { choice = { file: f, other }; }} />
       {/each}
     </ul>
   {/if}
+  {#if retention}<p class="muted" data-testid="conflicts-retention">{retention}</p>{/if}
 {/if}
 
-<ConfirmDialog open={confirm !== null} title={t('conflicts.confirmTitle')} confirmLabel={t('conflicts.confirmOk')} {busy}
-               onconfirm={resolve} oncancel={cancel}>
-  <p>{t('conflicts.confirm', { count: todo.length, action: confirm === 'copy' ? t('conflicts.action.copy') : t('conflicts.action.current') })}</p>
-  {#if ambiguous > 0}<p>{t('conflicts.ambiguous', { count: ambiguous })}</p>{/if}
+<ConfirmDialog open={choice !== null} title={t('conflicts.confirmTitle')} confirmLabel={t('conflicts.confirmOk')} {busy}
+               onconfirm={confirm} oncancel={cancel}>
+  {#if choice}
+    <p class="mono">{question(choice)} {putsAway(choice) ? retention : ''}</p>
+    {#if 'files' in choice}
+      {@const gone = choice.files.filter((f) => !f.current.exists).length}
+      {#if gone > 0}<p>{t(choice.keep === 'current' ? 'conflicts.confirm.deleted' : 'conflicts.confirm.comeBack', { count: gone })}</p>{/if}
+      {#if choice.git > 0}<p>{t('conflicts.leftOut.git', { count: choice.git })}</p>{/if}
+      {#if choice.several > 0}<p>{t('conflicts.leftOut.several', { count: choice.several })}</p>{/if}
+    {/if}
+  {/if}
 </ConfirmDialog>
 
 <style>
   .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1rem; margin-bottom: 0.5rem; }
-  .controls .actions { display: flex; gap: 0.5rem; }
-  .all, .pick { display: inline-flex; align-items: baseline; gap: 0.4rem; }
-  .mono { unicode-bidi: isolate; }
-  .conflict { padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--line); }
-  .conflict.skipped { background: var(--warning-bg); }
-  .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; }
-  .meta, .hint { color: var(--muted); }
-  .marker { font-size: 0.85rem; border: 1px solid var(--line); border-radius: 0.6rem; padding: 0 0.4rem; }
-  .reason { color: var(--problem); }
-  .expander { background: none; border: 1px solid var(--line); border-radius: 0.3rem; color: inherit; cursor: pointer; padding: 0 0.4rem; }
+  .controls .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .all { display: inline-flex; align-items: baseline; gap: 0.4rem; }
+  .list { list-style: none; padding: 0; margin: 0; }
+  .mono { unicode-bidi: isolate; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
 </style>

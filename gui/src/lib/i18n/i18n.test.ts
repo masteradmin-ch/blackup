@@ -33,6 +33,11 @@ describe('language files', () => {
       expect(d['versions.inPlaceText'], lang).toContain('.stversions');
     }
   });
+  it('the conflict texts speak of files and versions, not of copies', () => {
+    for (const [k, v] of [...Object.entries(en), ...Object.entries(de)]) {
+      if (/^(conflicts|detail)\./.test(k)) expect(v, k).not.toMatch(/conflict cop|Konfliktkopie|\bcop(y|ies)\b|\bKopien?\b/i);
+    }
+  });
   it('lists English first', () => {
     expect(languages[0]).toEqual({ code: 'en', name: 'English' });
     expect(languages.map((l) => l.code)).toContain('de');
