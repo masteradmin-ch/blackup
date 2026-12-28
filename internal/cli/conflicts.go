@@ -270,6 +270,11 @@ func (a *App) confirm(cmd *cobra.Command, copies []string, byPath map[string]mod
 		note = fmt.Sprintf(" (internal Git files among them: %d, where a wrong choice can hide commits)", len(git))
 	}
 	fmt.Fprintf(a.Stderr, "%s for %s%s? [y/N] ", what, filesText(len(files)), note)
+	return a.saidYes(cmd)
+}
+
+// saidYes reads the answer to a [y/N] question.
+func (a *App) saidYes(cmd *cobra.Command) bool {
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false

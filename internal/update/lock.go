@@ -32,6 +32,8 @@ func Lock(stateDir string) (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
+var errOlder = errors.New("the latest release is older")
+
 // allowed refuses anything but a newer release.
 func allowed(current, target string) error {
 	c, ok := Parse(current)
@@ -45,7 +47,7 @@ func allowed(current, target string) error {
 	case t.Compare(c) == 0:
 		return fmt.Errorf("%s is already installed", t)
 	case t.Compare(c) < 0:
-		return fmt.Errorf("%s is older than the installed %s", t, c)
+		return fmt.Errorf("%w: %s, installed is %s", errOlder, t, c)
 	}
 	return nil
 }

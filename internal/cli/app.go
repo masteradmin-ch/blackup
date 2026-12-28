@@ -21,6 +21,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/config"
 	"github.com/masteradmin-ch/blackup/internal/daemon"
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/update"
 	"github.com/masteradmin-ch/blackup/internal/version"
 )
 
@@ -37,6 +38,8 @@ type App struct {
 	// IsTerminal reports whether stdin is a terminal (for confirmation
 	// prompts); nil: check os.Stdin.
 	IsTerminal func() bool
+	// UpdateOptions describes the installation `update` works on.
+	UpdateOptions func() (update.Options, error)
 
 	json bool
 }
@@ -62,7 +65,7 @@ func isStarting(err error) bool {
 }
 
 func Main(args []string) int {
-	a := &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Connect: connect, RunDaemon: runDaemon, Editor: runEditor, Getenv: os.Getenv}
+	a := &App{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Connect: connect, RunDaemon: runDaemon, Editor: runEditor, Getenv: os.Getenv, UpdateOptions: updateOptions}
 	return a.Run(args)
 }
 

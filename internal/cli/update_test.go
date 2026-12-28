@@ -1,12 +1,18 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/update"
 )
 
 func TestStatusNamesNewVersion(t *testing.T) {
@@ -55,10 +61,74 @@ func TestUpdateAutoCheck(t *testing.T) {
 			t.Errorf("%s: code %d out %q calls %v", arg, code, out, f.calls)
 		}
 	}
-	for _, args := range [][]string{{"--auto-check", "maybe"}, {"--auto-check", ""}, {"--check", "--auto-check", "on"}} {
+	for _, args := range [][]string{{"--auto-check", "maybe"}, {"--auto-check", ""}, {"--check", "--auto-check", "on"}, {"--yes", "--check"}, {"--yes", "--auto-check", "on"}, {}} {
 		f := &fake{}
 		if code, _, _ := run(t, f, append([]string{"update"}, args...)...); code != 2 || len(f.calls) != 0 {
 			t.Errorf("%v: code %d calls %v", args, code, f.calls)
 		}
+	}
+}
+
+// updateApp is an App whose installation finds the release latest.
+func updateApp(t *testing.T, latest, stdin string) (a *App, out, errb *bytes.Buffer, asked *int) {
+	t.Helper()
+	asked = new(int)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/latest" {
+			*asked++
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"tag_name":"` + latest + `"}`))
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	out, errb = &bytes.Buffer{}, &bytes.Buffer{}
+	a = &App{Stdout: out, Stderr: errb, Stdin: strings.NewReader(stdin), IsTerminal: func() bool { return true },
+		UpdateOptions: func() (update.Options, error) {
+			return update.Options{Current: "v1.0.0", Source: update.Source{APIURL: srv.URL + "/latest", BaseURL: srv.URL, HTTP: srv.Client()},
+				Target:     update.Target{BinDir: filepath.Join(dir, "bin"), UnitDir: dir, StateDir: filepath.Join(dir, "state")},
+				ConfigFile: filepath.Join(dir, "config.json"), Getenv: func(string) string { return "" }, Socket: func() string { return "" }}, nil
+		}}
+	return a, out, errb, asked
+}
+
+func TestUpdateCommandAsks(t *testing.T) {
+	a, _, errb, downloads := updateApp(t, "v2.0.0", "n\n")
+	if code := a.Run([]string{"update"}); code != 1 || *downloads != 0 || errb.String() != "Update blackup v1.0.0 to v2.0.0 and restart the daemon? [y/N] Nothing changed.\n" {
+		t.Fatalf("code %d, %d downloads, %q", code, *downloads, errb)
+	}
+	a, _, errb, downloads = updateApp(t, "v2.0.0", "y\n")
+	if code := a.Run([]string{"update"}); code != 1 || *downloads != 1 || !strings.Contains(errb.String(), "404") {
+		t.Fatalf("code %d, %d downloads, %q", code, *downloads, errb)
+	}
+	a, _, errb, downloads = updateApp(t, "v2.0.0", "")
+	a.IsTerminal = func() bool { return false }
+	if code := a.Run([]string{"update"}); code != 2 || *downloads != 0 || !strings.Contains(errb.String(), "--yes") {
+		t.Fatalf("no terminal: code %d %q", code, errb)
+	}
+}
+
+func TestUpdateCommandUpToDate(t *testing.T) {
+	a, out, _, _ := updateApp(t, "v1.0.0", "")
+	if code := a.Run([]string{"update"}); code != 0 || !strings.HasSuffix(out.String(), "blackup v1.0.0 is the latest version.\n") {
+		t.Fatalf("code %d %q", code, out)
+	}
+}
+
+func TestUpdateCommandJSONLines(t *testing.T) {
+	a, out, errb, _ := updateApp(t, "v2.0.0", "")
+	if code := a.Run([]string{"update", "--yes", "--json"}); code != 1 || errb.Len() != 0 {
+		t.Fatalf("code %d %q", code, errb)
+	}
+	var last map[string]string
+	for l := range strings.Lines(out.String()) {
+		last = nil
+		if err := json.Unmarshal([]byte(l), &last); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+	}
+	if last["step"] != "failed" || last["from"] != "v1.0.0" || last["to"] != "v2.0.0" || !strings.Contains(last["text"], "404") {
+		t.Fatalf("%v", last)
 	}
 }

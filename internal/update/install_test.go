@@ -55,7 +55,7 @@ func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Type() == fs.ModeSocket {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, p)
@@ -141,12 +141,13 @@ func TestLocateRefuses(t *testing.T) {
 		env  Env
 		want string
 	}{
-		"another program":     {other, env(), "not " + bin},
-		"deleted program":     {bin + " (deleted)", env(), "update it the way it was installed"},
-		"instance, no prefix": {bin, env("BLACKUP_HOME", "/x"), "separate instance"},
-		"instance, real one":  {bin, env("BLACKUP_HOME", "/x", "BLACKUP_UPDATE_PREFIX", filepath.Join(home, "pfx")), "not " + filepath.Join(home, "pfx/bin/blackup")},
-		"odd folder":          {bin, env("XDG_CONFIG_HOME", "/tmp/a b"), "character"},
-		"state not writable":  {bin, Env{Home: home, StateDir: filepath.Join(ro, "state"), Getenv: noEnv}, "cannot write to " + ro},
+		"another program":                 {other, env(), "not " + bin},
+		"deleted program":                 {bin + " (deleted)", env(), "update it the way it was installed"},
+		"instance, no prefix":             {bin, env("BLACKUP_HOME", "/x"), "separate instance"},
+		"instance, real one":              {bin, env("BLACKUP_HOME", "/x", "BLACKUP_UPDATE_PREFIX", filepath.Join(home, "pfx")), "not " + filepath.Join(home, "pfx/bin/blackup")},
+		"instance, the real installation": {bin, env("BLACKUP_HOME", "/x", "BLACKUP_UPDATE_PREFIX", filepath.Join(home, ".local")), "must not be the real installation"},
+		"odd folder":                      {bin, env("XDG_CONFIG_HOME", "/tmp/a b"), "character"},
+		"state not writable":              {bin, Env{Home: home, StateDir: filepath.Join(ro, "state"), Getenv: noEnv}, "cannot write to " + ro},
 	} {
 		if name == "state not writable" && os.Getuid() == 0 {
 			continue
@@ -472,4 +473,32 @@ func TestAllowed(t *testing.T) {
 	if !slices.Contains(Target{GUI: true}.Files(), fileGUI) || slices.Contains(Target{}.Files(), fileGUI) {
 		t.Error("GUI files")
 	}
+}
+
+// Going back must work on a full disk: the very same file returns.
+func TestRollbackNeedsNoSpace(t *testing.T) {
+	_, target := installed(t, false)
+	old, err := os.Stat(target.Bin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Prepare(target, release(t, "v2"), fuse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // twice: cut off and taken up again
+		if err := s.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if now, err := os.Stat(target.Bin()); err != nil || !os.SameFile(old, now) {
+			t.Fatalf("a copy came back: %v", err)
+		}
+		for _, p := range s.files {
+			p.swapped = true
+		}
+	}
+	s.Close()
 }
