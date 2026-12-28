@@ -39,8 +39,8 @@ integration:
 
 # The previous release must start on data this version wrote (required before
 # a release): PREV_VERSION and PREV_SHA256 are its tag and checksum.
-PREV_VERSION := v0.5.2
-PREV_SHA256  := 8a7e9eed8560d391b2ec6bd1264d1b1d8906699483399034a5fd6d9f227f5c03
+PREV_VERSION := v0.6.0
+PREV_SHA256  := 1e053bbd89d6adfca0151e97da89a2fca480738995a6e91ac6b5e9646cac47b5
 integration-prev:
 	mkdir -p bin
 	curl -fsSL --proto '=https' --proto-redir '=https' -o bin/blackup-prev https://github.com/masteradmin-ch/blackup/releases/download/$(PREV_VERSION)/blackup-linux-amd64
