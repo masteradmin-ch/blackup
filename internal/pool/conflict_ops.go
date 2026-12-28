@@ -73,40 +73,63 @@ func (m *Manager) Conflicts(ctx context.Context, ref string) (model.ConflictsVie
 }
 
 // inUseTimeout bounds all Syncthing lookups of one listing; what is not
-// answered by then stays without a name.
-const inUseTimeout = 2 * time.Second
+// answered by then stays without a name. A var only for tests.
+var inUseTimeout = 2 * time.Second
 
 // nameInUse sets InUseBy of the items. Syncthing puts the short ID of the
 // device whose version won into the copy's name. That device made the version
-// in use only as long as nobody changed the file since, so Syncthing's own
-// record must still name the same device and describe the file on disk (else
-// there is an edit it has not scanned yet). In any doubt there is no name.
+// in use only as long as nobody changed the file since the conflict, which
+// madeByWinner checks with Syncthing's own records. In any doubt there is no
+// name.
 func (m *Manager) nameInUse(ctx context.Context, poolID string, items []model.ConflictItem, members map[string]string) {
 	ctx, cancel := context.WithTimeout(ctx, inUseTimeout)
 	defer cancel()
-	known := map[string]syncthing.FileInfo{} // by current path; zero: not known
+	records := map[string]syncthing.FileInfo{} // by path; zero: not known
+	record := func(path string) (syncthing.FileInfo, error) {
+		if info, ok := records[path]; ok {
+			return info, nil
+		}
+		info, _, err := m.d.API.LocalFile(ctx, DataFolderID(poolID), path)
+		if err == nil {
+			records[path] = info
+		}
+		return info, err
+	}
 	for i := range items {
 		it := &items[i]
-		if !it.Current.Exists {
-			continue
-		}
-		info, seen := known[it.CurrentPath]
-		if !seen {
-			var err error
-			info, _, err = m.d.API.LocalFile(ctx, DataFolderID(poolID), it.CurrentPath)
-			if err != nil {
-				m.d.Log.Debug("cannot tell who made the version in use", "pool", poolID, "err", err)
-				return // Syncthing is not answering: do not ask for every file
-			}
-			known[it.CurrentPath] = info
-		}
 		_, winner, ok := conflict.Parse(it.Path)
-		if !ok || info.ModifiedBy != winner || info.Deleted || info.Invalid ||
-			info.Size != it.Current.Size || !info.Modified.Equal(it.Current.MTime) {
+		name, member := conflict.MemberName(winner, members)
+		if !ok || !member || !it.Current.Exists {
 			continue
 		}
-		it.InUseBy, _ = conflict.MemberName(winner, members)
+		current, err := record(it.CurrentPath)
+		var copied syncthing.FileInfo
+		if err == nil {
+			copied, err = record(it.Path)
+		}
+		if err != nil {
+			m.d.Log.Debug("cannot tell who made the version in use", "pool", poolID, "err", err)
+			return // Syncthing is not answering: do not ask for every file
+		}
+		if madeByWinner(winner, it.Current, current, copied) {
+			it.InUseBy = name
+		}
 	}
+}
+
+// madeByWinner reports whether the version in use is still the one with which
+// winner won the conflict: winner changed the file last, before the copy was
+// made (later it may have put another version in place, e.g. by taking a copy
+// or restoring), and the record describes the file on disk (else there is an
+// edit Syncthing has not scanned yet).
+func madeByWinner(winner string, onDisk model.ConflictSide, current, copied syncthing.FileInfo) bool {
+	if current.ModifiedBy != winner || current.Deleted || current.Invalid ||
+		current.Size != onDisk.Size || !current.Modified.Equal(onDisk.MTime) {
+		return false
+	}
+	won, ok := current.ChangedAt(winner)
+	made, okCopy := copied.FirstChangedAt()
+	return ok && okCopy && won < made
 }
 
 // ConflictDiff shows one conflict copy against its current file.

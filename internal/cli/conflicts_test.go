@@ -50,7 +50,7 @@ func TestConflictsListTable(t *testing.T) {
 			t.Errorf("missing %q in %q", want, out)
 		}
 	}
-	if strings.Contains(out, "misleading") {
+	if strings.Contains(out, "misleading") || strings.Contains(out, "ORIGIN") {
 		t.Errorf("the list names the copy's origin: %q", out)
 	}
 }
@@ -427,5 +427,15 @@ func TestConflictsUnknownAction(t *testing.T) {
 	code, _, errOut := run(t, f, "pool", "conflicts", "p", "frobnicate")
 	if code != 2 || !strings.Contains(errOut, `unknown conflicts action "frobnicate"`) {
 		t.Fatalf("code %d err %q", code, errOut)
+	}
+}
+
+// A member's name comes from another device.
+func TestConflictsShowEscapesDeviceName(t *testing.T) {
+	it := citem("a.sync-conflict-1.txt", "a.txt", true)
+	it.InUseBy = "lap\x1b[31m"
+	_, out, _ := run(t, &fake{diff: model.ConflictDiffView{Item: it}}, "pool", "conflicts", "p", "show", it.Path)
+	if strings.Contains(out, "\x1b") || !strings.Contains(out, `from "lap\x1b[31m"`) {
+		t.Fatalf("out %q", out)
 	}
 }

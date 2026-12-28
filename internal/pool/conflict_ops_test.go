@@ -14,6 +14,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
+	"github.com/masteradmin-ch/blackup/internal/syncthing/stfake"
 )
 
 // conflictEnv is a pool "p" with member "peer" and a conflicting file a.txt
@@ -43,11 +44,20 @@ func setInUse(t *testing.T, e *env, shortID string, change func(*syncthing.FileI
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := syncthing.FileInfo{ModifiedBy: shortID, Modified: info.ModTime(), Size: info.Size()}
+	f := syncthing.FileInfo{ModifiedBy: shortID, Modified: info.ModTime(), Size: info.Size(),
+		Version: []string{testDevice(1)[:7] + ":2000", shortID + ":1000"}}
 	if change != nil {
 		change(&f)
 	}
-	e.fake.LocalFileM[DataFolderID(e.store.Pools()[0].ID)+"/a.txt"] = f
+	folder := DataFolderID(e.store.Pools()[0].ID) + "/"
+	e.fake.LocalFileM[folder+"a.txt"] = f
+	copies, err := filepath.Glob(filepath.Join(e.home, "p", "*.sync-conflict-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range copies {
+		e.fake.LocalFileM[folder+filepath.Base(c)] = syncthing.FileInfo{Version: []string{testDevice(1)[:7] + ":1001"}}
+	}
 }
 
 func resolveReq(keep string, v model.ConflictsView) model.ResolveRequest {
@@ -87,7 +97,11 @@ func TestManagerConflictsInUseBy(t *testing.T) {
 		"other mtime":      {change: func(f *syncthing.FileInfo) { f.Modified = f.Modified.Add(time.Second) }},
 		"deleted":          {change: func(f *syncthing.FileInfo) { f.Deleted = true }},
 		"invalid":          {change: func(f *syncthing.FileInfo) { f.Invalid = true }},
-		"api error":        {fail: errors.New("boom")},
+		// the winner itself put another version in place later
+		"changed again by winner":    {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":1002"} }},
+		"changed when copy was made": {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":1001"} }},
+		"no version":                 {change: func(f *syncthing.FileInfo) { f.Version = nil }},
+		"api error":                  {fail: errors.New("boom")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, copy, _ := conflictEnv(t)
@@ -157,8 +171,46 @@ func TestManagerConflictsLooksUpEachFileOnce(t *testing.T) {
 			n++
 		}
 	}
-	if n != 1 {
-		t.Fatalf("%d lookups, want 1", n)
+	if n != 3 { // the file in use once, each copy once
+		t.Fatalf("%d lookups, want 3", n)
+	}
+}
+
+// failingLookups is a Syncthing whose file lookups fail (or hang until the
+// caller's deadline).
+type failingLookups struct {
+	*stfake.Fake
+	hang  bool
+	calls int
+}
+
+func (f *failingLookups) LocalFile(ctx context.Context, _, _ string) (syncthing.FileInfo, bool, error) {
+	f.calls++
+	if f.hang {
+		<-ctx.Done()
+		return syncthing.FileInfo{}, false, ctx.Err()
+	}
+	return syncthing.FileInfo{}, false, errors.New("boom")
+}
+
+// A Syncthing that fails or hangs costs one lookup, never the listing.
+func TestManagerConflictsSurviveSyncthing(t *testing.T) {
+	old := inUseTimeout
+	inUseTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { inUseTimeout = old })
+	for _, hang := range []bool{false, true} {
+		e, _, _ := conflictEnv(t)
+		for name, body := range map[string]string{"b.txt": "b", "b.sync-conflict-20261010-120000-" + testDevice(2)[:7] + ".txt": "c"} {
+			if err := os.WriteFile(filepath.Join(e.home, "p", name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := &failingLookups{Fake: e.fake, hang: hang}
+		e.m.d.API = f
+		v, err := e.m.Conflicts(context.Background(), "p")
+		if err != nil || len(v.Items) != 2 || v.Items[0].InUseBy+v.Items[1].InUseBy != "" || f.calls != 1 {
+			t.Fatalf("hang %v: %d lookups, %+v %v", hang, f.calls, v, err)
+		}
 	}
 }
 

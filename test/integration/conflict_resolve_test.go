@@ -173,12 +173,19 @@ func TestConflictNamesTheWinner(t *testing.T) {
 			return got == "node-"+B.Name, "in use by " + got
 		})
 	}
-	WriteFile(t, filepath.Join(dirA, "same.txt"), "A edits again")
-	scanNow(t, A, "proj")
-	WaitConverged(t, 60*time.Second, nil, dirA, dirB)
-	for _, n := range []*Node{A, B} {
-		if got := conflictItem(t, n, copyRel).InUseBy; got != "" {
-			t.Errorf("%s: in use by %q after a later edit, want no name", n.Name, got)
+	// B is the winner: that B changed the file last is then still true, but
+	// the content in use is no longer the one it won with.
+	for _, edit := range []struct {
+		n   *Node
+		dir string
+	}{{B, dirB}, {A, dirA}} {
+		WriteFile(t, filepath.Join(edit.dir, "same.txt"), edit.n.Name+" edits again")
+		scanNow(t, edit.n, "proj")
+		WaitConverged(t, 60*time.Second, nil, dirA, dirB)
+		for _, n := range []*Node{A, B} {
+			if got := conflictItem(t, n, copyRel).InUseBy; got != "" {
+				t.Errorf("%s: in use by %q after a later edit on %s, want no name", n.Name, got, edit.n.Name)
+			}
 		}
 	}
 }

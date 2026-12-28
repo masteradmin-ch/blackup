@@ -10,16 +10,16 @@ func TestParse(t *testing.T) {
 		shortID string
 		wantOK  bool
 	}{
-		{"with extension", "a/notes.sync-conflict-20261023-222006-OAOFF5G.md", "a/notes.md", "OAOFF5G", true},
-		{"no extension", "Makefile.sync-conflict-20261023-222006-OAOFF5G", "Makefile", "OAOFF5G", true},
-		{"reflog case", "x/main.sync-conflict-20261023-222006-OAOFF5G", "x/main", "OAOFF5G", true},
+		{"with extension", "a/notes.sync-conflict-20261023-222006-LAPTOPA.md", "a/notes.md", "LAPTOPA", true},
+		{"no extension", "Makefile.sync-conflict-20261023-222006-LAPTOPA", "Makefile", "LAPTOPA", true},
+		{"reflog case", "x/main.sync-conflict-20261023-222006-LAPTOPA", "x/main", "LAPTOPA", true},
 		{"copy of a copy", "a.sync-conflict-20261001-010101-AAAAAAA.sync-conflict-20261002-020202-BBBBBBB.txt",
 			"a.sync-conflict-20261001-010101-AAAAAAA.txt", "BBBBBBB", true},
-		{"double extension", "archive.tar.sync-conflict-20261023-222006-OAOFF5G.gz", "archive.tar.gz", "OAOFF5G", true},
+		{"double extension", "archive.tar.sync-conflict-20261023-222006-LAPTOPA.gz", "archive.tar.gz", "LAPTOPA", true},
 		{"plain file", "plain.txt", "", "", false},
 		{"malformed marker", "a.sync-conflict-bad.txt", "", "", false},
-		{"marker only in directory", "d.sync-conflict-20261023-222006-OAOFF5G/file.txt", "", "", false},
-		{"temp file in transit", ".syncthing.x.sync-conflict-20261023-222006-OAOFF5G.txt.tmp", "", "", false},
+		{"marker only in directory", "d.sync-conflict-20261023-222006-LAPTOPA/file.txt", "", "", false},
+		{"temp file in transit", ".syncthing.x.sync-conflict-20261023-222006-LAPTOPA.txt.tmp", "", "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -34,16 +34,16 @@ func TestParse(t *testing.T) {
 
 func TestOriginName(t *testing.T) {
 	members := map[string]string{
-		"OAOFF5G-AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG": "laptop",
+		"LAPTOPA-AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG": "laptop",
 		"ZZZZZZZ-AAAAAAA-BBBBBBB-CCCCCCC-DDDDDDD-EEEEEEE-FFFFFFF-GGGGGGG": "hub",
 	}
-	if got := OriginName("OAOFF5G", members); got != "laptop" {
+	if got := OriginName("LAPTOPA", members); got != "laptop" {
 		t.Fatalf("got %q, want laptop", got)
 	}
 	if got := OriginName("QQQQQQQ", members); got != "QQQQQQQ" {
 		t.Fatalf("got %q, want the short ID", got)
 	}
-	if got := OriginName("OAOFF5G", nil); got != "OAOFF5G" {
+	if got := OriginName("LAPTOPA", nil); got != "LAPTOPA" {
 		t.Fatalf("got %q, want the short ID", got)
 	}
 }
@@ -85,8 +85,8 @@ func TestExcluded(t *testing.T) {
 }
 
 func TestMemberName(t *testing.T) {
-	members := map[string]string{"OAOFF5G-AAAAAAA": "laptop"}
-	if got, ok := MemberName("OAOFF5G", members); got != "laptop" || !ok {
+	members := map[string]string{"LAPTOPA-AAAAAAA": "laptop"}
+	if got, ok := MemberName("LAPTOPA", members); got != "laptop" || !ok {
 		t.Errorf("member: %q %v", got, ok)
 	}
 	for _, id := range []string{"QQQQQQQ", ""} {
