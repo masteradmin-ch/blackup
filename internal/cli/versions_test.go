@@ -129,7 +129,7 @@ func TestPoolVersionsOutputs(t *testing.T) {
 		{ID: "local:a.sync-conflict-20261008-030000-ABCDEFG~20261008-030000.txt", Source: "local", Mtime: at, Replaced: at,
 			Name: "a.sync-conflict-20261008-030000-ABCDEFG\x1b.txt"},
 	}})
-	if out := buf.String(); !strings.Contains(out, `local versions (replaced 2026-10-08 03:00), conflict copy "a.sync-conflict-20261008-030000-ABCDEFG\x1b.txt"`) {
+	if out := buf.String(); !strings.Contains(out, `local versions (replaced 2026-10-08 03:00), other version "a.sync-conflict-20261008-030000-ABCDEFG\x1b.txt"`) {
 		t.Fatal(out)
 	}
 }

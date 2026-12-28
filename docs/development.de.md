@@ -129,9 +129,9 @@ starten zwei Test-Daemons auf freien Loopback-Ports (nie 22000) unter einem
 gemeinsamen Temp-Ordner, der am Ende gelöscht wird, und steuern die Debug-App
 über `tauri-driver`: Übersicht, Pool erstellen und beitreten mit
 Push-Aktualisierung, "Daemon läuft nicht" und "Daemon starten",
-Ausschlussliste, eine Version wiederherstellen, Sprache wechseln, drei
-Konfliktkopien auf einmal mit "Keep current" auflösen und eine nach einem
-Blick auf ihren Diff mit "Take copy".
+Ausschlussliste, eine Version wiederherstellen, Sprache wechseln, bei drei
+Dateien auf einmal die gültige Version behalten und bei einer nach einem
+Blick auf die Unterschiede die andere verwenden.
 
 ## Desktop-Ende-zu-Ende-Suite
 
@@ -207,7 +207,7 @@ beiden.
 | `test_stage1.py::test_06` | Fenster schliessen lässt Prozess und Tray weiterlaufen; "Open blackup" öffnet die Übersicht |
 | `test_stage1.py::test_07` | auf Deutsch umstellen, Tray und Banner "Daemon läuft nicht" auf Deutsch, zurück zur Systemsprache |
 | `test_stage1.py::test_08` | die Zwischenablage wird 60 s nach dem Kopieren des Codes geleert |
-| `test_stage1.py::test_09` | eine Konfliktkopie aus gleichzeitigen Änderungen (Daemon auf `peer` solange gestoppt) stellt das Tray auf "Needs attention"; "Select all", "Keep current" und Bestätigen im Fenster stellen es innerhalb von 15 s zurück auf "Everything in sync", und die Kopie ist auch auf `peer` weg |
+| `test_stage1.py::test_09` | eine Konfliktkopie aus gleichzeitigen Änderungen (Daemon auf `peer` solange gestoppt) stellt das Tray auf "Needs attention"; "Keep the one in use for all" und Bestätigen im Fenster stellen es innerhalb von 15 s zurück auf "Everything in sync", und die Kopie ist auch auf `peer` weg |
 | `test_hub_network.py::test_00` | Fixture: Pool auf `gui`, `peer` und `hub`, Hub-Sicherung mit einem Archiv, eine lokale Version auf `gui` |
 | `test_hub_network.py::test_01` | Hub in der Ansicht "Device" einrichten, die `authorized_keys`-Zeile kopieren; Hub-Versionen werden sichtbar |
 | `test_hub_network.py::test_02` | Versionen von diesem Gerät, vom Hub und aus der Sicherung; Wiederherstellen in einen im GTK-Dateidialog gewählten Ordner |

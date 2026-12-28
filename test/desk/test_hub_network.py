@@ -315,7 +315,7 @@ def test_07_peer_offline_while_running(cluster, hub):
         ns = conflict_notes(a)
         return expect(ns[-1], len(ns) == before + 1, f"{len(ns)} conflict notifications, before {before}: {ns[-2:]!r}")
     note = poll.until(one_note, 60, "one conflict notification")
-    assert re.fullmatch(r"(New conflict copy: |\d+ new conflict copies, e\.g\. ).*\.sync-conflict-.*", note["body"]), note
+    assert re.fullmatch(r"both\.txt was changed on two devices at the same time\. .*", note["body"]), note
     for c in conflict_files(a):
         a.sh(f"rm -f {base}/{c}")
     gui.wait_tray(a, "Everything in sync", 180)

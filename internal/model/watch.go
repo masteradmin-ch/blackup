@@ -44,13 +44,16 @@ type WatchProblem struct {
 
 // WatchSummary is what the tray shows without asking anything else.
 type WatchSummary struct {
-	Overall       string         `json:"overall"`
-	Pools         int            `json:"pools"`
-	SyncingPools  int            `json:"syncing_pools"`
-	Conflicts     int            `json:"conflicts"`      // copies
-	ConflictFiles int            `json:"conflict_files"` // files they belong to (API level 4)
-	AlarmsUnacked int            `json:"alarms_unacked"`
-	Problems      []WatchProblem `json:"problems"`
+	Overall       string `json:"overall"`
+	Pools         int    `json:"pools"`
+	SyncingPools  int    `json:"syncing_pools"`
+	Conflicts     int    `json:"conflicts"`      // copies
+	ConflictFiles int    `json:"conflict_files"` // files they belong to (API level 4)
+	// ConflictsPending: the daemon has just started and has not looked for
+	// conflicts yet; the two numbers above are not known (API level 4).
+	ConflictsPending bool           `json:"conflicts_pending,omitempty"`
+	AlarmsUnacked    int            `json:"alarms_unacked"`
+	Problems         []WatchProblem `json:"problems"`
 }
 
 // WatchEvent is one server-sent event of GET /v1/watch. Boot changes with

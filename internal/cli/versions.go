@@ -208,7 +208,7 @@ func printVersions(w io.Writer, v model.VersionsView) {
 			case model.SourceLocal, model.SourceHub:
 				where = fmt.Sprintf("%s versions (replaced %s)", f.Source, localMinute(f.Replaced))
 				if f.Name != "" {
-					where += ", conflict copy " + escapeControl(f.Name)
+					where += ", other version " + escapeControl(f.Name)
 				}
 			case model.SourceBackup:
 				where = fmt.Sprintf("in %d backups, %s … %s", f.Archives, localMinute(f.First), localMinute(f.Last))

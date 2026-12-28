@@ -35,7 +35,8 @@ describe('language files', () => {
   });
   it('the conflict texts speak of files and versions, not of copies', () => {
     for (const [k, v] of [...Object.entries(en), ...Object.entries(de)]) {
-      if (/^(conflicts|detail)\./.test(k)) expect(v, k).not.toMatch(/conflict cop|Konfliktkopie|\bcop(y|ies)\b|\bKopien?\b/i);
+      expect(v, k).not.toMatch(/conflict cop|Konfliktkopie/i);
+      if (/^(conflicts|detail)\./.test(k)) expect(v, k).not.toMatch(/\bcop(y|ies)\b|\bKopien?\b/i);
     }
   });
   it('lists English first', () => {

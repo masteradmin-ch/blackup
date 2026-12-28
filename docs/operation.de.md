@@ -491,7 +491,7 @@ Die nicht verwendete Version wandert nach `.stversions` (die andere Version unte
 ihrem eigenen Namen, eine ersetzte Datei unter deren Namen) und bleibt dort, solange
 der Pool Versionen behält (standardmässig 7 Tage, siehe `pool set --keep-versions`).
 `blackup pool versions <pool> <Datei>` listet sie zusammen mit den eigenen Versionen
-der Datei (markiert mit `conflict copy <Name>`); `blackup pool restore` holt eine
+der Datei (markiert mit `other version <Name>`); `blackup pool restore` holt eine
 solche Version neben die Datei zurück, nie über sie. Ist die Versionsaufbewahrung
 auf `off` (`0`) gestellt, wird `.stversions` nie aufgeräumt, die Dateien bleiben
 dort, bis du sie selbst entfernst.

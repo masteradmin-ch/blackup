@@ -1009,6 +1009,11 @@ export interface WatchSummary {
   syncing_pools: number /* int */;
   conflicts: number /* int */; // copies
   conflict_files: number /* int */; // files they belong to (API level 4)
+  /**
+   * ConflictsPending: the daemon has just started and has not looked for
+   * conflicts yet; the two numbers above are not known (API level 4).
+   */
+  conflicts_pending?: boolean;
   alarms_unacked: number /* int */;
   problems: WatchProblem[];
 }

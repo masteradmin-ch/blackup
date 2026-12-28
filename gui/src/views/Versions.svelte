@@ -86,7 +86,7 @@
     if (f) folder = f;
   }
 
-  // the conflict copy name when the version waiting for confirmation is a kept copy
+  // the name it comes back under when the version waiting for confirmation is another version from a conflict
   const pendingCopyName = $derived(view?.files?.find((f) => f.id === pendingVersion)?.name ?? '');
 
   function askRestore(version: string) {

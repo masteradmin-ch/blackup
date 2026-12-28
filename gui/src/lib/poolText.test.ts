@@ -36,7 +36,8 @@ describe('poolText', () => {
   });
 
   it('describes problems with pool names and plural', () => {
-    expect(problemText({ kind: 'conflict', pool: 'docs', pool_id: 'p1', count: 2 })).toBe('docs: 2 conflict copies');
+    expect(problemText({ kind: 'conflict', pool: 'docs', pool_id: 'p1', count: 3, files: 2 })).toBe('docs: 2 files were changed on two devices');
+    expect(problemText({ kind: 'conflict', pool: 'docs', pool_id: 'p1', count: 2 })).toBe('docs: 2 files were changed on two devices');
     expect(problemText({ kind: 'alarm', pool: 'docs', pool_id: 'p1', count: 1 })).toBe('docs: 1 unacknowledged alarm');
     expect(problemText({ kind: 'alarm', count: 3 })).toBe('This device: 3 unacknowledged alarms');
     expect(problemText({ kind: 'rejected', pool_id: 'p9' })).toBe('p9: this device was not admitted');
