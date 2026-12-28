@@ -10,8 +10,9 @@ import { reloadTopics, sharedTopicStore, topicStore } from './stores/topics.svel
 import { recheckDaemon } from './stores/watch.svelte';
 import { navigate } from './router.svelte';
 import { alarmText, overallState, poolStateText, problemText } from './poolText';
-import type { AlarmView, ConflictItem, PoolSummary } from './gen/model';
+import type { AlarmView, ConflictItem, PoolSummary, UpdateView } from './gen/model';
 import { groupByFile } from './conflicts';
+import { update, updateStore, watchUpdates } from './stores/update.svelte';
 
 export const MAX_ALARM_NOTIFICATIONS = 3;
 const MAX_KEYS = 1000; // gui-state.json lists (Rust caps too)
@@ -88,6 +89,7 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
   const pools = topicStore(['pools', 'status'], api.listPools);
   const alarms = sharedTopicStore('alarms', api.notifyStatus);
   const conflicts = topicStore('conflicts', loadConflicts);
+  const updates = updateStore();
 
   function save(next: GuiState) {
     seen = next;
@@ -138,6 +140,13 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
     }
   }
 
+  /** Each new version once, also after a restart of the app. */
+  async function handleUpdate(v: UpdateView) {
+    if (!v.enabled || !v.available || update.running || seen.notified_update === v.latest) return;
+    save({ ...seen, notified_update: v.latest });
+    await ipc.notify(t('update.available', { version: v.latest }), t(v.managed ? 'notify.update.managed' : 'notify.update.body')).catch(warn);
+  }
+
   pushTray = async () => {
     // everything reactive is read before the first await, so an $effect calling this tracks it
     const state = overallState();
@@ -156,8 +165,13 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
       const v = conflicts.value;
       if (v) void handleConflicts(v);
     });
+    $effect(() => {
+      const v = updates.value;
+      if (v) void handleUpdate(v);
+    });
   });
 
+  const offUpdate = await watchUpdates();
   const offTray = await ipc.onTray((e) => {
     if (e.kind === 'open') navigate('/');
     else if (e.kind === 'pool') navigate(`/pool/${encodeURIComponent(e.id)}`);
@@ -178,9 +192,11 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
     clearInterval(timer);
     pushTray = async () => {};
     offTray();
+    offUpdate();
     stopEffects();
     pools.dispose();
     alarms.dispose();
     conflicts.dispose();
+    updates.dispose();
   };
 }

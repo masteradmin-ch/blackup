@@ -1,11 +1,39 @@
 <script lang="ts">
   import { t, languages, setLanguage } from '../lib/i18n/index.svelte';
-  import { ApiError, toApiError, status } from '../lib/api';
+  import { onDestroy } from 'svelte';
+  import { ApiError, toApiError, status, updateCheck, updateSettings } from '../lib/api';
+  import { formatDate } from '../lib/i18n/index.svelte';
+  import { updateStore } from '../lib/stores/update.svelte';
+  import { canAct } from '../lib/stores/connection.svelte';
+  import type { UpdateView } from '../lib/gen/model';
+  import UpdateBanner from './parts/UpdateBanner.svelte';
   import { ipc, type GuiSettings, type AppInfo } from '../lib/ipc';
   import { applySettings, refreshTray } from '../lib/desktop.svelte';
   import Button from '../lib/ui/Button.svelte';
   import Field from '../lib/ui/Field.svelte';
   import ErrorText from './parts/ErrorText.svelte';
+
+  const updates = updateStore();
+  onDestroy(updates.dispose);
+  let updateError = $state<ApiError | null>(null);
+  let asking = $state(false);
+
+  async function switchDaily(box: HTMLInputElement) {
+    await askUpdates(() => updateSettings({ enabled: box.checked }));
+    box.checked = updates.value?.enabled ?? box.checked; // also when it did not work
+  }
+
+  async function askUpdates(what: () => Promise<UpdateView>) {
+    asking = true;
+    updateError = null;
+    try {
+      await what();
+    } catch (e) {
+      updateError = toApiError(e);
+    }
+    await updates.reload();
+    asking = false;
+  }
 
   let s = $state<GuiSettings | null>(null); // the form
   let savedSettings: GuiSettings | null = null; // what gui.json holds (plain object)
@@ -109,6 +137,25 @@
   {#if saved}<p role="status">{t('guisettings.saved')}</p>{/if}
 {/if}
 
+<h2>{t('update.title')}</h2>
+<UpdateBanner info={updates.value} />
+{#if updates.value}
+  {@const u = updates.value}
+  <p data-testid="update-state">
+    {#if !u.checked_at}{t('update.neverChecked')}
+    {:else if u.available}{t('update.checkedAt', { when: formatDate(u.checked_at) })}
+    {:else if u.latest === u.current}{t('update.upToDate', { when: formatDate(u.checked_at) })}
+    {:else}{t('update.notOlder', { latest: u.latest, current: u.current })}{/if}
+  </p>
+  <Button variant="secondary" onclick={() => askUpdates(updateCheck)} busy={asking} disabled={asking || !canAct()} testid="update-check">{t('update.check')}</Button>
+  <label class="check"><input type="checkbox" checked={u.enabled} disabled={asking || !canAct()}
+    onchange={(e) => switchDaily(e.currentTarget as HTMLInputElement)} /> {t('update.daily')}</label>
+  <p class="muted">{t('update.privacy')}</p>
+{:else}
+  <p class="muted">{t('update.unknown')}</p>
+{/if}
+<ErrorText error={updateError} />
+
 <h2>{t('guisettings.versions')}</h2>
 <dl>
   <dt>{t('guisettings.guiVersion')}</dt><dd>{info?.version ?? ''}</dd>
@@ -117,5 +164,6 @@
 </dl>
 
 <style>
+  .muted { color: var(--muted); }
   .check { display: block; margin: 0.4rem 0; }
 </style>

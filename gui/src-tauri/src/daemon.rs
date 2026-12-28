@@ -89,19 +89,22 @@ const SCOPE_ARGS: &[&str] = &["--user", "--scope", "--collect", "--quiet"];
 
 /// The command that runs `<bin> daemon` with the launcher.
 fn daemon_command(bin: &Path, launcher: &Launcher) -> std::process::Command {
+    let mut cmd = launch(bin, launcher, "blackup daemon (started by the GUI)");
+    cmd.arg("daemon");
+    cmd
+}
+
+/// The command that runs `bin` with the launcher; the caller adds the
+/// arguments. `what` describes the scope.
+pub fn launch(bin: &Path, launcher: &Launcher, what: &str) -> std::process::Command {
     match launcher {
-        Launcher::Direct => {
-            let mut cmd = std::process::Command::new(bin);
-            cmd.arg("daemon");
-            cmd
-        }
+        Launcher::Direct => std::process::Command::new(bin),
         Launcher::Scope(systemd_run) => {
             let mut cmd = std::process::Command::new(systemd_run);
             cmd.args(SCOPE_ARGS)
-                .arg("--description=blackup daemon (started by the GUI)")
+                .arg(format!("--description={what}"))
                 .arg("--")
-                .arg(bin)
-                .arg("daemon");
+                .arg(bin);
             cmd
         }
     }
@@ -141,6 +144,29 @@ pub async fn pick_launcher(booted: bool, systemd_run: &Path, timeout: Duration) 
         systemd_run.display()
     );
     Launcher::Direct
+}
+
+/// pick_launcher for this machine.
+pub async fn default_launcher() -> Launcher {
+    pick_launcher(
+        Path::new(SYSTEMD_BOOTED).is_dir(),
+        Path::new(SYSTEMD_RUN),
+        SCOPE_PROBE_TIMEOUT,
+    )
+    .await
+}
+
+/// The command gets a session of its own, so it does not end with ours.
+pub fn own_session(cmd: &mut std::process::Command) {
+    // SAFETY: setsid is async-signal-safe; nothing else runs between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 async fn systemctl(args: &[&str]) -> Result<std::process::Output, ApiErr> {
@@ -193,7 +219,7 @@ fn under(entry: &[u8], appdir: &[u8]) -> bool {
 /// another local user puts there later (security review I1). The daemon
 /// inherits every variable, so names and values are compared as bytes:
 /// one that is not UTF-8 is cleaned like any other (P4-103-env).
-fn daemon_env(
+pub fn daemon_env(
     cmd: &mut std::process::Command,
     blackup_home: Option<&Path>,
     parent: &[(OsString, OsString)],
@@ -231,7 +257,7 @@ fn daemon_env(
 }
 
 /// The GUI's environment, the daemon's starting point (it inherits it).
-fn parent_env() -> Vec<(OsString, OsString)> {
+pub fn parent_env() -> Vec<(OsString, OsString)> {
     std::env::vars_os().collect()
 }
 
@@ -277,15 +303,7 @@ pub async fn spawn_daemon(
         .stdout(out)
         .stderr(err);
     daemon_env(&mut cmd, blackup_home, &parent_env());
-    // SAFETY: setsid is async-signal-safe; nothing else runs between fork and exec.
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
+    own_session(&mut cmd);
     let program = Path::new(cmd.get_program()).to_path_buf();
     let mut child = cmd
         .spawn()
@@ -329,12 +347,7 @@ pub async fn start_daemon() -> Result<String, ApiErr> {
         }
         Strategy::Spawn => {
             let s = settings::load_settings(&platform::gui_settings_path(&env), &env);
-            let launcher = pick_launcher(
-                Path::new(SYSTEMD_BOOTED).is_dir(),
-                Path::new(SYSTEMD_RUN),
-                SCOPE_PROBE_TIMEOUT,
-            )
-            .await;
+            let launcher = default_launcher().await;
             spawn_daemon(
                 Path::new(&s.blackup_path),
                 &launcher,
@@ -352,31 +365,10 @@ pub async fn start_daemon() -> Result<String, ApiErr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::write_executable;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
     use std::time::Duration;
-
-    /// Writes an executable file at p through a child process. Written by
-    /// this process, the file could be exec'd while another test thread is
-    /// between fork and exec and so still holds the inherited write fd:
-    /// exec then fails with ETXTBSY ("Text file busy"). A rename does not
-    /// help (the fd refers to the same inode). Here only `sh` ever has the
-    /// file open for writing, and it has exited before we return.
-    fn write_executable(p: &Path, content: &str) {
-        use std::io::Write;
-        let mut sh = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(p)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        sh.stdin
-            .take()
-            .unwrap()
-            .write_all(content.as_bytes())
-            .unwrap();
-        assert!(sh.wait().unwrap().success(), "cannot write {}", p.display());
-    }
 
     fn script(dir: &Path, body: &str) -> std::path::PathBuf {
         let p = dir.join("blackup");

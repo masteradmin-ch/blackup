@@ -29,7 +29,9 @@ export interface GuiSettings {
   notify_conflicts: boolean;
   language: string; // 'system' or a language code
 }
-export interface GuiState { notified_alarms: string[]; notified_conflicts: string[] }
+export interface GuiState { notified_alarms: string[]; notified_conflicts: string[]; notified_update?: string }
+/** One line of `blackup update --json`. "done" or "failed" is always the last. */
+export interface UpdateStep { step: string; text: string; from?: string; to?: string; daemon?: string; code?: string }
 export interface AppInfo { version: string; hidden: boolean; system_locale: string }
 /** What a rejected command carries (Rust ApiErr). */
 export interface IpcError { kind: string; message: string; code: string | null }
@@ -41,6 +43,10 @@ export interface Ipc {
   setTray(state: TrayState, tooltip: string, texts: TrayTexts, pools: { id: string; label: string }[]): Promise<void>;
   notify(title: string, body: string): Promise<void>;
   startDaemon(): Promise<'systemd' | 'spawn'>;
+  /** False if an update runs already; the steps come through onUpdate. */
+  runUpdate(): Promise<boolean>;
+  onUpdate(cb: (s: UpdateStep) => void): Promise<() => void>;
+  restartWindow(): Promise<void>;
   getSettings(): Promise<GuiSettings>;
   setSettings(s: GuiSettings): Promise<void>;
   getState(): Promise<GuiState>;
@@ -62,6 +68,9 @@ const real: Ipc = {
   setTray: (state, tooltip, texts, pools) => invoke('set_tray', { state, tooltip, texts, pools }),
   notify: (title, body) => invoke('notify', { title, body }),
   startDaemon: () => invoke<'systemd' | 'spawn'>('start_daemon'),
+  runUpdate: () => invoke<boolean>('run_update'),
+  onUpdate: (cb) => listen<UpdateStep>('update-progress', (e) => cb(e.payload)),
+  restartWindow: () => invoke('restart_window'),
   getSettings: () => invoke<GuiSettings>('get_settings'),
   setSettings: (s) => invoke('set_settings', { s }),
   getState: () => invoke<GuiState>('get_state'),

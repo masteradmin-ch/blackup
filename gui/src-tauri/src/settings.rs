@@ -30,6 +30,9 @@ pub struct GuiState {
     pub notified_alarms: Vec<String>,
     #[serde(default)]
     pub notified_conflicts: Vec<String>,
+    /// the version the user was last told about
+    #[serde(default)]
+    pub notified_update: String,
 }
 
 pub fn defaults(env: &Env) -> GuiSettings {
@@ -157,6 +160,7 @@ pub fn save_state(path: &Path, s: GuiState) -> Result<(), ApiErr> {
     let s = GuiState {
         notified_alarms: cap(s.notified_alarms),
         notified_conflicts: cap(s.notified_conflicts),
+        notified_update: s.notified_update.chars().take(100).collect(),
     };
     let data = serde_json::to_vec_pretty(&s).map_err(internal)?;
     write_atomic(path, &data).map_err(|e| internal(format!("cannot save {}: {e}", path.display())))
@@ -533,6 +537,7 @@ mod tests {
             GuiState {
                 notified_alarms: alarms,
                 notified_conflicts: vec!["c".into()],
+                notified_update: "v2.0.0".into(),
             },
         )
         .unwrap();

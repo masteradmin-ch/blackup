@@ -7,6 +7,7 @@ import type {
   PoolSettingsPatch, PoolSummary, StatusView, HistoryEntry, PendingView, PoolStatsView, PoolEvent, StatsView,
   VersionsRequest, VersionsView, RestoreRequest, RestoreSummary, BackupStatusView, HubBackupView, HubBackupSetRequest,
   RemoteView, AddressesView, AlarmView, NotifyAckRequest, NotifyAckResult, NotifySetRequest, NotifySetResult, ChannelTestResult,
+  UpdateSettingsRequest, UpdateView,
 } from './gen/model';
 
 export { notes } from './stores/notes.svelte';
@@ -74,6 +75,9 @@ export async function conflicts(ref: string): Promise<Conflicts> {
 }
 export const gitSettings = () => call<GitSettingsView>('GET', '/v1/device/git-settings');
 export const applyGitSettings = () => call<GitSettingsView>('POST', '/v1/device/git-settings');
+export const updateInfo = () => call<UpdateView>('GET', '/v1/update');
+export const updateCheck = () => call<UpdateView>('POST', '/v1/update/check');
+export const updateSettings = (req: UpdateSettingsRequest) => call<UpdateView>('POST', '/v1/update/settings', req);
 export async function conflictDiff(ref: string, path: string): Promise<ConflictDiffView> {
   const v = await call<ConflictDiffView>('GET', poolPath(ref, '/conflicts/diff') + '?' + new URLSearchParams({ path }).toString());
   return { ...v, lines: v.lines ?? [] };

@@ -11,6 +11,8 @@ fn main() {
             "get_state",
             "set_state",
             "app_info",
+            "run_update",
+            "restart_window",
         ]),
     ))
     .expect("failed to run tauri-build");

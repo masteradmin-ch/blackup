@@ -204,6 +204,20 @@ Bytes received and sent per device: today, the last 7 days and in total.
   access" asks for confirmation and only stops this device from asking the
   hub.
 
+### Updates
+
+When a newer release exists, the overview says "Version … is available", and there
+is one notification per version. **Update now** downloads it, checks it, replaces the
+daemon and the GUI and restarts the daemon; the progress is shown, and closing the
+window does not stop it. If the new version does not run, the old one comes back and
+the reason is shown. Your files are not touched. Afterwards **Restart window** starts
+the new GUI; it never restarts by itself.
+
+"Settings" has **Check now** and the switch for the daily check. It asks GitHub for the
+latest release and sends nothing about the device. An installation that is maintained
+another way (the hub) shows how instead of the button. Details and the command line:
+[operation.md](operation.md) §2.1. Needs blackup 0.6 on this device.
+
 ### GUI settings and language
 
 - **Language:** "System language" or one of the included languages. The
