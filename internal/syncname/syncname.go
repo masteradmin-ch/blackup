@@ -8,15 +8,31 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // marker matches the conflict suffix Syncthing inserts before the extension.
 var marker = regexp.MustCompile(`\.sync-conflict-\d{8}-\d{6}-([A-Z0-9]{7})`)
 
+// madeAt matches the time in the last conflict suffix.
+var madeAt = regexp.MustCompile(`.*\.sync-conflict-(\d{8}-\d{6})-[A-Z0-9]{7}`)
+
+// ConflictTime is the time in the name of a conflict copy: when the copy was
+// made, in the local time of the device that made it (the name does not say
+// which zone), read here as this device's local time.
+func ConflictTime(rel string) (time.Time, bool) {
+	m := madeAt.FindStringSubmatch(path.Base(rel))
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, err := time.ParseInLocation("20060102-150405", m[1], time.Local)
+	return t, err == nil
+}
+
 // Conflict splits a slash-separated relative path of a conflict copy into the
 // path of the file it conflicts with (current) and the short ID of the device
-// that produced the copy. Only the base name is inspected; the directory part
-// is kept unchanged. For a copy of a copy, only the last marker is removed, so
+// whose version won and kept the name. Only the base name is inspected; the
+// directory part is kept unchanged. For a copy of a copy, only the last marker is removed, so
 // current is exactly one level up. ok is false for non-conflict names and for
 // a bare marker name (nothing left of the base name), and for a Syncthing temp file (a copy still in transit is not a copy yet).
 func Conflict(rel string) (current, shortID string, ok bool) {

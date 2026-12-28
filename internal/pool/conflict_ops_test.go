@@ -2,15 +2,20 @@ package pool
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/history"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
+	"github.com/masteradmin-ch/blackup/internal/syncthing"
+	"github.com/masteradmin-ch/blackup/internal/syncthing/stfake"
 )
 
 // conflictEnv is a pool "p" with member "peer" and a conflicting file a.txt
@@ -30,6 +35,36 @@ func conflictEnv(t *testing.T) (e *env, copy string, changed *atomic.Int32) {
 		}
 	}
 	return e, copy, changed
+}
+
+// counter is a version counter this many seconds after conflictEnv's copy was
+// made (the time in its name).
+func counter(after int64) string {
+	return strconv.FormatInt(time.Date(2026, 10, 10, 12, 0, 0, 0, time.Local).Unix()+after, 10)
+}
+
+// setInUse lets Syncthing report a.txt as it is on disk, last modified by
+// shortID; change (optional) then alters the record.
+func setInUse(t *testing.T, e *env, shortID string, change func(*syncthing.FileInfo)) {
+	t.Helper()
+	info, err := os.Stat(filepath.Join(e.home, "p", "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := syncthing.FileInfo{ModifiedBy: shortID, Modified: info.ModTime(), Size: info.Size(),
+		Version: []string{testDevice(1)[:7] + ":" + counter(5000), shortID + ":" + counter(-1)}}
+	if change != nil {
+		change(&f)
+	}
+	folder := DataFolderID(e.store.Pools()[0].ID) + "/"
+	e.fake.LocalFileM[folder+"a.txt"] = f
+	copies, err := filepath.Glob(filepath.Join(e.home, "p", "*.sync-conflict-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range copies {
+		e.fake.LocalFileM[folder+filepath.Base(c)] = syncthing.FileInfo{Version: []string{testDevice(1)[:7] + ":" + counter(0)}}
+	}
 }
 
 func resolveReq(keep string, v model.ConflictsView) model.ResolveRequest {
@@ -52,6 +87,156 @@ func TestManagerConflictsItems(t *testing.T) {
 	}
 }
 
+// The device ID in a copy's name belongs to the version in use (Syncthing
+// writes the winner's modifier there), so it names that one, and only while
+// Syncthing's record still describes the file on disk.
+func TestManagerConflictsInUseBy(t *testing.T) {
+	peer, self := testDevice(2), testDevice(1)
+	for name, tc := range map[string]struct {
+		change func(*syncthing.FileInfo)
+		fail   error
+		want   string
+	}{
+		"unchanged":        {want: "peer"},
+		"changed by other": {change: func(f *syncthing.FileInfo) { f.ModifiedBy = self[:7] }},
+		"no modifier":      {change: func(f *syncthing.FileInfo) { f.ModifiedBy = "" }},
+		"other size":       {change: func(f *syncthing.FileInfo) { f.Size++ }},
+		"other mtime":      {change: func(f *syncthing.FileInfo) { f.Modified = f.Modified.Add(time.Second) }},
+		"deleted":          {change: func(f *syncthing.FileInfo) { f.Deleted = true }},
+		"invalid":          {change: func(f *syncthing.FileInfo) { f.Invalid = true }},
+		// the winner itself put another version in place later
+		"changed again by winner":    {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":" + counter(1)} }},
+		"changed when copy was made": {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":" + counter(0)} }},
+		"no version":                 {change: func(f *syncthing.FileInfo) { f.Version = nil }},
+		"api error":                  {fail: errors.New("boom")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, copy, _ := conflictEnv(t)
+			setInUse(t, e, peer[:7], tc.change)
+			if tc.fail != nil {
+				e.fake.Fail["LocalFile"] = tc.fail
+			}
+			v, err := e.m.Conflicts(context.Background(), "p")
+			if err != nil || len(v.Items) != 1 || v.Items[0].InUseBy != tc.want {
+				t.Fatalf("in use by %q, want %q (%+v %v)", v.Items[0].InUseBy, tc.want, v, err)
+			}
+			if tc.fail != nil {
+				e.fake.Fail["LocalFile"] = tc.fail
+			}
+			d, err := e.m.ConflictDiff(context.Background(), "p", copy)
+			if err != nil || d.Item.InUseBy != tc.want {
+				t.Fatalf("diff: in use by %q, want %q (%v)", d.Item.InUseBy, tc.want, err)
+			}
+		})
+	}
+}
+
+// Editing the copy later moves its record past any later change of the winner,
+// which must not bring the name back (nor may a maker in another time zone).
+func TestManagerConflictsInUseByEditedCopy(t *testing.T) {
+	e, copy, _ := conflictEnv(t)
+	peer := testDevice(2)[:7]
+	setInUse(t, e, peer, func(f *syncthing.FileInfo) { f.Version = []string{peer + ":" + counter(1000)} })
+	key := DataFolderID(e.store.Pools()[0].ID) + "/" + copy
+	for _, at := range []int64{2000, 7200, -7200} {
+		e.fake.LocalFileM[key] = syncthing.FileInfo{Version: []string{testDevice(1)[:7] + ":" + counter(at)}}
+		v, err := e.m.Conflicts(context.Background(), "p")
+		if err != nil || len(v.Items) != 1 || v.Items[0].InUseBy != "" {
+			t.Fatalf("copy recorded %d s after: %+v %v", at, v, err)
+		}
+	}
+}
+
+// An ID that is no member, a file Syncthing does not know and a missing file
+// in use have no name.
+func TestManagerConflictsInUseByUnknown(t *testing.T) {
+	e, copy, _ := conflictEnv(t)
+	dir := filepath.Join(e.home, "p")
+	noName := func(what string) {
+		t.Helper()
+		v, err := e.m.Conflicts(context.Background(), "p")
+		if err != nil || len(v.Items) != 1 || v.Items[0].InUseBy != "" {
+			t.Fatalf("%s: %+v %v", what, v, err)
+		}
+	}
+	noName("unknown to Syncthing")
+	setInUse(t, e, testDevice(2)[:7], nil)
+	if err := os.Remove(filepath.Join(dir, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	noName("missing")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("current\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, copy), filepath.Join(dir, "a.sync-conflict-20261010-120000-ZZZZZZZ.txt")); err != nil {
+		t.Fatal(err)
+	}
+	setInUse(t, e, "ZZZZZZZ", nil)
+	noName("not a member")
+}
+
+func TestManagerConflictsLooksUpEachFileOnce(t *testing.T) {
+	e, _, _ := conflictEnv(t)
+	peer := testDevice(2)[:7]
+	second := "a.sync-conflict-20261010-120005-" + peer + ".txt"
+	if err := os.WriteFile(filepath.Join(e.home, "p", second), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setInUse(t, e, peer, nil)
+	before := len(e.fake.Calls)
+	v, err := e.m.Conflicts(context.Background(), "p")
+	if err != nil || len(v.Items) != 2 || v.Items[0].InUseBy != "peer" || v.Items[1].InUseBy != "peer" {
+		t.Fatalf("view = %+v %v", v, err)
+	}
+	n := 0
+	for _, c := range e.fake.Calls[before:] {
+		if c == "LocalFile" {
+			n++
+		}
+	}
+	if n != 3 { // the file in use once, each copy once
+		t.Fatalf("%d lookups, want 3", n)
+	}
+}
+
+// failingLookups is a Syncthing whose file lookups fail (or hang until the
+// caller's deadline).
+type failingLookups struct {
+	*stfake.Fake
+	hang  bool
+	calls int
+}
+
+func (f *failingLookups) LocalFile(ctx context.Context, _, _ string) (syncthing.FileInfo, bool, error) {
+	f.calls++
+	if f.hang {
+		<-ctx.Done()
+		return syncthing.FileInfo{}, false, ctx.Err()
+	}
+	return syncthing.FileInfo{}, false, errors.New("boom")
+}
+
+// A Syncthing that fails or hangs costs one lookup, never the listing.
+func TestManagerConflictsSurviveSyncthing(t *testing.T) {
+	old := inUseTimeout
+	inUseTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { inUseTimeout = old })
+	for _, hang := range []bool{false, true} {
+		e, _, _ := conflictEnv(t)
+		for name, body := range map[string]string{"b.txt": "b", "b.sync-conflict-20261010-120000-" + testDevice(2)[:7] + ".txt": "c"} {
+			if err := os.WriteFile(filepath.Join(e.home, "p", name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f := &failingLookups{Fake: e.fake, hang: hang}
+		e.m.d.API = f
+		v, err := e.m.Conflicts(context.Background(), "p")
+		if err != nil || len(v.Items) != 2 || v.Items[0].InUseBy+v.Items[1].InUseBy != "" || f.calls != 1 {
+			t.Fatalf("hang %v: %d lookups, %+v %v", hang, f.calls, v, err)
+		}
+	}
+}
+
 func TestManagerResolveWritesHistory(t *testing.T) {
 	for _, tc := range []struct{ keep, note string }{{"current", "keep current"}, {"copy", "take copy"}} {
 		t.Run(tc.keep, func(t *testing.T) {
@@ -71,7 +256,7 @@ func TestManagerResolveWritesHistory(t *testing.T) {
 			}
 			h := hs[0]
 			if h.Action != history.ActionResolved || h.Path != "a.txt" || h.Origin != history.OriginLocal ||
-				h.Device != testDevice(1) || h.Note != tc.note+"; copy from peer" {
+				h.Device != testDevice(1) || h.Note != tc.note {
 				t.Fatalf("entry = %+v (copy %s)", h, copy)
 			}
 		})

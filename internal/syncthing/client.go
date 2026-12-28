@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -37,6 +38,7 @@ type API interface {
 	Completion(ctx context.Context, folder, device string) (Completion, error)
 	Need(ctx context.Context, folder string, page, perPage int) (NeedPage, error)
 	RemoteNeed(ctx context.Context, folder, device string, page, perPage int) ([]NeedFile, error)
+	LocalFile(ctx context.Context, folder, file string) (info FileInfo, ok bool, err error)
 	Connections(ctx context.Context) (map[string]Connection, error)
 	DeviceStats(ctx context.Context) (map[string]DeviceStat, error)
 	Events(ctx context.Context, since int, types []string, timeout time.Duration) ([]Event, error)
@@ -296,6 +298,22 @@ func (c *Client) RemoteNeed(ctx context.Context, folder, device string, page, pe
 	q := pageQ(url.Values{"folder": {folder}, "device": {device}}, page, perPage)
 	err := c.do(ctx, http.MethodGet, "/rest/db/remoteneed", q, nil, &out)
 	return out.Files, err
+}
+
+// LocalFile returns this device's own record of file (relative,
+// slash-separated) in folder; ok is false if Syncthing does not know it.
+func (c *Client) LocalFile(ctx context.Context, folder, file string) (FileInfo, bool, error) {
+	var out struct {
+		Local FileInfo `json:"local"`
+	}
+	q := folderQ(folder)
+	q.Set("file", file)
+	err := c.do(ctx, http.MethodGet, "/rest/db/file", q, nil, &out)
+	var he *HTTPError
+	if errors.As(err, &he) && he.Status == http.StatusNotFound {
+		return FileInfo{}, false, nil
+	}
+	return out.Local, err == nil, err
 }
 
 func (c *Client) Connections(ctx context.Context) (map[string]Connection, error) {

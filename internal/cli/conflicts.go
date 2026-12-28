@@ -84,9 +84,9 @@ func (a *App) listConflicts(cmd *cobra.Command, ref string) error {
 			return
 		}
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "COPY\tORIGIN\tMODIFIED\tSIZE\tCURRENT")
+		fmt.Fprintln(tw, "COPY\tMODIFIED\tSIZE\tCURRENT")
 		for _, it := range view.Items {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", escapeControl(it.Path), escapeControl(it.Origin),
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", escapeControl(it.Path),
 				localMinute(it.Copy.MTime), humanBytes(it.Copy.Size), currentText(it.Current))
 		}
 		_ = tw.Flush()
@@ -118,8 +118,12 @@ func (a *App) showConflict(cmd *cobra.Command, ref, copyPath string) error {
 	}
 	v.Lines = nonNil(v.Lines)
 	return a.out(v, func(w io.Writer) {
-		fmt.Fprintf(w, "Copy:     %s (%s, from %s)\n", escapeControl(v.Item.Path), sideText(v.Item.Copy), escapeControl(v.Item.Origin))
-		fmt.Fprintf(w, "Current:  %s (%s)\n\n", escapeControl(v.Item.CurrentPath), sideText(v.Item.Current))
+		fmt.Fprintf(w, "Copy:     %s (%s)\n", escapeControl(v.Item.Path), sideText(v.Item.Copy))
+		current := sideText(v.Item.Current)
+		if v.Item.InUseBy != "" {
+			current += ", from " + escapeControl(v.Item.InUseBy)
+		}
+		fmt.Fprintf(w, "Current:  %s (%s)\n\n", escapeControl(v.Item.CurrentPath), current)
 		switch {
 		case !v.Text && v.TooLarge:
 			fmt.Fprintln(w, "too large for a diff (over 1 MiB or 50000 lines)")

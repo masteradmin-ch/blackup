@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/conflict"
 	"github.com/masteradmin-ch/blackup/internal/history"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
+	"github.com/masteradmin-ch/blackup/internal/syncname"
+	"github.com/masteradmin-ch/blackup/internal/syncthing"
 )
 
 // conflictPool resolves ref to a pool this device is a member of (anything
@@ -65,11 +68,89 @@ func (m *Manager) Conflicts(ctx context.Context, ref string) (model.ConflictsVie
 	if files == nil {
 		files = []string{}
 	}
-	return model.ConflictsView{Files: files, Items: conflict.List(root, files, members)}, nil
+	items := conflict.List(root, files, members)
+	m.nameInUse(ctx, p.ID, items, members)
+	return model.ConflictsView{Files: files, Items: items}, nil
+}
+
+// inUseTimeout bounds all Syncthing lookups of one listing; what is not
+// answered by then stays without a name. A var only for tests.
+var inUseTimeout = 2 * time.Second
+
+// nameInUse sets InUseBy of the items. Syncthing puts the short ID of the
+// device whose version won into the copy's name. That device made the version
+// in use only as long as nobody changed the file since the conflict, which
+// madeByWinner checks with Syncthing's own records. In any doubt there is no
+// name.
+func (m *Manager) nameInUse(ctx context.Context, poolID string, items []model.ConflictItem, members map[string]string) {
+	ctx, cancel := context.WithTimeout(ctx, inUseTimeout)
+	defer cancel()
+	records := map[string]syncthing.FileInfo{} // by path; zero: not known
+	record := func(path string) (syncthing.FileInfo, error) {
+		if info, ok := records[path]; ok {
+			return info, nil
+		}
+		info, _, err := m.d.API.LocalFile(ctx, DataFolderID(poolID), path)
+		if err == nil {
+			records[path] = info
+		}
+		return info, err
+	}
+	for i := range items {
+		it := &items[i]
+		_, winner, ok := conflict.Parse(it.Path)
+		name, member := conflict.MemberName(winner, members)
+		if !ok || !member || !it.Current.Exists {
+			continue
+		}
+		current, err := record(it.CurrentPath)
+		var copied syncthing.FileInfo
+		if err == nil {
+			copied, err = record(it.Path)
+		}
+		if err != nil {
+			m.d.Log.Debug("cannot tell who made the version in use", "pool", poolID, "err", err)
+			return // Syncthing is not answering: do not ask for every file
+		}
+		if madeByWinner(winner, it.Path, it.Current, current, copied) {
+			it.InUseBy = name
+		}
+	}
+}
+
+// copyRecordSlack is how far Syncthing's record of a new copy may lie from
+// the time in its name.
+const copyRecordSlack = 60 // seconds
+
+// madeByWinner reports whether the version in use is still the one with which
+// winner won the conflict: winner changed the file last, before the copy was
+// made (later it may have put another version in place, e.g. by taking a copy
+// or restoring), and the record describes the file on disk (else there is an
+// edit Syncthing has not scanned yet). When the copy was made is known only
+// if its name and its record agree: an edit of the copy moves the record, and
+// a device in another time zone writes another time. The two devices' clocks
+// are compared, so a winner whose clock is behind by more than the time
+// between the conflict and its own later change goes unnoticed.
+func madeByWinner(winner, copyPath string, onDisk model.ConflictSide, current, copied syncthing.FileInfo) bool {
+	if current.ModifiedBy != winner || current.Deleted || current.Invalid ||
+		current.Size != onDisk.Size || !current.Modified.Equal(onDisk.MTime) {
+		return false
+	}
+	won, okWon := current.ChangedAt(winner)
+	recorded, okRecord := copied.FirstChangedAt()
+	named, okName := syncname.ConflictTime(copyPath)
+	if !okWon || !okRecord || !okName {
+		return false
+	}
+	made := named.Unix()
+	if d := recorded - made; d < -copyRecordSlack || d > copyRecordSlack {
+		return false
+	}
+	return won < min(made, recorded)
 }
 
 // ConflictDiff shows one conflict copy against its current file.
-func (m *Manager) ConflictDiff(_ context.Context, ref, path string) (model.ConflictDiffView, error) {
+func (m *Manager) ConflictDiff(ctx context.Context, ref, path string) (model.ConflictDiffView, error) {
 	p, members, err := m.conflictPool(ref)
 	if err != nil {
 		return model.ConflictDiffView{}, err
@@ -79,7 +160,14 @@ func (m *Manager) ConflictDiff(_ context.Context, ref, path string) (model.Confl
 		return model.ConflictDiffView{}, err
 	}
 	defer root.Close()
-	return conflict.Show(root, path, members)
+	view, err := conflict.Show(root, path, members)
+	if err != nil {
+		return model.ConflictDiffView{}, err
+	}
+	items := []model.ConflictItem{view.Item}
+	m.nameInUse(ctx, p.ID, items, members)
+	view.Item = items[0]
+	return view, nil
 }
 
 // resolveLock returns the lock that serializes the conflict resolves of one
@@ -101,8 +189,7 @@ func (m *Manager) resolveLock(poolID string) *sync.Mutex {
 
 // ResolveConflicts resolves conflict copies of the pool (see conflict.Resolve)
 // and records every resolved copy in the pool's local history (action
-// "resolved", Device this device, Note "keep current; copy from <origin>" or
-// "take copy; copy from <origin>" with the origin's name or short ID). The
+// "resolved", Device this device, Note "keep current" or "take copy"). The
 // history stays local and unsynced. If at least one copy was resolved,
 // OnConflictsChanged is called once. Resolves of one pool run one after the
 // other.
@@ -135,7 +222,7 @@ func (m *Manager) ResolveConflicts(_ context.Context, ref string, req model.Reso
 			continue
 		}
 		entries = append(entries, history.Entry{At: m.d.Now().UTC(), Action: history.ActionResolved, Path: it.CurrentPath,
-			Device: m.d.Self, Origin: history.OriginLocal, Note: note + "; copy from " + it.Origin})
+			Device: m.d.Self, Origin: history.OriginLocal, Note: note})
 	}
 	if len(entries) > 0 {
 		m.mu.Lock()

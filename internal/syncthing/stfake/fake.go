@@ -27,6 +27,7 @@ type Fake struct {
 	CompletionM map[string]syncthing.Completion // key folder + "/" + device
 	NeedM       map[string]syncthing.NeedPage   // key folder
 	RemoteNeedM map[string][]syncthing.NeedFile // key folder + "/" + device
+	LocalFileM  map[string]syncthing.FileInfo   // key folder + "/" + file
 	Conns       map[string]syncthing.Connection
 	Stats       map[string]syncthing.DeviceStat
 	Options     map[string]any
@@ -50,6 +51,7 @@ func New(myID string) *Fake {
 		CompletionM: map[string]syncthing.Completion{},
 		NeedM:       map[string]syncthing.NeedPage{},
 		RemoteNeedM: map[string][]syncthing.NeedFile{},
+		LocalFileM:  map[string]syncthing.FileInfo{},
 		Conns:       map[string]syncthing.Connection{},
 		Stats:       map[string]syncthing.DeviceStat{},
 		Options:     map[string]any{},
@@ -368,6 +370,16 @@ func (f *Fake) RemoteNeed(_ context.Context, folder, device string, page, perPag
 	all := f.RemoteNeedM[folder+"/"+device]
 	lo, hi := window(len(all), page, perPage)
 	return slices.Clone(all[lo:hi]), nil
+}
+
+func (f *Fake) LocalFile(_ context.Context, folder, file string) (syncthing.FileInfo, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("LocalFile"); err != nil {
+		return syncthing.FileInfo{}, false, err
+	}
+	info, ok := f.LocalFileM[folder+"/"+file]
+	return info, ok, nil
 }
 
 func (f *Fake) Connections(context.Context) (map[string]syncthing.Connection, error) {

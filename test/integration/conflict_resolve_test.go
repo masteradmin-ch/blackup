@@ -162,10 +162,37 @@ func discardedVersion(t *testing.T, n *Node, content string) model.FileVersion {
 	return model.FileVersion{}
 }
 
+// Syncthing writes the device of the winning version into the copy's name,
+// so both members must name B (whose edit is in use), never as the origin of
+// the copy; after another edit nobody is named.
+func TestConflictNamesTheWinner(t *testing.T) {
+	_, A, B, dirA, dirB, copyRel := conflictedPool(t)
+	for _, n := range []*Node{A, B} {
+		Eventually(t, 30*time.Second, n.Name+" names B", func() (bool, string) {
+			got := conflictItem(t, n, copyRel).InUseBy
+			return got == "node-"+B.Name, "in use by " + got
+		})
+	}
+	// B is the winner: that B changed the file last is then still true, but
+	// the content in use is no longer the one it won with.
+	for _, edit := range []struct {
+		n   *Node
+		dir string
+	}{{B, dirB}, {A, dirA}} {
+		WriteFile(t, filepath.Join(edit.dir, "same.txt"), edit.n.Name+" edits again")
+		scanNow(t, edit.n, "proj")
+		WaitConverged(t, 60*time.Second, nil, dirA, dirB)
+		for _, n := range []*Node{A, B} {
+			if got := conflictItem(t, n, copyRel).InUseBy; got != "" {
+				t.Errorf("%s: in use by %q after a later edit on %s, want no name", n.Name, got, edit.n.Name)
+			}
+		}
+	}
+}
+
 func TestConflictResolveKeepCurrent(t *testing.T) {
 	c, A, _, dirA, dirB, copyRel := conflictedPool(t)
 
-	origin := conflictItem(t, A, copyRel).Origin
 	out := A.MustCLI("pool", "conflicts", "proj", "resolve", copyRel, "--keep", "current")
 	if !strings.Contains(out, "1 resolved, 0 skipped") {
 		t.Fatalf("resolve output: %s", out)
@@ -174,7 +201,7 @@ func TestConflictResolveKeepCurrent(t *testing.T) {
 
 	// the discarded copy is kept under its own name and listed with the
 	// current file's versions; restoring it brings the copy back
-	assertDiscarded(t, A, dirA, conflictOlder, "keep current; copy from "+origin)
+	assertDiscarded(t, A, dirA, conflictOlder, "keep current")
 	v := discardedVersion(t, A, conflictOlder)
 	if v.Name != copyRel {
 		t.Fatalf("version %+v: want name %s", v, copyRel)
@@ -192,14 +219,13 @@ func TestConflictResolveKeepCurrent(t *testing.T) {
 func TestConflictResolveTakeCopy(t *testing.T) {
 	c, A, _, dirA, dirB, copyRel := conflictedPool(t)
 
-	origin := conflictItem(t, A, copyRel).Origin
 	out := A.MustCLI("pool", "conflicts", "proj", "resolve", copyRel, "--keep", "copy")
 	if !strings.Contains(out, "1 resolved, 0 skipped") {
 		t.Fatalf("resolve output: %s", out)
 	}
 	assertResolvedEverywhere(t, c, dirA, dirB, copyRel, conflictOlder)
 
-	assertDiscarded(t, A, dirA, conflictNewer, "take copy; copy from "+origin)
+	assertDiscarded(t, A, dirA, conflictNewer, "take copy")
 	v := discardedVersion(t, A, conflictNewer)
 	A.MustCLI("pool", "restore", "proj", "same.txt", "--version", v.ID, "--in-place")
 	if got := ReadFile(t, filepath.Join(dirA, "same.txt")); got != conflictNewer {

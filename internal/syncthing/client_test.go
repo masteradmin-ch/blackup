@@ -466,3 +466,43 @@ func TestNeedFileType(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalFile(t *testing.T) {
+	status, query := http.StatusOK, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Path + "?" + r.URL.RawQuery
+		w.WriteHeader(status)
+		w.Write([]byte(`{"local":{"modifiedBy":"ODCTG3C","modified":"2026-12-28T10:47:57.352831357+01:00","size":8,"deleted":false,"invalid":false,"version":["EOVDJO5:1798451962","ODCTG3C:1798451966"]},"global":{"modifiedBy":"XXXXXXX"}}`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "k")
+	info, ok, err := c.LocalFile(context.Background(), "bk-x", "d/a b.txt")
+	if err != nil || !ok || info.ModifiedBy != "ODCTG3C" || info.Size != 8 || info.Modified.Nanosecond() != 352831357 {
+		t.Fatalf("%+v %v %v", info, ok, err)
+	}
+	if at, ok := info.ChangedAt("ODCTG3C"); at != 1798451966 || !ok {
+		t.Fatalf("changed at %d %v", at, ok)
+	}
+	if at, ok := info.FirstChangedAt(); at != 1798451962 || !ok {
+		t.Fatalf("first changed at %d %v", at, ok)
+	}
+	if _, ok := info.ChangedAt("XXXXXXX"); ok {
+		t.Fatal("a device that never changed the file has a time")
+	}
+	for _, v := range [][]string{nil, {"ODCTG3C"}, {"ODCTG3C:x"}} {
+		if _, ok := (FileInfo{Version: v}).FirstChangedAt(); ok {
+			t.Errorf("version %q has a time", v)
+		}
+	}
+	if want := "/rest/db/file?file=d%2Fa+b.txt&folder=bk-x"; query != want {
+		t.Fatalf("request %q, want %q", query, want)
+	}
+	status = http.StatusNotFound
+	if _, ok, err := c.LocalFile(context.Background(), "bk-x", "gone"); ok || err != nil {
+		t.Fatalf("404: %v %v", ok, err)
+	}
+	status = http.StatusInternalServerError
+	if _, ok, err := c.LocalFile(context.Background(), "bk-x", "a"); ok || err == nil {
+		t.Fatalf("500: %v %v", ok, err)
+	}
+}

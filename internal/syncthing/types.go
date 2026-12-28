@@ -5,6 +5,7 @@ package syncthing
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -165,6 +166,49 @@ type Event struct {
 	Type string          `json:"type"`
 	Time time.Time       `json:"time"`
 	Data json.RawMessage `json:"data"`
+}
+
+// FileInfo is what this device's Syncthing database records for one file.
+type FileInfo struct {
+	// ModifiedBy is the short ID of the device that made this version.
+	ModifiedBy string    `json:"modifiedBy"`
+	Modified   time.Time `json:"modified"`
+	Size       int64     `json:"size"`
+	Deleted    bool      `json:"deleted"`
+	Invalid    bool      `json:"invalid"`
+	// Version is the file's version vector, "<short ID>:<counter>" per
+	// device that ever changed it.
+	Version []string `json:"version"`
+}
+
+// ChangedAt is when the device shortID last changed the file, in Unix
+// seconds by that device's clock: Syncthing sets a device's counter to the
+// time of its change (or one more than before, if that is later). ok is false
+// if the device never changed it.
+func (f FileInfo) ChangedAt(shortID string) (unix int64, ok bool) {
+	for _, c := range f.Version {
+		if id, n, found := strings.Cut(c, ":"); found && id == shortID {
+			unix, err := strconv.ParseInt(n, 10, 64)
+			return unix, err == nil
+		}
+	}
+	return 0, false
+}
+
+// FirstChangedAt is the earliest of all devices' ChangedAt; for a file nobody
+// changed since it was made, that is when it was made.
+func (f FileInfo) FirstChangedAt() (unix int64, ok bool) {
+	for _, c := range f.Version {
+		id, _, _ := strings.Cut(c, ":")
+		n, valid := f.ChangedAt(id)
+		if !valid {
+			return 0, false
+		}
+		if !ok || n < unix {
+			unix, ok = n, true
+		}
+	}
+	return unix, ok
 }
 
 // HTTPError is returned for non-2xx responses.

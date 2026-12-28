@@ -11,8 +11,8 @@ import (
 )
 
 // Parse splits a slash-separated relative path of a conflict copy into the
-// path of the file it conflicts with (current) and the short ID of the device
-// that produced the copy (see syncname.Conflict; Syncthing temp files are
+// path of the file it conflicts with (current) and the short ID in its name:
+// the device whose version won, not the one that wrote the copy (see syncname.Conflict; Syncthing temp files are
 // not conflict copies). ok is false for non-conflict names.
 func Parse(rel string) (current, shortID string, ok bool) {
 	return syncname.Conflict(rel)
@@ -42,13 +42,21 @@ func Excluded(rel string) bool {
 	return ok && Internal(rel, current)
 }
 
-// OriginName returns the name of the member whose device ID starts with
-// shortID (members maps full device ID to name), or shortID if none matches.
-func OriginName(shortID string, members map[string]string) string {
+// MemberName returns the name of the member whose device ID starts with
+// shortID (members maps full device ID to name); ok is false if none matches.
+func MemberName(shortID string, members map[string]string) (name string, ok bool) {
 	for id, name := range members {
-		if strings.HasPrefix(id, shortID) {
-			return name
+		if shortID != "" && strings.HasPrefix(id, shortID) {
+			return name, true
 		}
+	}
+	return "", false
+}
+
+// OriginName is MemberName, or shortID if no member matches.
+func OriginName(shortID string, members map[string]string) string {
+	if name, ok := MemberName(shortID, members); ok {
+		return name
 	}
 	return shortID
 }
