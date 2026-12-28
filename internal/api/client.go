@@ -67,6 +67,10 @@ func errorOf(resp *http.Response) error {
 	var e model.Error
 	if json.NewDecoder(resp.Body).Decode(&e) != nil || e.Kind == "" {
 		e = model.Error{Kind: model.KindInternal, Message: resp.Status}
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+			// the daemon's own errors are JSON; this one is from its router
+			e.Message = "the running daemon is older than this program and does not know this request; restart the daemon"
+		}
 	}
 	return &e
 }
@@ -221,6 +225,16 @@ func (c *Client) DeviceAddresses(ctx context.Context) (out model.AddressesView, 
 
 func (c *Client) SetDeviceAddresses(ctx context.Context, a []string) (out model.AddressesView, err error) {
 	err = c.call(ctx, http.MethodPut, "/v1/device/addresses", model.DeviceAddressesRequest{Addresses: nonNil(a)}, &out)
+	return
+}
+
+func (c *Client) GitSettings(ctx context.Context) (out model.GitSettingsView, err error) {
+	err = c.call(ctx, http.MethodGet, "/v1/device/git-settings", nil, &out)
+	return
+}
+
+func (c *Client) ApplyGitSettings(ctx context.Context) (out model.GitSettingsView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/device/git-settings", nil, &out)
 	return
 }
 

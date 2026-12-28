@@ -231,7 +231,7 @@ func (a *App) deviceCmd() *cobra.Command {
 			}
 			return a.out(map[string]string{"name": args[0]}, func(w io.Writer) { fmt.Fprintf(w, "Device name set to %q.\n", args[0]) })
 		}})
-	dev.AddCommand(a.addressesCmd())
+	dev.AddCommand(a.addressesCmd(), a.gitSettingsCmd())
 	return dev
 }
 

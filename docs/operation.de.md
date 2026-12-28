@@ -514,6 +514,13 @@ die bis dahin erledigten Kopien aufgeführt und der Rest als
 Löschen synchronisiert sich auf alle Mitglieder. Die GUI markiert Pools mit
 Konfliktkopien orange und meldet jede neue Kopie einmal.
 
+**Git-Repositories in einem Pool** brauchen auf jedem Gerät zwei globale
+Git-Einstellungen, sonst schreibt Git `.git/index` ständig neu und die Geräte
+erzeugen Konflikte davon: `core.checkStat = minimal` und
+`core.trustctime = false`. `blackup device git-settings` zeigt, ob sie gesetzt
+sind, `--apply` setzt sie in der globalen Git-Konfiguration deines Benutzers.
+blackup setzt sie nie von sich aus.
+
 Überschriebene und gelöschte Dateien sind keine Konflikte: Sie liegen in
 `.stversions` (standardmässig 7 Tage, siehe `pool set --keep-versions`) und, mit einer Hub-Sicherung, in den Archiven
 ([backup.de.md, Abschnitt 6](backup.de.md#6-versionen-und-wiederherstellen)).

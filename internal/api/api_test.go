@@ -100,6 +100,14 @@ func (f *fakeService) ResolveConflicts(_ context.Context, ref string, req model.
 func (f *fakeService) SetDeviceName(_ context.Context, n string) error {
 	return f.rec("SetDeviceName:" + n)
 }
+func (f *fakeService) GitSettings(context.Context) (model.GitSettingsView, error) {
+	return model.GitSettingsView{Installed: true, CheckStat: "minimal"}, f.rec("GitSettings")
+}
+
+func (f *fakeService) ApplyGitSettings(context.Context) (model.GitSettingsView, error) {
+	return model.GitSettingsView{Installed: true, CheckStat: "minimal"}, f.rec("ApplyGitSettings")
+}
+
 func (f *fakeService) DeviceAddresses(context.Context) (model.AddressesView, error) {
 	return model.AddressesView{Addresses: []string{"tcp://h:1"}, Pools: []model.AddressPool{{Pool: "p", Announced: true}}}, f.rec("DeviceAddresses")
 }
@@ -365,6 +373,19 @@ func TestRejectsUnknownJSONFields(t *testing.T) {
 	err := c.call(context.Background(), "POST", "/v1/pools", map[string]string{"name": "x", "pth": "/typo"}, &out)
 	if model.KindOf(err) != model.KindUsage {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestGitSettingsRoundTrip(t *testing.T) {
+	f := &fakeService{}
+	c := startServer(t, f)
+	for _, call := range []func(context.Context) (model.GitSettingsView, error){c.GitSettings, c.ApplyGitSettings} {
+		if v, err := call(context.Background()); err != nil || !v.Installed || v.CheckStat != "minimal" {
+			t.Fatalf("%+v %v", v, err)
+		}
+	}
+	if !slices.Equal(f.calls, []string{"GitSettings", "ApplyGitSettings"}) {
+		t.Fatalf("calls %v", f.calls)
 	}
 }
 
@@ -1092,5 +1113,21 @@ func TestConflictsItemsNilVersusEmpty(t *testing.T) {
 	var missing model.ConflictsView
 	if err := json.Unmarshal([]byte(`{"files":["x.sync-conflict-1"]}`), &missing); err != nil || missing.Items != nil {
 		t.Fatalf("missing key: %#v %v", missing, err)
+	}
+}
+
+// An older daemon does not have the endpoint: its router answers in plain text.
+func TestUnknownEndpointNamesOldDaemon(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.NewServeMux()}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	_, err = NewClient(sock).GitSettings(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "older than this program") {
+		t.Fatalf("err = %v", err)
 	}
 }

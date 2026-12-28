@@ -38,6 +38,15 @@ type InviteView struct {
 	Code string `json:"code"`
 }
 
+// GitSettingsView holds the two global Git settings that synced repositories
+// need on every device; a value is empty when it is not set.
+type GitSettingsView struct {
+	Installed  bool   `json:"installed"` // git exists on this device
+	CheckStat  string `json:"check_stat"`
+	TrustCTime string `json:"trust_ctime"`
+	OK         bool   `json:"ok"` // both are as they should be
+}
+
 // ConflictSide is what is known about one side of a conflict (from a stat).
 type ConflictSide struct {
 	Exists bool      `json:"exists"`

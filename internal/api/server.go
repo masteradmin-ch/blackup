@@ -184,6 +184,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		return s.svc.Pool.SetDeviceAddresses(r.Context(), req.Addresses)
 	}))
+	mux.Handle("GET /v1/device/git-settings", s.h(func(r *http.Request) (any, error) { return s.svc.Pool.GitSettings(r.Context()) }))
+	mux.Handle("POST /v1/device/git-settings", s.h(func(r *http.Request) (any, error) { return s.svc.Pool.ApplyGitSettings(r.Context()) }))
 	s.backupRoutes(mux, ref)
 	s.notifyRoutes(mux)
 	s.versionRoutes(mux)
