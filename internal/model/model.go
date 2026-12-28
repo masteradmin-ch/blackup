@@ -149,7 +149,9 @@ type PoolDetail struct {
 	PoolSummary `tstype:",extends"`
 	MemberList  []MemberView `json:"member_list"`
 	Ignores     []string     `json:"ignores"`
-	Conflicts   int          `json:"conflicts"`
+	Conflicts   int          `json:"conflicts"` // conflict copies
+	// ConflictFiles is the number of files they belong to (API level 4).
+	ConflictFiles int `json:"conflict_files"`
 	// ConflictsError is set when the pool folder could not be scanned; Conflicts is then unknown.
 	ConflictsError string `json:"conflicts_error,omitempty"`
 	KeepVersionsS  int    `json:"keep_versions_s"`

@@ -203,7 +203,7 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	kick := make(chan struct{}, 1)
 	// conflicts is created below, after the manager it counts with; the hook
 	// only runs from API handlers, which are served after that.
-	var conflicts *watch.Throttled[map[string]int]
+	var conflicts *watch.Throttled[map[string]model.ConflictCount]
 	mgr := pool.NewManager(pool.Deps{
 		Self: self, Config: cfg, ConfigPath: paths.ConfigFile, Paths: paths, Store: st, Rules: rules, API: client,
 		Kick: func() { nudge(kick) },

@@ -23,7 +23,7 @@ beforeEach(() => {
   setIpc(fake);
   connection.state = 'up';
   connection.apiLevel = 2;
-  summary.value = { overall: 'ok', pools: 2, syncing_pools: 0, conflicts: 0, alarms_unacked: 0, problems: [] };
+  summary.value = { overall: 'ok', pools: 2, syncing_pools: 0, conflicts: 0, conflict_files: 0, alarms_unacked: 0, problems: [] };
 });
 
 describe('Overview', () => {
@@ -31,7 +31,7 @@ describe('Overview', () => {
   it('greys out pool rows and hides the problems while the daemon is down', async () => {
     fake.on('GET', '/v1/pools', [pool('p1', 'docs')]);
     summary.value = {
-      overall: 'problem', pools: 1, syncing_pools: 0, conflicts: 2, alarms_unacked: 0,
+      overall: 'problem', pools: 1, syncing_pools: 0, conflicts: 2, conflict_files: 2, alarms_unacked: 0,
       problems: [{ kind: 'conflict', pool_id: 'p1', pool: 'docs', count: 2 }],
     };
     render(Overview);
@@ -73,7 +73,7 @@ describe('Overview', () => {
   it('lists problems from the watch summary', async () => {
     fake.on('GET', '/v1/pools', [pool('p1', 'docs')]);
     summary.value = {
-      overall: 'problem', pools: 1, syncing_pools: 0, conflicts: 2, alarms_unacked: 0,
+      overall: 'problem', pools: 1, syncing_pools: 0, conflicts: 2, conflict_files: 2, alarms_unacked: 0,
       problems: [{ kind: 'conflict', pool_id: 'p1', pool: 'docs', count: 2 }],
     };
     render(Overview);

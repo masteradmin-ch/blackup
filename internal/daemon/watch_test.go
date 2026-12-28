@@ -27,7 +27,7 @@ func TestWatchEvaluationDoesNotWalk(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	var walks atomic.Int32
-	counts := newConflictCounts(func(ctx context.Context) (map[string]int, error) {
+	counts := newConflictCounts(func(ctx context.Context) (map[string]model.ConflictCount, error) {
 		if walks.Add(1) == 1 {
 			close(started)
 		}
@@ -35,7 +35,7 @@ func TestWatchEvaluationDoesNotWalk(t *testing.T) {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return map[string]int{"p1": 3}, nil
+		return map[string]model.ConflictCount{"p1": {Copies: 3, Files: 3}}, nil
 	}, func() {})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -82,11 +82,11 @@ func TestConflictCountsThrottled(t *testing.T) {
 	var mu sync.Mutex
 	var starts []time.Time
 	changed := make(chan struct{}, 16)
-	counts := newConflictCounts(func(context.Context) (map[string]int, error) {
+	counts := newConflictCounts(func(context.Context) (map[string]model.ConflictCount, error) {
 		mu.Lock()
 		starts = append(starts, time.Now())
 		mu.Unlock()
-		return map[string]int{"p1": 1}, nil
+		return map[string]model.ConflictCount{"p1": {Copies: 1, Files: 1}}, nil
 	}, func() {
 		select {
 		case changed <- struct{}{}:
@@ -131,15 +131,15 @@ func TestConflictCountsThrottled(t *testing.T) {
 	default:
 		t.Fatal("a finished walk must trigger an evaluation")
 	}
-	if v, ok := counts.Value(); !ok || v["p1"] != 1 {
+	if v, ok := counts.Value(); !ok || v["p1"] != (model.ConflictCount{Copies: 1, Files: 1}) {
 		t.Fatalf("cached counts = %v %v", v, ok)
 	}
 }
 
 func TestWatchSourceTopics(t *testing.T) {
 	p := model.PoolSummary{ID: "p1", Name: "a", Status: "member", State: "idle", Completion: 100}
-	conflicts := map[string]int{}
-	base := watchDeps{Status: statusWith(p), Conflicts: func() (map[string]int, bool) { return conflicts, true }, Alarms: noAlarms}
+	conflicts := map[string]model.ConflictCount{}
+	base := watchDeps{Status: statusWith(p), Conflicts: func() (map[string]model.ConflictCount, bool) { return conflicts, true }, Alarms: noAlarms}
 	a, _ := watchSource(base)(context.Background())
 
 	p.Completion = 50
@@ -174,7 +174,7 @@ func TestWatchSourceFailsWhenStatusFails(t *testing.T) {
 		Status: func(context.Context) (model.StatusView, error) {
 			return model.StatusView{}, errors.New("syncthing away")
 		},
-		Conflicts: func() (map[string]int, bool) { return nil, false },
+		Conflicts: func() (map[string]model.ConflictCount, bool) { return nil, false },
 		Alarms:    noAlarms,
 	})
 	if _, err := src(context.Background()); err == nil {
@@ -187,7 +187,7 @@ func TestWatchSourceFailsWhenStatusFails(t *testing.T) {
 func TestWatchSourceBackupDueNowIsStable(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 	var calls atomic.Int32
-	src := watchSource(watchDeps{Status: statusWith(), Conflicts: func() (map[string]int, bool) { return nil, false }, Alarms: noAlarms,
+	src := watchSource(watchDeps{Status: statusWith(), Conflicts: func() (map[string]model.ConflictCount, bool) { return nil, false }, Alarms: noAlarms,
 		Backup: func(context.Context) ([]model.BackupStatusView, error) {
 			calls.Add(1)
 			now := time.Now()
@@ -208,9 +208,9 @@ func TestWatchSourceBackupDueNowIsStable(t *testing.T) {
 // first walk finding none is not a change.
 func TestWatchSourceConflictsBeforeFirstWalk(t *testing.T) {
 	deps := watchDeps{Status: statusWith(), Alarms: noAlarms}
-	deps.Conflicts = func() (map[string]int, bool) { return nil, false }
+	deps.Conflicts = func() (map[string]model.ConflictCount, bool) { return nil, false }
 	a, _ := watchSource(deps)(context.Background())
-	deps.Conflicts = func() (map[string]int, bool) { return map[string]int{}, true }
+	deps.Conflicts = func() (map[string]model.ConflictCount, bool) { return map[string]model.ConflictCount{}, true }
 	b, _ := watchSource(deps)(context.Background())
 	if a.Fingerprints[model.TopicConflicts] != b.Fingerprints[model.TopicConflicts] {
 		t.Fatal("startup conflicts fingerprint differs from an empty walk")

@@ -19,7 +19,7 @@ func TestSummarizeEmptyIsOK(t *testing.T) {
 		t.Fatalf("summary = %+v", s)
 	}
 	b, _ := json.Marshal(s)
-	if string(b) != `{"overall":"ok","pools":0,"syncing_pools":0,"conflicts":0,"alarms_unacked":0,"problems":[]}` {
+	if string(b) != `{"overall":"ok","pools":0,"syncing_pools":0,"conflicts":0,"conflict_files":0,"alarms_unacked":0,"problems":[]}` {
 		t.Fatalf("json %s", b)
 	}
 }
@@ -60,7 +60,7 @@ func TestSummarizeProblemsOrderAndPrecedence(t *testing.T) {
 		{ID: "p2", Name: "docs", Status: "member", State: "error", Completion: 100, Error: "folder path missing"},
 		{ID: "p3", Name: "neu", Status: "rejected", State: "rejected", Error: "join not accepted yet: …"},
 	}
-	conflicts := map[string]int{"p1": 2, "gone": 5}
+	conflicts := map[string]model.ConflictCount{"p1": {Copies: 3, Files: 2}, "gone": {Copies: 5, Files: 5}}
 	alarms := []model.AlarmView{
 		{ID: "a1", Severity: model.SeverityAlarm, PoolID: "p2", Raised: now},
 		{ID: "a2", Severity: model.SeverityAlarm, PoolID: "p2", Raised: now},
@@ -73,14 +73,14 @@ func TestSummarizeProblemsOrderAndPrecedence(t *testing.T) {
 	want := []model.WatchProblem{
 		{Kind: model.ProblemRejected, PoolID: "p3", Pool: "neu"},
 		{Kind: model.ProblemFolderError, PoolID: "p2", Pool: "docs"},
-		{Kind: model.ProblemConflict, PoolID: "p1", Pool: "Ärzte", Count: 2},
+		{Kind: model.ProblemConflict, PoolID: "p1", Pool: "Ärzte", Count: 3, Files: 2},
 		{Kind: model.ProblemAlarm, PoolID: "p2", Pool: "docs", Count: 2},
 		{Kind: model.ProblemAlarm, Count: 1},
 	}
 	if !reflect.DeepEqual(s.Problems, want) {
 		t.Fatalf("problems\n got %+v\nwant %+v", s.Problems, want)
 	}
-	if s.Overall != model.OverallProblem || s.Pools != 3 || s.SyncingPools != 1 || s.Conflicts != 2 || s.AlarmsUnacked != 3 {
+	if s.Overall != model.OverallProblem || s.Pools != 3 || s.SyncingPools != 1 || s.Conflicts != 3 || s.ConflictFiles != 2 || s.AlarmsUnacked != 3 {
 		t.Fatalf("summary = %+v", s)
 	}
 }

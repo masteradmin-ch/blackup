@@ -3,7 +3,7 @@ package model
 // APILevel is the level of the local API this daemon serves (Phase-4 spec
 // §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
 // Raise it whenever the GUI starts to rely on a new endpoint or field.
-const APILevel = 3
+const APILevel = 4
 
 // Overall states of WatchSummary; "daemon down" exists only in the GUI.
 const (
@@ -38,6 +38,8 @@ type WatchProblem struct {
 	PoolID string `json:"pool_id,omitempty"`
 	Pool   string `json:"pool,omitempty"`
 	Count  int    `json:"count,omitempty"` // conflicts: number of copies; alarm: number of alarms
+	// Files is the number of files the conflict copies belong to (API level 4).
+	Files int `json:"files,omitempty"`
 }
 
 // WatchSummary is what the tray shows without asking anything else.
@@ -45,7 +47,8 @@ type WatchSummary struct {
 	Overall       string         `json:"overall"`
 	Pools         int            `json:"pools"`
 	SyncingPools  int            `json:"syncing_pools"`
-	Conflicts     int            `json:"conflicts"`
+	Conflicts     int            `json:"conflicts"`      // copies
+	ConflictFiles int            `json:"conflict_files"` // files they belong to (API level 4)
 	AlarmsUnacked int            `json:"alarms_unacked"`
 	Problems      []WatchProblem `json:"problems"`
 }

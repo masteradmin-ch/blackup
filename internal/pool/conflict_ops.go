@@ -70,7 +70,7 @@ func (m *Manager) Conflicts(ctx context.Context, ref string) (model.ConflictsVie
 	}
 	items := conflict.List(root, files, members)
 	m.nameInUse(ctx, p.ID, items, members)
-	return model.ConflictsView{Files: files, Items: items}, nil
+	return model.ConflictsView{Files: files, Items: items, FileCount: conflictedFiles(files), KeepVersionsS: KeepVersions(p)}, nil
 }
 
 // inUseTimeout bounds all Syncthing lookups of one listing; what is not
@@ -160,7 +160,7 @@ func (m *Manager) ConflictDiff(ctx context.Context, ref, path string) (model.Con
 		return model.ConflictDiffView{}, err
 	}
 	defer root.Close()
-	view, err := conflict.Show(root, path, members)
+	view, err := conflict.Show(ctx, root, path, members)
 	if err != nil {
 		return model.ConflictDiffView{}, err
 	}

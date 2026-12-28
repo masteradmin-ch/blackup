@@ -13,7 +13,7 @@ const detail = {
     { device: 'SELF-ID', name: 'desktop', self: true, online: true, last_seen: null, completion: null, need_files: 0, need_bytes: 0, addresses: [], last_synced: null },
     { device: 'LAPTOP-ID', name: 'laptop', self: false, online: true, last_seen: null, completion: 100, need_files: 0, need_bytes: 0, addresses: [], last_synced: null },
   ],
-  ignores: ['node_modules'], conflicts: 0, keep_versions_s: 604800,
+  ignores: ['node_modules'], conflicts: 0, conflict_files: 0, keep_versions_s: 604800,
 };
 
 function setup(extra: Record<string, (b: unknown, p: string) => unknown> = {}) {

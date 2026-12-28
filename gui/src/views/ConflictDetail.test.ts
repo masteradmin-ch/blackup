@@ -23,7 +23,7 @@ const DIFF_URL = '/v1/pools/p1/conflicts/diff';
 const RES_URL = '/v1/pools/p1/conflicts/resolve';
 const view = (item: ConflictItem, over: Partial<ConflictDiffView> = {}): ConflictDiffView => ({
   item, text: true,
-  lines: [
+  identical: false, lines: [
     { op: '@', text: '@@ -1,2 +1,2 @@' },
     { op: ' ', text: 'same' },
     { op: '-', text: 'old  line' },

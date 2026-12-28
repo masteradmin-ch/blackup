@@ -12,7 +12,7 @@ const pool = (over: Partial<PoolSummary>): PoolSummary => ({
 beforeEach(() => {
   setLanguage('en', '');
   connection.state = 'up';
-  summary.value = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, alarms_unacked: 0, problems: [] };
+  summary.value = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, conflict_files: 0, alarms_unacked: 0, problems: [] };
 });
 
 describe('poolText', () => {

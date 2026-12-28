@@ -13,7 +13,7 @@ import (
 // pool folder, at most this often (Phase-4 spec §4.1, Review Focus 2).
 var conflictMinInterval = 60 * time.Second
 
-func newConflictCounts(count func(context.Context) (map[string]int, error), changed func()) *watch.Throttled[map[string]int] {
+func newConflictCounts(count func(context.Context) (map[string]model.ConflictCount, error), changed func()) *watch.Throttled[map[string]model.ConflictCount] {
 	return watch.NewThrottled(count, conflictMinInterval, changed)
 }
 
@@ -21,7 +21,7 @@ func newConflictCounts(count func(context.Context) (map[string]int, error), chan
 // them walks the file system or asks the hub.
 type watchDeps struct {
 	Status    func(context.Context) (model.StatusView, error)
-	Conflicts func() (map[string]int, bool)                           // cached; see newConflictCounts
+	Conflicts func() (map[string]model.ConflictCount, bool)           // cached; see newConflictCounts
 	Alarms    func() []model.AlarmView                                // this device's own, never the hub's
 	Backup    func(context.Context) ([]model.BackupStatusView, error) // nil: no backup manager
 }
@@ -39,7 +39,7 @@ func watchSource(d watchDeps) watch.Source {
 		sv.Pools = nil
 		conflicts, ok := d.Conflicts()
 		if !ok { // before the first walk: the same fingerprint as "no copies"
-			conflicts = map[string]int{}
+			conflicts = map[string]model.ConflictCount{}
 		}
 		alarms := d.Alarms()
 		var bk any = []model.BackupStatusView{}

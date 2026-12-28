@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
 func TestConflictCountsCountsMemberPools(t *testing.T) {
@@ -17,15 +19,23 @@ func TestConflictCountsCountsMemberPools(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{"a.sync-conflict-20261010-120000-ABCDEFG.txt", filepath.Join("sub", "Ü.sync-conflict-20261010-120000-ABCDEFG.md"),
+	for _, f := range []string{"a.sync-conflict-20261010-120000-ABCDEFG.txt", "a.sync-conflict-20261010-130000-ABCDEFG.txt", filepath.Join("sub", "Ü.sync-conflict-20261010-120000-ABCDEFG.md"),
 		filepath.Join(".stversions", "b.sync-conflict-20261010-120000-ABCDEFG.txt")} {
 		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, err := e.m.ConflictCounts(context.Background())
-	if err != nil || len(got) != 1 || got[id] != 2 {
-		t.Fatalf("counts = %v %v, want {%s: 2}", got, err, id)
+	if err != nil || len(got) != 1 || got[id] != (model.ConflictCount{Copies: 3, Files: 2}) {
+		t.Fatalf("counts = %v %v, want {%s: 3 copies of 2 files}", got, err, id)
+	}
+	d, err := e.m.ShowPool(context.Background(), "p")
+	if err != nil || d.Conflicts != 3 || d.ConflictFiles != 2 {
+		t.Fatalf("pool: %d copies of %d files, %v", d.Conflicts, d.ConflictFiles, err)
+	}
+	v, err := e.m.Conflicts(context.Background(), "p")
+	if err != nil || v.FileCount != 2 || v.KeepVersionsS != DefaultKeepVersionsS {
+		t.Fatalf("view: %+v %v", v, err)
 	}
 }
 

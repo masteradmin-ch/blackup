@@ -8,12 +8,12 @@ import (
 )
 
 // Summarize builds the watch summary (Phase-4 spec §4.1) from the pools (as
-// ListPools returns them), the cached number of conflict copies per pool ID
+// ListPools returns them), the cached number of conflicts per pool ID
 // and this device's own active alarms. Only unacknowledged, unresolved
 // alarms of severity "alarm" count; hints never make the overall state
 // "problem". Problems come in a fixed order: rejected, folder errors,
 // conflicts, alarms per pool, device-wide alarms.
-func Summarize(pools []model.PoolSummary, conflicts map[string]int, alarms []model.AlarmView) model.WatchSummary {
+func Summarize(pools []model.PoolSummary, conflicts map[string]model.ConflictCount, alarms []model.AlarmView) model.WatchSummary {
 	s := model.WatchSummary{Pools: len(pools), Problems: []model.WatchProblem{}}
 	names := make(map[string]string, len(pools))
 	for _, p := range pools {
@@ -36,9 +36,11 @@ func Summarize(pools []model.PoolSummary, conflicts map[string]int, alarms []mod
 		}
 	}
 	for _, p := range pools {
-		if n := conflicts[p.ID]; n > 0 {
-			s.Conflicts += n
-			add(model.ProblemConflict, p, n)
+		if n := conflicts[p.ID]; n.Copies > 0 {
+			s.Conflicts += n.Copies
+			s.ConflictFiles += n.Files
+			add(model.ProblemConflict, p, n.Copies)
+			s.Problems[len(s.Problems)-1].Files = n.Files
 		}
 	}
 	perPool, device := map[string]int{}, 0
