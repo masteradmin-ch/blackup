@@ -38,8 +38,9 @@ func watchSource(d watchDeps) watch.Source {
 		pools := sv.Pools
 		sv.Pools = nil
 		conflicts, ok := d.Conflicts()
-		if !ok { // before the first walk: the same fingerprint as "no copies"
-			conflicts = map[string]model.ConflictCount{}
+		conflictsPrint := watch.Fingerprint(conflicts)
+		if !ok { // before the first walk; its end is a change, also without conflicts
+			conflictsPrint = "pending"
 		}
 		alarms := d.Alarms()
 		var bk any = []model.BackupStatusView{}
@@ -50,12 +51,14 @@ func watchSource(d watchDeps) watch.Source {
 				bk = stableBackup(b, time.Now())
 			}
 		}
+		sum := watch.Summarize(pools, conflicts, alarms)
+		sum.ConflictsPending = !ok
 		return watch.Snapshot{
-			Summary: watch.Summarize(pools, conflicts, alarms),
+			Summary: sum,
 			Fingerprints: map[string]string{
 				model.TopicStatus:    watch.Fingerprint(sv),
 				model.TopicPools:     watch.Fingerprint(pools),
-				model.TopicConflicts: watch.Fingerprint(conflicts),
+				model.TopicConflicts: conflictsPrint,
 				model.TopicAlarms:    watch.Fingerprint(alarms),
 				model.TopicBackup:    watch.Fingerprint(bk),
 			},

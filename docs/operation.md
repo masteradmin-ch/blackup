@@ -468,7 +468,7 @@ The version that is not used is moved into `.stversions` (the other version
 under its own name, a replaced file under its name) and kept there as long as
 the pool keeps versions (by default 7 days, see `pool set --keep-versions`).
 `blackup pool versions <pool> <file>` lists them with the file's own versions
-(marked `conflict copy <name>`); `blackup pool restore` brings such a version back
+(marked `other version <name>`); `blackup pool restore` brings such a version back
 next to the file, never over it. With version keeping set to `off` (`0`),
 `.stversions` is never cleaned up, so those files stay until you remove them
 yourself.

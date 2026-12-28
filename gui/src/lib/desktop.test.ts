@@ -60,7 +60,7 @@ describe('tray', () => {
     summary.value = conflictSum(1);
     await settle();
     expect(fake.trays.at(-1)!.state).toBe('problem');
-    expect(fake.trays.at(-1)!.tooltip).toBe('blackup – Needs attention\ndocs: 1 conflict copy');
+    expect(fake.trays.at(-1)!.tooltip).toBe('blackup – Needs attention\ndocs: 1 file was changed on two devices');
     connection.state = 'down';
     await settle();
     expect(fake.trays.at(-1)!.state).toBe('down');
@@ -151,7 +151,7 @@ describe('notifications', () => {
     fake.on('GET', '/v1/pools/p1/conflicts', { files: ['a.sync-conflict-1.txt', 'b.sync-conflict-2.txt'] });
     stop = await initDesktop();
     await settle();
-    expect(fake.notified).toEqual([{ title: 'blackup: conflict in docs', body: '2 new conflict copies, e.g. a.sync-conflict-1.txt' }]);
+    expect(fake.notified).toEqual([{ title: 'blackup: conflict in docs', body: '2 files were changed on two devices at the same time, e.g. a.sync-conflict-1.txt. Choose which versions to use.' }]);
     expect(fake.state.notified_conflicts).toEqual(['p1:a.sync-conflict-1.txt', 'p1:b.sync-conflict-2.txt']);
     await reloadTopics(['conflicts']);
     await settle();
@@ -186,6 +186,44 @@ describe('notifications', () => {
     expect(fake.notified).toHaveLength(2);
   });
 
+  it('keeps known conflicts while a restarted daemon has not looked yet', async () => {
+    fake.state = { notified_alarms: [], notified_conflicts: ['p1:a.sync-conflict-1.txt'] };
+    fake.on('GET', '/v1/pools/p1/conflicts', { files: ['a.sync-conflict-1.txt'] });
+    summary.value = { ...okSum, conflicts_pending: true };
+    stop = await initDesktop();
+    await settle();
+    expect(fake.state.notified_conflicts).toEqual(['p1:a.sync-conflict-1.txt']);
+    summary.value = conflictSum(1);
+    await reloadTopics(['conflicts']);
+    await settle();
+    expect(fake.notified).toHaveLength(0);
+    summary.value = { ...okSum };
+    await reloadTopics(['conflicts']);
+    await settle();
+    expect(fake.state.notified_conflicts).toEqual([]);
+  });
+
+  it('notifies per file, and not again for a further version or one known from v0.5', async () => {
+    const item = (path: string, current_path: string) => ({
+      path, current_path, origin: '', regular: true,
+      copy: { exists: true, size: 1, mtime: '2026-11-01T10:00:00Z' }, current: { exists: true, size: 1, mtime: '2026-11-01T10:00:00Z' },
+    });
+    const a = [item('a.sync-conflict-1.txt', 'a.txt'), item('a.sync-conflict-2.txt', 'a.txt')];
+    const b = [item('b.sync-conflict-1.txt', 'b.txt'), item('b.sync-conflict-2.txt', 'b.txt')];
+    fake.state = { notified_alarms: [], notified_conflicts: ['p1:a.sync-conflict-1.txt'] };
+    summary.value = conflictSum(4);
+    fake.on('GET', '/v1/pools/p1/conflicts', { files: [], items: [...a, ...b] });
+    stop = await initDesktop();
+    await settle();
+    expect(fake.notified).toEqual([{ title: 'blackup: conflict in docs', body: 'b.txt was changed on two devices at the same time. Choose which version to use.' }]);
+    expect([...fake.state.notified_conflicts].sort()).toEqual([...a, ...b].map((i) => `p1:${i.path}`).sort());
+    fake.on('GET', '/v1/pools/p1/conflicts', { files: [], items: [...a, ...b, item('b.sync-conflict-3.txt', 'b.txt')] });
+    await reloadTopics(['conflicts']);
+    await settle();
+    expect(fake.notified).toHaveLength(1);
+    expect(fake.state.notified_conflicts).toContain('p1:b.sync-conflict-3.txt');
+  });
+
   it('notifies once with more than 1000 conflict copies, also after reloads', async () => {
     const files = Array.from({ length: 1001 }, (_, i) => `f${i}.sync-conflict-1.txt`);
     summary.value = conflictSum(files.length);
@@ -193,7 +231,7 @@ describe('notifications', () => {
     stop = await initDesktop();
     await settle();
     expect(fake.notified).toHaveLength(1);
-    expect(fake.notified[0]!.body).toMatch(/^1,000 new conflict copies/);
+    expect(fake.notified[0]!.body).toMatch(/^1,000 files were changed on two devices/);
     expect(fake.state.notified_conflicts).toHaveLength(1000);
     await reloadTopics(['conflicts']);
     await settle();

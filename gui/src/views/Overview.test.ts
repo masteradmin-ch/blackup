@@ -79,7 +79,7 @@ describe('Overview', () => {
     render(Overview);
     await settle();
     expect(screen.getByTestId('overall')).toHaveTextContent('Needs attention');
-    expect(screen.getByTestId('problems')).toHaveTextContent('docs: 2 conflict copies');
+    expect(screen.getByTestId('problems')).toHaveTextContent('docs: 2 files were changed on two devices');
   });
 
   it('renders NFD umlauts and 255-byte names unchanged (Review Focus 5)', async () => {

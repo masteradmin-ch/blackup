@@ -66,14 +66,14 @@ The tray icon has four states:
 |---|---|
 | green | everything in sync |
 | blue | at least one pool is transferring |
-| orange | needs attention: an unacknowledged alarm, a conflict copy, a folder error or a pool that did not admit this device |
+| orange | needs attention: an unacknowledged alarm, a file changed on two devices, a folder error or a pool that did not admit this device |
 | grey | the daemon is not running |
 
 The tooltip lists the problems. The menu opens the window, jumps to a pool,
 starts the daemon (when it is down) and quits the GUI. Closing the window
 only hides it.
 
-New alarms and new conflict copies appear as desktop notifications, each
+New alarms and new conflicts (per file) appear as desktop notifications, each
 once. Invite codes never appear in notifications.
 
 ## Window
@@ -81,7 +81,7 @@ once. Invite codes never appear in notifications.
 - **Overview:** overall state, problems, all pools with their state and
   members.
 - **Pool:** folder, members with their sync state ("Up to date", or how much
-  is missing), last seen, conflict copies, "Invite a device".
+  is missing), last seen, conflicts, "Invite a device".
 - **Create pool:** name and folder; afterwards the invite code is shown.
 - **Join pool:** paste the invite code; target folder and local name are
   optional.
@@ -146,7 +146,7 @@ changed it. Choosing a version needs blackup 0.5 or newer on this device.
   listed).
 - **What you do not use is kept** in the pool's `.stversions` folder, as long as the
   pool keeps versions (default 7 days). "Versions and restore" below lists it with
-  the file; another version put away there is marked "conflict copy …" and comes
+  the file; another version put away there is marked "other version …" and comes
   back next to the file.
 - **Not listed:** versions of Syncthing's own files (such as
   `.stignore.sync-conflict-…`) and files Syncthing is still downloading.
@@ -212,7 +212,7 @@ Bytes received and sent per device: today, the last 7 days and in total.
 - **blackup program:** absolute path of the `blackup` binary the GUI starts
   and talks to.
 - **Autostart and notifications:** start with the desktop (tray only), and
-  desktop notifications for new alarms and new conflict copies. They take
+  desktop notifications for new alarms and new conflicts. They take
   effect when saved.
 - **Versions:** the GUI, the daemon and the API level (a dash while the
   daemon is not running).
@@ -242,7 +242,7 @@ the CLI.
 | File | Content |
 |---|---|
 | `~/.config/blackup/gui.json` | GUI settings (program path, autostart, notifications, language) |
-| `~/.local/state/blackup/gui-state.json` | which alarms and conflict copies were already notified |
+| `~/.local/state/blackup/gui-state.json` | which alarms and conflicts were already notified |
 
 With `BLACKUP_HOME` set (test instances) both files and the autostart entry
 live under `$BLACKUP_HOME/gui/` instead.

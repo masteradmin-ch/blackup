@@ -68,14 +68,14 @@ Das Tray-Symbol hat vier Zustände:
 |---|---|
 | grün | alles synchron |
 | blau | mindestens ein Pool überträgt gerade |
-| orange | braucht Aufmerksamkeit: ein nicht quittierter Alarm, eine Konfliktkopie, ein Ordnerfehler oder ein Pool, der dieses Gerät nicht aufgenommen hat |
+| orange | braucht Aufmerksamkeit: ein nicht quittierter Alarm, eine auf zwei Geräten geänderte Datei, ein Ordnerfehler oder ein Pool, der dieses Gerät nicht aufgenommen hat |
 | grau | der Daemon läuft nicht |
 
 Der Tooltip listet die Probleme. Das Menü öffnet das Fenster, springt zu
 einem Pool, startet den Daemon (wenn er aus ist) und beendet die GUI. Das
 Schliessen des Fensters versteckt es nur.
 
-Neue Alarme und neue Konfliktkopien erscheinen als Desktop-Benachrichtigungen,
+Neue Alarme und neue Konflikte (pro Datei) erscheinen als Desktop-Benachrichtigungen,
 jeweils einmal. Einladungscodes erscheinen nie in Benachrichtigungen.
 
 ## Fenster
@@ -83,7 +83,7 @@ jeweils einmal. Einladungscodes erscheinen nie in Benachrichtigungen.
 - **Übersicht:** Gesamtzustand, Probleme, alle Pools mit Zustand und
   Mitgliedern.
 - **Pool:** Ordner, Mitglieder mit ihrem Sync-Stand ("Up to date" oder wie
-  viel fehlt), zuletzt gesehen, Konfliktkopien, "Invite a device".
+  viel fehlt), zuletzt gesehen, Konflikte, "Invite a device".
 - **Pool erstellen:** Name und Ordner; danach wird der Einladungscode
   angezeigt.
 - **Pool beitreten:** den Einladungscode einfügen; Zielordner und lokaler
@@ -154,7 +154,7 @@ diesem Gerät.
 - **Was du nicht verwendest, bleibt erhalten:** im Ordner `.stversions` des Pools,
   solange der Pool Versionen behält (Standard 7 Tage). Unten unter "Versionen und
   Wiederherstellen" steht es bei der Datei; eine dort abgelegte andere Version ist
-  mit "Konfliktkopie …" markiert und kommt neben der Datei zurück.
+  mit "andere Version …" markiert und kommt neben der Datei zurück.
 - **Nicht aufgelistet:** Versionen von Syncthings eigenen Dateien (etwa
   `.stignore.sync-conflict-…`) und Dateien, die Syncthing noch herunterlädt.
 
@@ -224,7 +224,7 @@ insgesamt.
 - **blackup-Programm:** absoluter Pfad des `blackup`-Binaries, das die GUI
   startet und mit dem sie spricht.
 - **Autostart und Benachrichtigungen:** mit dem Desktop starten (nur Tray),
-  und Desktop-Benachrichtigungen für neue Alarme und neue Konfliktkopien. Sie
+  und Desktop-Benachrichtigungen für neue Alarme und neue Konflikte. Sie
   wirken, sobald gespeichert wird.
 - **Versionen:** die GUI, der Daemon und die API-Stufe (ein Strich, solange
   der Daemon nicht läuft).
@@ -254,7 +254,7 @@ englisch, wie in der CLI.
 | Datei | Inhalt |
 |---|---|
 | `~/.config/blackup/gui.json` | GUI-Einstellungen (Programmpfad, Autostart, Benachrichtigungen, Sprache) |
-| `~/.local/state/blackup/gui-state.json` | welche Alarme und Konfliktkopien schon gemeldet wurden |
+| `~/.local/state/blackup/gui-state.json` | welche Alarme und Konflikte schon gemeldet wurden |
 
 Ist `BLACKUP_HOME` gesetzt (Testinstanzen), liegen beide Dateien und der
 Autostart-Eintrag stattdessen unter `$BLACKUP_HOME/gui/`.

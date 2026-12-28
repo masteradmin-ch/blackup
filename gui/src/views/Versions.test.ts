@@ -55,8 +55,8 @@ describe('Versions', () => {
     expect(disabled()).toEqual([true, true, true]);
   });
 
-  // C1: a conflict copy kept by a resolve is listed under its current file with its own name
-  it('names the conflict copy a kept version comes back as', async () => {
+  // C1: another version kept by a resolve is listed under its current file with its own name
+  it('names the other version a kept version comes back as', async () => {
     const copy = 'notes/plan.sync-conflict-20261009-180000-ABCDEFG.md';
     setup(undefined, () => ({ ...fileView, files: [...fileView.files,
       { id: 'local:notes/plan.sync-conflict-20261009-180000-ABCDEFG~20261009-190000.md', source: 'local', mtime: '2026-10-09T18:00:00Z', size: 7, name: copy }] }));
@@ -67,7 +67,7 @@ describe('Versions', () => {
     expect(names[0]).toHaveTextContent(t('versions.copyName', { name: copy }));
   });
 
-  it('the in-place dialog for a kept conflict copy says the current file stays', async () => {
+  it('the in-place dialog for a kept other version says the file stays', async () => {
     const copy = 'notes/plan.sync-conflict-20261009-180000-ABCDEFG.md';
     setup(undefined, () => ({ ...fileView, files: [{ id: 'local:k~1', source: 'local', mtime: '2026-10-09T18:00:00Z', size: 7, name: copy }] }));
     render(Versions, { props: { id: 'p1' } });

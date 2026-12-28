@@ -204,15 +204,18 @@ func TestWatchSourceBackupDueNowIsStable(t *testing.T) {
 	}
 }
 
-// Before the first conflict walk the fingerprint equals "no copies", so the
-// first walk finding none is not a change.
+// Before the first conflict walk the summary says that the numbers are not
+// known; the end of the walk is a change, also when it finds none.
 func TestWatchSourceConflictsBeforeFirstWalk(t *testing.T) {
 	deps := watchDeps{Status: statusWith(), Alarms: noAlarms}
 	deps.Conflicts = func() (map[string]model.ConflictCount, bool) { return nil, false }
 	a, _ := watchSource(deps)(context.Background())
 	deps.Conflicts = func() (map[string]model.ConflictCount, bool) { return map[string]model.ConflictCount{}, true }
 	b, _ := watchSource(deps)(context.Background())
-	if a.Fingerprints[model.TopicConflicts] != b.Fingerprints[model.TopicConflicts] {
-		t.Fatal("startup conflicts fingerprint differs from an empty walk")
+	if a.Fingerprints[model.TopicConflicts] == b.Fingerprints[model.TopicConflicts] {
+		t.Fatal("the end of the first walk is no change")
+	}
+	if !a.Summary.ConflictsPending || b.Summary.ConflictsPending {
+		t.Fatalf("pending %v, then %v", a.Summary.ConflictsPending, b.Summary.ConflictsPending)
 	}
 }

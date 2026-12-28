@@ -10,7 +10,8 @@ import { reloadTopics, sharedTopicStore, topicStore } from './stores/topics.svel
 import { recheckDaemon } from './stores/watch.svelte';
 import { navigate } from './router.svelte';
 import { alarmText, overallState, poolStateText, problemText } from './poolText';
-import type { AlarmView, PoolSummary } from './gen/model';
+import type { AlarmView, ConflictItem, PoolSummary } from './gen/model';
+import { groupByFile } from './conflicts';
 
 export const MAX_ALARM_NOTIFICATIONS = 3;
 const MAX_KEYS = 1000; // gui-state.json lists (Rust caps too)
@@ -52,12 +53,21 @@ export function applySettings(s: GuiSettings): void {
   settings = s;
 }
 
-interface PoolConflicts { poolId: string; pool: string; paths: string[] }
+/** A pool's files with their other versions (paths). */
+interface PoolConflicts { poolId: string; pool: string; files: { path: string; copies: string[] }[] }
 
-async function loadConflicts(): Promise<PoolConflicts[]> {
+/** Before API level 3 the file of a version is not known: each counts as its own. */
+function filesOf(items: ConflictItem[]) {
+  const named = items.map((i) => (i.current_path ? i : { ...i, current_path: i.path }));
+  return groupByFile(named).map((f) => ({ path: f.path, copies: f.others.map((o) => o.path) }));
+}
+
+/** null: the daemon has just started and does not know the conflicts yet. */
+async function loadConflicts(): Promise<PoolConflicts[] | null> {
+  if (summary.value?.conflicts_pending) return null;
   const withConflicts = (summary.value?.problems ?? []).filter((p) => p.kind === 'conflict' && p.pool_id);
   return Promise.all(withConflicts.map(async (p) => ({
-    poolId: p.pool_id!, pool: p.pool || p.pool_id!, paths: (await api.conflicts(p.pool_id!)).items.map((c) => c.path),
+    poolId: p.pool_id!, pool: p.pool || p.pool_id!, files: filesOf((await api.conflicts(p.pool_id!)).items),
   })));
 }
 
@@ -96,25 +106,27 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
     if (rest > 0) await ipc.notify(t('app.title'), t('notify.alarms.more', { count: rest })).catch(warn);
   }
 
+  // The keys are the paths of the other versions, as in v0.5, but a file is
+  // news only once: a further version of a known file is stored, not notified.
   // The stored list is the seen keys that still exist plus the new ones, so a
-  // resolved copy that comes back is news again and nothing drops out while it
-  // exists. Beyond MAX_KEYS current copies the extras cannot be stored: they
+  // resolved file that comes back is news again and nothing drops out while it
+  // exists. Beyond MAX_KEYS versions the extras cannot be stored: they
   // count as seen and are not notified (otherwise they would repeat forever).
   async function handleConflicts(list: PoolConflicts[]) {
     const stored = new Set(seen.notified_conflicts);
-    const current = list.flatMap((c) => c.paths.map((p) => `${c.poolId}:${p}`));
+    const current = list.flatMap((c) => c.files.flatMap((f) => f.copies.map((p) => `${c.poolId}:${p}`)));
     const kept = current.filter((k) => stored.has(k));
     let room = MAX_KEYS - kept.length;
     const added: string[] = [];
     const news: { c: PoolConflicts; paths: string[] }[] = [];
     for (const c of list) {
       const paths: string[] = [];
-      for (const p of c.paths) {
-        const key = `${c.poolId}:${p}`;
-        if (stored.has(key) || room <= 0) continue;
-        room--;
-        added.push(key);
-        paths.push(p);
+      for (const f of c.files) {
+        const keys = f.copies.map((p) => `${c.poolId}:${p}`);
+        const fresh = keys.filter((k) => !stored.has(k)).slice(0, room);
+        room -= fresh.length;
+        added.push(...fresh);
+        if (fresh.length > 0 && !keys.some((k) => stored.has(k))) paths.push(f.path);
       }
       if (paths.length > 0) news.push({ c, paths });
     }

@@ -127,8 +127,8 @@ start two test daemons on free loopback ports (never 22000) under one temp
 root, which is removed at the end, and drive the debug app through
 `tauri-driver`: overview, creating and joining a pool with push updates,
 "daemon down" and "Start daemon", ignore list, restoring a version, switching
-the language, resolving three conflict copies at once with "Keep current" and
-one with "Take copy" after looking at its diff.
+the language, keeping the one in use for three files at once and
+using the other version of one after looking at the differences.
 
 ## Desktop end-to-end suite
 
@@ -202,7 +202,7 @@ marked "Fedora" run only in the Fedora run; all others run in both.
 | `test_stage1.py::test_06` | closing the window keeps the process and the tray; "Open blackup" opens the overview |
 | `test_stage1.py::test_07` | switch to German, tray and "daemon down" banner in German, back to the system language |
 | `test_stage1.py::test_08` | the clipboard is cleared 60 s after copying the code |
-| `test_stage1.py::test_09` | a conflict copy from concurrent edits (daemon on `peer` stopped meanwhile) turns the tray to "Needs attention"; "Select all", "Keep current" and confirming in the window turn it back to "Everything in sync" within 15 s, and the copy is gone on `peer` too |
+| `test_stage1.py::test_09` | a conflict copy from concurrent edits (daemon on `peer` stopped meanwhile) turns the tray to "Needs attention"; "Keep the one in use for all" and confirming in the window turn it back to "Everything in sync" within 15 s, and the copy is gone on `peer` too |
 | `test_hub_network.py::test_00` | fixture: pool on `gui`, `peer` and `hub`, hub backup with one archive, a local version on `gui` |
 | `test_hub_network.py::test_01` | set up the hub in the "Device" view, copy the `authorized_keys` line; hub versions become visible |
 | `test_hub_network.py::test_02` | versions from this device, the hub and the backup; restore into a folder chosen in the GTK file dialog |

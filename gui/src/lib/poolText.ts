@@ -24,7 +24,7 @@ export function problemText(p: WatchProblem): string {
     case 'alarm':
       return pool ? t('problem.alarm', { pool, count }) : t('problem.alarmDevice', { count });
     case 'conflict':
-      return t('problem.conflict', { pool, count });
+      return t('problem.conflict', { pool, count: p.files || count }); // before API level 4 only the versions are counted
     case 'folder_error':
       return t('problem.folder_error', { pool });
     case 'rejected':
