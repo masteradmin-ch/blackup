@@ -475,6 +475,22 @@ func TestAllowed(t *testing.T) {
 	}
 }
 
+func TestManagedBy(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "managed-by")
+	if got := ManagedBy(p); got != "" {
+		t.Errorf("no file: %q", got)
+	}
+	put(t, p, "scripts/hub/setup.sh\nmore\n", 0o644)
+	if got := ManagedBy(p); got != "scripts/hub/setup.sh" {
+		t.Errorf("%q", got)
+	}
+	put(t, p, "", 0o644)
+	if got := ManagedBy(p); !strings.Contains(got, p) {
+		t.Errorf("empty file: %q", got)
+	}
+
+}
+
 // Going back must work on a full disk: the very same file returns.
 func TestRollbackNeedsNoSpace(t *testing.T) {
 	_, target := installed(t, false)

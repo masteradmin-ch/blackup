@@ -159,7 +159,9 @@ v2.1.3 mit einer festgenagelten SHA256-Summe herunter (Cache
 `~/.cache/blackup-hub`), kopiert beide Binaries auf den Hub (base64-kodiert
 über dieselbe SSH-Verbindung wie die anderen Befehle, das funktioniert also
 auch durch einen Jump-Host) und setzt in `config.json` nur die eigenen
-Schlüssel; andere Einstellungen bleiben. Bei der Testinstanz werden
+Schlüssel; andere Einstellungen bleiben. Eine Datei `managed-by` neben
+`config.json` markiert die Instanz: `blackup update` verweigert dort und nennt
+stattdessen `setup.sh`, ebenso der Hinweis auf eine neue Version. Bei der Testinstanz werden
 `listen_addresses`, `default_pool_dir` und `restore_dir` bei jedem Lauf neu
 gesetzt, sodass ein Test-Hub nie `~/blackup` oder `~/blackup-restore` berührt
 (`restore_dir` liegt nicht unter dem Pool-Ordner, sodass kein Pool darauf

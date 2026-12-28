@@ -63,7 +63,9 @@ with open(tmp, 'w') as f:
     json.dump(cfg, f, indent=2)
     f.write('\n')
 os.replace(tmp, path)
-__PY__"
+__PY__
+# \`blackup update\` leaves this installation alone and names this script
+echo scripts/hub/setup.sh >\"\$(dirname \"\$cfg\")/managed-by\""
 
 log "systemd unit $UNIT.service (linger and firewall port $PORT: create-service-user.sh)"
 unit=$(sed "s|@BINDIR@|%h/$BIN_REL|" packaging/systemd/blackup.service.in)

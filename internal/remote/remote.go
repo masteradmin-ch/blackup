@@ -54,6 +54,7 @@ var fields = map[string][]string{
 	"alarm-history": {"since"},
 	"ack":           {"alarm_id", "all"},
 	"backup-info":   {},
+	"info":          {},
 	"backup-set":    {"pool", "patch"},
 }
 

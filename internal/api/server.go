@@ -332,6 +332,7 @@ func (s *Server) versionRoutes(mux *http.ServeMux) {
 		return s.svc.Versions.Restore(r.Context(), req)
 	}))
 	mux.Handle("GET /v1/remote", vs(func(r *http.Request) (any, error) { return s.svc.Versions.RemoteShow(r.Context()) }))
+	mux.Handle("GET /v1/remote/info", vs(func(r *http.Request) (any, error) { return s.svc.Versions.HubInfo(r.Context()) }))
 	mux.Handle("PUT /v1/remote", vs(func(r *http.Request) (any, error) {
 		var req model.RemoteSetRequest
 		if err := decode(r, &req); err != nil {

@@ -19,3 +19,10 @@ type UpdateView struct {
 type UpdateSettingsRequest struct {
 	Enabled bool `json:"enabled"`
 }
+
+// HubInfoView is what a member may know about its hub's program (API level 4).
+type HubInfoView struct {
+	Version string `json:"version"`
+	// Older: the hub's version is older than this device's.
+	Older bool `json:"older"`
+}

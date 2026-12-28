@@ -168,7 +168,7 @@ endet mit Status 1 und dem Grund. `Ctrl-C` bricht nur ab, solange noch keine
 Datei ersetzt ist.
 
 Er verweigert und ändert nichts, wenn blackup nicht von `install.sh` installiert
-wurde (Build in einem Checkout, Paket), wenn der laufende Daemon ein anderes
+wurde (Build in einem Checkout, Paket, Hub), wenn der laufende Daemon ein anderes
 Programm ist als das installierte, und bei Entwicklungs-Builds. Zu einer älteren
 Version führt er nie zurück. Fällt während des Updates der Strom aus,
 `blackup update` noch einmal ausführen: Es bringt das Update zu Ende oder geht

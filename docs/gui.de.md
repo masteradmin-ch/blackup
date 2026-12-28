@@ -227,8 +227,9 @@ startet **Fenster neu starten** die neue GUI; von selbst startet sie nie neu.
 
 Unter "Einstellungen" stehen **Jetzt prüfen** und der Schalter für die tägliche Prüfung.
 Sie fragt GitHub nach dem neuesten Release und sendet nichts über das Gerät. Eine
-Installation, die anders gepflegt wird (der Hub), zeigt statt des Knopfs, wie. Details
-und Kommandozeile: [operation.de.md](operation.de.md) §2.1. Braucht blackup 0.6 auf
+Installation, die anders gepflegt wird (der Hub), zeigt statt des Knopfs, wie. Ein Gerät
+mit Hub-Zugriff zeigt unter "Dieses Gerät" auch die Version des Hubs und wie ein
+älterer Hub aktualisiert wird. Details und Kommandozeile: [operation.de.md](operation.de.md) §2.1. Braucht blackup 0.6 auf
 diesem Gerät.
 
 ### GUI-Einstellungen und Sprache

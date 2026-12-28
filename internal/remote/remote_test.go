@@ -44,6 +44,7 @@ func TestDecodeAccepts(t *testing.T) {
 		"ack":               {Op: "ack", AlarmID: "aaaa0001"},
 		"ack all":           {Op: "ack", All: true},
 		"backup-info":       {Op: "backup-info"},
+		"info":              {Op: "info"},
 		"backup-set":        {Op: "backup-set", Pool: "abcd2345abcd2345", Patch: &model.BackupSettingsPatch{KeepDaily: &seven}},
 	} {
 		s, err := Encode(req)
@@ -83,6 +84,7 @@ func TestDecodeRejects(t *testing.T) {
 		"padded base64":          Prefix + base64.URLEncoding.EncodeToString([]byte(`{"op":"alarms" }`)),
 		"trailing data":          enc(`{"op":"alarms"} {"op":"ack","all":true}`),
 		"unknown op":             enc(`{"op":"shell"}`),
+		"program info with pool": enc(`{"op":"info","pool":"abcd2345abcd2345"}`),
 		"info with pool":         enc(`{"op":"backup-info","pool":"abcd2345abcd2345"}`),
 		"set without pool":       enc(`{"op":"backup-set","patch":{"keep_daily":7}}`),
 		"set bad pool":           enc(`{"op":"backup-set","pool":"../x","patch":{"keep_daily":7}}`),
@@ -279,7 +281,7 @@ func TestClientKeepsTheErrorCode(t *testing.T) {
 // the remote-settings switch, which is changed on the hub only (Phase-4
 // spec §4.3 rule 2). A new operation must be added here on purpose.
 func TestAllowedOperationsArePinned(t *testing.T) {
-	want := []string{"ack", "alarm-history", "alarms", "backup-info", "backup-set", "export", "versions"}
+	want := []string{"ack", "alarm-history", "alarms", "backup-info", "backup-set", "export", "info", "versions"}
 	if got := slices.Sorted(maps.Keys(fields)); !slices.Equal(got, want) {
 		t.Fatalf("allowed operations %v, want %v", got, want)
 	}

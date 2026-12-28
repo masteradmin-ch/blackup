@@ -44,7 +44,7 @@ func TestNewer(t *testing.T) {
 		current, latest string
 		want            bool
 	}{{"v0.5.2", "v0.6.0", true}, {"v0.6.0", "v0.6.0", false}, {"v0.7.0", "v0.6.0", false}, {"dev", "v0.6.0", false}, {"v0.5.2-3-gabc", "v0.6.0", false}, {"v0.5.2", "", false}} {
-		if got := newer(tc.current, tc.latest); got != tc.want {
+		if got := Newer(tc.current, tc.latest); got != tc.want {
 			t.Errorf("%+v = %v", tc, got)
 		}
 	}

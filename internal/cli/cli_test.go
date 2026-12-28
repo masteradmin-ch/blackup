@@ -1173,6 +1173,10 @@ func (f *fake) Restore(_ context.Context, r model.RestoreRequest) (model.Restore
 	return s, err
 }
 
+func (f *fake) HubInfo(context.Context) (model.HubInfoView, error) {
+	return model.HubInfoView{}, f.rec("HubInfo")
+}
+
 func (f *fake) HubBackupInfo(context.Context) (model.HubBackupView, error) {
 	return f.hubBackup, f.rec("HubBackupInfo")
 }

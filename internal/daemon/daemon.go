@@ -273,7 +273,8 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	up := update.NewChecker(update.CheckerDeps{
 		Current: version.Version, File: paths.UpdateFile(), Source: update.DefaultSource(os.Getenv),
 		Enabled: mgr.UpdateCheckOn, SetEnabled: mgr.SetUpdateCheck, OnChange: func() { wh.Trigger() },
-		Log: log.With("component", "update"),
+		Managed: func() string { return update.ManagedBy(paths.ManagedFile()) },
+		Log:     log.With("component", "update"),
 	})
 	svcs.Update = up
 	wd.Update = func() model.UpdateView { v, _ := up.UpdateInfo(ctx); return v }

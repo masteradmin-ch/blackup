@@ -105,7 +105,7 @@ func (c *Checker) view() model.UpdateView {
 	c.mu.Lock()
 	last := c.last
 	c.mu.Unlock()
-	v := model.UpdateView{Enabled: c.d.Enabled(), Current: c.d.Current, Latest: last.Latest, Available: newer(c.d.Current, last.Latest)}
+	v := model.UpdateView{Enabled: c.d.Enabled(), Current: c.d.Current, Latest: last.Latest, Available: Newer(c.d.Current, last.Latest)}
 	if !last.CheckedAt.IsZero() {
 		v.CheckedAt = &last.CheckedAt
 	}

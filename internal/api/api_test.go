@@ -1005,6 +1005,10 @@ func TestStatusReportsAPILevel(t *testing.T) {
 	}
 }
 
+func (f *fakeService) HubInfo(context.Context) (model.HubInfoView, error) {
+	return model.HubInfoView{Version: "v0.6.0", Older: true}, f.rec("HubInfo")
+}
+
 func (f *fakeService) HubBackupInfo(context.Context) (model.HubBackupView, error) {
 	return model.HubBackupView{Pools: []model.HubBackupPool{{PoolID: "abcd2345abcd2345", Pool: "p"}}}, f.rec("HubBackupInfo")
 }
@@ -1016,6 +1020,9 @@ func TestHubSettingsRoutes(t *testing.T) {
 	f := &fakeService{}
 	c := startFull(t, f, Services{Pool: f, Versions: f})
 	ctx := context.Background()
+	if v, err := c.HubInfo(ctx); err != nil || v.Version != "v0.6.0" || !v.Older {
+		t.Fatalf("%+v %v", v, err)
+	}
 	if v, err := c.HubBackupInfo(ctx); err != nil || len(v.Pools) != 1 {
 		t.Fatal(v, err)
 	}
@@ -1023,7 +1030,7 @@ func TestHubSettingsRoutes(t *testing.T) {
 	if _, err := c.HubBackupSet(ctx, model.HubBackupSetRequest{PoolID: "p q", Patch: model.BackupSettingsPatch{KeepDaily: &n}}); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.calls, []string{"HubBackupInfo", "HubBackupSet:p q:9"}) {
+	if !slices.Equal(f.calls, []string{"HubInfo", "HubBackupInfo", "HubBackupSet:p q:9"}) {
 		t.Fatalf("%v", f.calls)
 	}
 }

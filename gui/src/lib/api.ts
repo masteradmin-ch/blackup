@@ -7,7 +7,7 @@ import type {
   PoolSettingsPatch, PoolSummary, StatusView, HistoryEntry, PendingView, PoolStatsView, PoolEvent, StatsView,
   VersionsRequest, VersionsView, RestoreRequest, RestoreSummary, BackupStatusView, HubBackupView, HubBackupSetRequest,
   RemoteView, AddressesView, AlarmView, NotifyAckRequest, NotifyAckResult, NotifySetRequest, NotifySetResult, ChannelTestResult,
-  UpdateSettingsRequest, UpdateView,
+  UpdateSettingsRequest, UpdateView, HubInfoView,
 } from './gen/model';
 
 export { notes } from './stores/notes.svelte';
@@ -182,6 +182,7 @@ export async function setDeviceName(name: string): Promise<void> {
 }
 export const deviceAddresses = () => call<AddressesView>('GET', '/v1/device/addresses');
 export const setDeviceAddresses = (addresses: string[]) => call<AddressesView>('PUT', '/v1/device/addresses', { addresses });
+export const remoteInfo = () => call<HubInfoView>('GET', '/v1/remote/info');
 export const remoteSet = (target: string) => call<RemoteView>('PUT', '/v1/remote', { target });
 export async function remoteClear(): Promise<void> {
   await call('DELETE', '/v1/remote');

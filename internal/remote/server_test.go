@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/version"
 )
 
 const (
@@ -315,6 +316,23 @@ func (b *hubBackup) ServeBackupSet(_ context.Context, device, by string, req mod
 	}
 	b.set = append(b.set, fmt.Sprintf("%s:%s:%d", by, req.PoolID, *req.Patch.KeepDaily))
 	return nil
+}
+
+func TestServerInfo(t *testing.T) {
+	s := newServer(&hub{})
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), lap, model.RemoteRequest{Op: "info"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var v model.HubInfoView
+	if json.Unmarshal(out.Bytes(), &v) != nil || v.Version != version.Version || v.Version == "" {
+		t.Fatalf("%s", out.String())
+	}
+	// a device of no pool learns nothing
+	out.Reset()
+	if err := s.Serve(context.Background(), evil, model.RemoteRequest{Op: "info"}, &out); model.KindOf(err) != model.KindUsage || out.Len() != 0 {
+		t.Fatal(err, out.String())
+	}
 }
 
 func TestServerBackupInfoOnlyOwnPools(t *testing.T) {

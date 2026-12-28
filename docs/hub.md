@@ -147,7 +147,9 @@ The script builds blackup (linux/amd64) from your checkout, downloads
 Syncthing v2.1.3 with a pinned SHA256 sum (cache `~/.cache/blackup-hub`),
 copies both binaries to the hub (base64 encoded over the same SSH connection
 as the other commands, so it works through a jump host) and sets only its own
-keys in `config.json`; other settings stay. For the test instance
+keys in `config.json`; other settings stay. A file `managed-by` next to
+`config.json` marks the instance: `blackup update` refuses there and names
+`setup.sh` instead, and so does the notice about a new version. For the test instance
 `listen_addresses`, `default_pool_dir` and `restore_dir` are set anew on
 every run, so a test hub never touches `~/blackup` or `~/blackup-restore`
 (`restore_dir` is not under the pool folder, so no pool can lie on top of

@@ -108,6 +108,6 @@ remote "$(env_prelude)
 systemctl --user disable --now $UNIT 2>/dev/null || true
 rm -f \$HOME/.config/systemd/user/$UNIT.service
 systemctl --user daemon-reload
-rm -f \$HOME/$BIN_REL/blackup \$HOME/$BIN_REL/syncthing
+rm -f \$HOME/$BIN_REL/blackup \$HOME/$BIN_REL/syncthing \$HOME/${CONFIG_REL%/*}/managed-by
 $purge
 echo 'removed. Firewall rules, linger and the user itself: scripts/hub/create-service-user.sh <admin-target> --instance $INSTANCE --remove [--purge]'"
