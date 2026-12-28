@@ -119,3 +119,22 @@ func writable(dir string) error {
 		}
 	}
 }
+
+// ManagedBy names what updates this installation instead of `blackup update`:
+// the content of the file that the hub's setup script leaves next to
+// config.json. "" without it. It is no setting in config.json because older
+// versions refuse unknown settings.
+func ManagedBy(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
+		return "another program (" + path + " cannot be read)"
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	if line == "" {
+		return "another program (see " + path + ")"
+	}
+	return line
+}

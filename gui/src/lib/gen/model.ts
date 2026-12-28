@@ -844,6 +844,16 @@ export interface UpdateView {
 export interface UpdateSettingsRequest {
   enabled: boolean;
 }
+/**
+ * HubInfoView is what a member may know about its hub's program (API level 4).
+ */
+export interface HubInfoView {
+  version: string;
+  /**
+   * Older: the hub's version is older than this device's.
+   */
+  older: boolean;
+}
 
 //////////
 // source: versions.go

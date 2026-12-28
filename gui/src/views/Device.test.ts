@@ -155,4 +155,47 @@ describe('Device', () => {
     await waitFor(() => expect(screen.queryByText(remoteOn.authorized_keys_line)).toBeNull());
     expect(screen.getByLabelText(t('device.hubTarget'))).toBeTruthy();
   });
+
+  describe('hub version', () => {
+    const show = async (answer: () => unknown, level = 4) => {
+      const calls = { n: 0 };
+      setup({ 'GET /v1/remote': () => remoteOn, 'GET /v1/remote/info': () => { calls.n++; return answer(); } });
+      connection.apiLevel = level;
+      render(Device);
+      await screen.findByText(remoteOn.authorized_keys_line);
+      await settle();
+      return calls;
+    };
+
+    it('shows it, and how to update an older hub', async () => {
+      await show(() => ({ version: 'v0.6.0', older: true }));
+      expect((await screen.findByTestId('hub-version')).textContent).toContain('v0.6.0');
+      expect(screen.getByTestId('hub-older').textContent).toContain('scripts/hub/setup.sh');
+    });
+
+    it('gives no hint when the hub is up to date', async () => {
+      await show(() => ({ version: 'v0.7.0', older: false }));
+      expect((await screen.findByTestId('hub-version')).textContent).toContain('v0.7.0');
+      expect(screen.queryByTestId('hub-older')).toBeNull();
+    });
+
+    it('calls a hub that does not know the question older than 0.6', async () => {
+      await show(() => { throw { kind: 'conflict', code: 'hub_unsupported', message: 'x' }; });
+      await waitFor(() => expect(screen.getByTestId('hub-version').textContent).toContain(t('device.hubVersionOld')));
+      expect(screen.getByTestId('hub-older')).toBeTruthy();
+    });
+
+    it('keeps the page usable when the hub is not reachable', async () => {
+      await show(() => { throw { kind: 'conflict', code: 'hub_unreachable', message: 'x' }; });
+      await waitFor(() => expect(screen.getByTestId('hub-version').textContent).toContain(t('device.hubVersionUnreachable')));
+      expect(screen.queryByTestId('hub-older')).toBeNull();
+      expect(screen.getByRole('button', { name: t('device.hubClear') })).toBeTruthy();
+    });
+
+    it('does not ask an older daemon', async () => {
+      const calls = await show(() => ({ version: 'v0.6.0', older: false }), 3);
+      expect(calls.n).toBe(0);
+      expect(screen.queryByTestId('hub-version')).toBeNull();
+    });
+  });
 });

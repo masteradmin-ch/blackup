@@ -162,7 +162,7 @@ come back, the old version runs again, and the command ends with status 1 and
 the reason. `Ctrl-C` stops it only until the first file has been replaced.
 
 It refuses, and changes nothing, when blackup was not installed by `install.sh`
-(a build in a checkout, a package), when the running daemon is another program
+(a build in a checkout, a package, the hub), when the running daemon is another program
 than the installed one, and for development builds. There is no way back to an
 older version with it. Should the machine lose power during the update, run
 `blackup update` once more: it finishes the update or goes back, and starts the

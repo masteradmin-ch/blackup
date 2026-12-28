@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/version"
 )
 
 // HubVersions is versions.Service on the hub.
@@ -175,6 +176,7 @@ func (s *Server) Serve(ctx context.Context, device string, req model.RemoteReque
 			return refuse("this device is not a member of any pool on the hub")
 		}
 		switch req.Op {
+		case "info":
 		case "backup-info", "backup-set":
 			if req.Op == "backup-set" && !s.Members.IsMember(req.Pool, device) {
 				s.logf(slog.LevelWarn, "remote request refused: not a member", "device", device, "op", req.Op, "pool", req.Pool)
@@ -203,6 +205,8 @@ func (s *Server) Serve(ctx context.Context, device string, req model.RemoteReque
 		ctx = model.WithRelease(ctx, leave)
 	}
 	switch req.Op {
+	case "info":
+		return json.NewEncoder(w).Encode(model.HubInfoView{Version: version.Version})
 	case "versions":
 		v, err := s.Versions.ServeVersions(ctx, req.Pool, req.Path)
 		if err != nil {

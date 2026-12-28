@@ -215,8 +215,9 @@ the new GUI; it never restarts by itself.
 
 "Settings" has **Check now** and the switch for the daily check. It asks GitHub for the
 latest release and sends nothing about the device. An installation that is maintained
-another way (the hub) shows how instead of the button. Details and the command line:
-[operation.md](operation.md) §2.1. Needs blackup 0.6 on this device.
+another way (the hub) shows how instead of the button. A device with
+hub access also shows the hub's version under "This device", and how to update an
+older hub. Details and the command line: [operation.md](operation.md) §2.1. Needs blackup 0.6 on this device.
 
 ### GUI settings and language
 

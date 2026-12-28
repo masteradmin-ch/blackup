@@ -143,6 +143,9 @@ func updateOptions() (update.Options, error) {
 	if err != nil {
 		return update.Options{}, err
 	}
+	if by := update.ManagedBy(paths.ManagedFile()); by != "" {
+		return update.Options{}, usagef("this installation is updated with %s, not with this command", by)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return update.Options{}, err

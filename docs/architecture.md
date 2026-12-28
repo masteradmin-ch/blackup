@@ -556,7 +556,7 @@ Client (pool versions/restore, notify status/history/ack)
   └─ ssh -i <restore-key> -T <hub> "blackup-remote-v1 <base64url-JSON>"
        Hub: authorized_keys command="… blackup remote-serve --device <id>",restrict
          └─ remote-serve: reads only SSH_ORIGINAL_COMMAND, validates, calls the local daemon
-              └─ remote.Server.Serve: member? → versions | export | alarms | alarm-history | ack | backup-info | backup-set
+              └─ remote.Server.Serve: member? → versions | export | alarms | alarm-history | ack | info | backup-info | backup-set
                    └─ export: borg export-tar or tar from .stversions → stdout → client → Extract
 ```
 

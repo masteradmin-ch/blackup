@@ -375,6 +375,11 @@ func (c *Client) RemoteClear(ctx context.Context) error {
 	return c.call(ctx, http.MethodDelete, "/v1/remote", nil, nil)
 }
 
+func (c *Client) HubInfo(ctx context.Context) (out model.HubInfoView, err error) {
+	err = c.call(ctx, "GET", "/v1/remote/info", nil, &out)
+	return
+}
+
 func (c *Client) HubBackupInfo(ctx context.Context) (out model.HubBackupView, err error) {
 	err = c.call(ctx, http.MethodGet, "/v1/backup/hub-settings", nil, &out)
 	out.Pools = nonNil(out.Pools)

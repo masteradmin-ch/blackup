@@ -1,9 +1,10 @@
 <script lang="ts">
   import { t } from '../lib/i18n/index.svelte';
-  import { ApiError, toApiError, status, setDeviceName, deviceAddresses, setDeviceAddresses, remoteShow, remoteSet, remoteClear } from '../lib/api';
+  import { ApiError, toApiError, status, setDeviceName, deviceAddresses, setDeviceAddresses, remoteShow, remoteSet, remoteClear, remoteInfo } from '../lib/api';
   import { ipc } from '../lib/ipc';
-  import { canAct } from '../lib/stores/connection.svelte';
-  import type { AddressesView, RemoteView } from '../lib/gen/model';
+  import { canAct, connection } from '../lib/stores/connection.svelte';
+  import { UPDATE_API_LEVEL } from '../lib/stores/update.svelte';
+  import type { AddressesView, HubInfoView, RemoteView } from '../lib/gen/model';
   import Button from '../lib/ui/Button.svelte';
   import Field from '../lib/ui/Field.svelte';
   import ConfirmDialog from '../lib/ui/ConfirmDialog.svelte';
@@ -32,6 +33,21 @@
     remoteShow().then((r) => { if (live) remote = r; }, (e) => { if (live) remoteError = toApiError(e); });
     return () => { live = false; };
   });
+
+  // The hub's version comes over SSH and may take a while: it never holds up
+  // or breaks the rest of the page.
+  let hub = $state<HubInfoView | null>(null);
+  let hubError = $state<ApiError | null>(null);
+  const askHub = $derived(remote?.configured === true && (connection.apiLevel ?? 0) >= UPDATE_API_LEVEL ? remote.target : undefined);
+  $effect(() => {
+    hub = null;
+    hubError = null;
+    if (askHub === undefined) return;
+    let live = true;
+    remoteInfo().then((v) => { if (live) hub = v; }, (e) => { if (live) hubError = toApiError(e); });
+    return () => { live = false; };
+  });
+  const hubOlder = $derived(hub?.older || hubError?.code === 'hub_unsupported');
 
   // run guards every action against a second start while one is running
   async function run(which: string, fn: () => Promise<void>, onErr: (e: ApiError) => void) {
@@ -121,6 +137,16 @@
     <Button onclick={setHub} busy={busy === 'hub'} disabled={busy !== null || target.trim() === '' || !canAct()}>{t('device.hubSet')}</Button>
   {:else}
     <p class="wrap">{t('device.hubTargetIs', { target: remote.target ?? '' })}</p>
+    {#if askHub !== undefined}
+      <p data-testid="hub-version">
+        {#if hub}{t('device.hubVersion', { version: hub.version })}
+        {:else if hubError?.code === 'hub_unsupported'}{t('device.hubVersionOld')}
+        {:else if hubError?.code === 'hub_unreachable'}{t('device.hubVersionUnreachable')}
+        {:else if hubError}{t('device.hubVersionError', { error: hubError.message })}
+        {:else}{t('device.hubVersionAsking')}{/if}
+      </p>
+      {#if hubOlder}<p data-testid="hub-older">{t('device.hubOlder')} <code>scripts/hub/setup.sh</code></p>{/if}
+    {/if}
     {#if remote.public_key}
       <p>{t('device.publicKey')}:</p>
       <pre class="wrap">{remote.public_key}</pre>

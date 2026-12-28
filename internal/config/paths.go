@@ -35,6 +35,10 @@ func (p Paths) StatsFile() string { return filepath.Join(p.StateDir(), "stats.js
 // UpdateFile holds the result of the last look for a new release.
 func (p Paths) UpdateFile() string { return filepath.Join(p.StateDir(), "update.json") }
 
+// ManagedFile says what updates this installation instead of `blackup
+// update` (left by the hub's setup script, next to config.json).
+func (p Paths) ManagedFile() string { return filepath.Join(filepath.Dir(p.ConfigFile), "managed-by") }
+
 // ResolvePaths uses BLACKUP_HOME if set (everything below it), else XDG directories.
 func ResolvePaths() (Paths, error) {
 	if base := os.Getenv("BLACKUP_HOME"); base != "" {

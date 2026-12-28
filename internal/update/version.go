@@ -35,9 +35,9 @@ func (v Version) Compare(w Version) int {
 // String is the release tag, "vX.Y.Z".
 func (v Version) String() string { return fmt.Sprintf("v%d.%d.%d", v.Major, v.Minor, v.Patch) }
 
-// newer reports whether latest is a release after current; never for a
+// Newer reports whether latest is a release after current; never for a
 // build that is not a release.
-func newer(current, latest string) bool {
+func Newer(current, latest string) bool {
 	c, ok1 := Parse(current)
 	l, ok2 := Parse(latest)
 	return ok1 && ok2 && l.Compare(c) > 0

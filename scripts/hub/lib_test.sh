@@ -218,5 +218,16 @@ failing_ssh() { return 255; }
 newkey ed25519 id_ed25519
 check "ssh -G fails: fallback" "$(want "$H/.ssh/id_ed25519.pub" "$(pub id_ed25519)")" "$(SSHFN=failing_ssh picked)"
 
+# setup.sh marks the instance as its own (`blackup update` then refuses),
+# remove.sh takes the mark away; dry runs with fake build and download tools
+mkdir -p "$T/tools" "$T/cache/blackup-hub"
+for c in make curl tar sha256sum ssh; do printf '#!/bin/sh\nexit 0\n' >"$T/tools/$c"; done
+chmod +x "$T/tools/"*
+: >"$T/cache/blackup-hub/$ST_NAME.tar.gz"
+dry() { PATH=$T/tools:$PATH XDG_CACHE_HOME=$T/cache bash "scripts/hub/$1.sh" blackup@hub.invalid --dry-run 2>&1; }
+# shellcheck disable=SC2016 # text of the remote script
+check "setup.sh leaves the mark" 1 "$(dry setup | grep -cF 'echo scripts/hub/setup.sh >"$(dirname "$cfg")/managed-by"')"
+check "remove.sh removes the mark" 1 "$(dry remove | grep -c '\.config/blackup/managed-by')"
+
 echo "lib_test.sh: $pass passed, $fails failed"
 [ "$fails" = 0 ]

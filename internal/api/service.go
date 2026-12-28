@@ -109,6 +109,8 @@ type VersionService interface {
 	// §4.3).
 	HubBackupInfo(ctx context.Context) (model.HubBackupView, error)
 	HubBackupSet(ctx context.Context, req model.HubBackupSetRequest) (model.HubBackupView, error)
+	// HubInfo asks the hub which version it runs (API level 4).
+	HubInfo(ctx context.Context) (model.HubInfoView, error)
 	// RemoteServe answers a client's request on the hub (`blackup
 	// remote-serve`): JSON or, for export, a tar stream.
 	RemoteServe(ctx context.Context, device string, req model.RemoteRequest, w io.Writer) error

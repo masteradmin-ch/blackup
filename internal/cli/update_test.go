@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,5 +131,18 @@ func TestUpdateCommandJSONLines(t *testing.T) {
 	}
 	if last["step"] != "failed" || last["from"] != "v1.0.0" || last["to"] != "v2.0.0" || !strings.Contains(last["text"], "404") {
 		t.Fatalf("%v", last)
+	}
+}
+
+func TestUpdateRefusesAManagedInstallation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BLACKUP_HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "managed-by"), []byte("scripts/hub/setup.sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	a := &App{Stdout: &out, Stderr: &errb, UpdateOptions: updateOptions}
+	if code := a.Run([]string{"update", "--yes"}); code != 2 || !strings.Contains(errb.String(), "updated with scripts/hub/setup.sh") {
+		t.Fatalf("code %d %q %q", code, &out, &errb)
 	}
 }
