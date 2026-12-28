@@ -227,3 +227,26 @@ async fn serve(
     }
     stream.flush().await
 }
+
+/// Writes an executable file at p through a child process. Written by
+/// this process, the file could be exec'd while another test thread is
+/// between fork and exec and so still holds the inherited write fd:
+/// exec then fails with ETXTBSY ("Text file busy"). A rename does not
+/// help (the fd refers to the same inode). Here only `sh` ever has the
+/// file open for writing, and it has exited before we return.
+pub fn write_executable(p: &std::path::Path, content: &str) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut sh = std::process::Command::new("/bin/sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(p)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin
+        .take()
+        .unwrap()
+        .write_all(content.as_bytes())
+        .unwrap();
+    assert!(sh.wait().unwrap().success(), "cannot write {}", p.display());
+}

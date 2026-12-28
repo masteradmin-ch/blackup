@@ -226,8 +226,9 @@ def _activate(x):
     act = x.get_action_iface()
     if not act or Atspi.Action.get_n_actions(act) == 0:
         raise NoAction(label(x))
+    name = label(x)  # the click may remove the element
     Atspi.Action.do_action(act, 0)
-    return label(x)
+    return name
 
 
 def _wait(fn, timeout, what, pattern, candidates):

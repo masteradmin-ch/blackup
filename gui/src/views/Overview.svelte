@@ -8,9 +8,12 @@
   import StatusDot from '../lib/ui/StatusDot.svelte';
   import PoolList from './parts/PoolList.svelte';
   import ErrorText from './parts/ErrorText.svelte';
+  import UpdateBanner from './parts/UpdateBanner.svelte';
+  import { updateStore } from '../lib/stores/update.svelte';
 
   const pools = topicStore(['pools', 'status'], api.listPools);
-  onDestroy(pools.dispose);
+  const updates = updateStore();
+  onDestroy(() => { pools.dispose(); updates.dispose(); });
 
   const state = $derived(overallState());
   // last known pool data is kept, but not shown as current while the daemon is down (G2)
@@ -19,6 +22,7 @@
 
 <section data-testid="overview">
   <h1>{t('overview.title')}</h1>
+  <UpdateBanner info={updates.value?.enabled ? updates.value : null} />
   <p class="overall" data-testid="overall">
     <StatusDot {state} label={t(`overall.${state}`)} />
     {t(`overall.${state}`)}

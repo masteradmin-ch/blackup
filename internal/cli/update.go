@@ -120,7 +120,11 @@ func (a *App) update(cmd *cobra.Command, yes bool) error {
 		return exitError{1}
 	case err != nil:
 		if a.json {
-			say(update.Step{Step: "failed", Text: err.Error(), Result: &res})
+			failed := update.Step{Step: "failed", Text: err.Error(), Result: &res}
+			if errors.Is(err, update.ErrRunning) {
+				failed.Code = update.CodeRunning
+			}
+			say(failed)
 			return exitError{1}
 		}
 		return err

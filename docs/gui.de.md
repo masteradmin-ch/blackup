@@ -216,6 +216,21 @@ insgesamt.
   Abschnitt 8.2). "Remove hub access" fragt nach einer Bestätigung und
   verhindert nur, dass dieses Gerät den Hub fragt.
 
+### Updates
+
+Gibt es ein neueres Release, steht in der Übersicht "Version … ist verfügbar", und es
+kommt eine Benachrichtigung pro Version. **Jetzt aktualisieren** lädt es herunter, prüft
+es, ersetzt Daemon und GUI und startet den Daemon neu; der Fortschritt wird angezeigt,
+und das Schliessen des Fensters hält das Update nicht an. Läuft die neue Version nicht,
+kommt die alte zurück, und der Grund steht da. Deine Dateien bleiben unberührt. Danach
+startet **Fenster neu starten** die neue GUI; von selbst startet sie nie neu.
+
+Unter "Einstellungen" stehen **Jetzt prüfen** und der Schalter für die tägliche Prüfung.
+Sie fragt GitHub nach dem neuesten Release und sendet nichts über das Gerät. Eine
+Installation, die anders gepflegt wird (der Hub), zeigt statt des Knopfs, wie. Details
+und Kommandozeile: [operation.de.md](operation.de.md) §2.1. Braucht blackup 0.6 auf
+diesem Gerät.
+
 ### GUI-Einstellungen und Sprache
 
 - **Sprache:** "System language" oder eine der mitgelieferten Sprachen. Die

@@ -4,6 +4,7 @@
   import { toApiError, type ApiError } from '../../lib/api';
   import { t, hasKey, type Key } from '../../lib/i18n/index.svelte';
   import { connection, MIN_API_LEVEL } from '../../lib/stores/connection.svelte';
+  import { update } from '../../lib/stores/update.svelte';
   import Banner from '../../lib/ui/Banner.svelte';
   import Button from '../../lib/ui/Button.svelte';
   import Field from '../../lib/ui/Field.svelte';
@@ -58,7 +59,9 @@
   }
 </script>
 
-{#if connection.state === 'connecting'}
+{#if (update.running || update.settling) && connection.state !== 'up'}
+  <!-- the update restarts the daemon; its own banner tells how it goes -->
+{:else if connection.state === 'connecting'}
   <Banner kind="info" title={t('banner.connecting')} testid="daemon-connecting" />
 {:else if connection.state === 'down'}
   <Banner kind="error" title={t('banner.down.title')} testid="daemon-down">

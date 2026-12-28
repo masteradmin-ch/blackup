@@ -10,6 +10,7 @@ mod sse;
 #[cfg(test)]
 mod test_support;
 mod tray;
+mod update;
 mod watch;
 
 use tauri::{Manager, WindowEvent};
@@ -33,6 +34,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(watch::WatchTask::default())
         .manage(desktop::Launch { hidden })
+        .manage(update::UpdateTask::default())
         .setup(move |app| {
             // a missing tray host (xvfb, a desktop without StatusNotifier) must
             // not stop the app: the window and notifications still work
@@ -66,6 +68,8 @@ pub fn run() {
             settings::get_state,
             settings::set_state,
             desktop::app_info,
+            update::run_update,
+            update::restart_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the blackup GUI")

@@ -4,12 +4,15 @@ import GuiSettings from './GuiSettings.svelte';
 import { setIpc } from '../lib/ipc';
 import { makeFakeIpc } from '../test/fakeIpc';
 import { t, currentLanguage, setLanguage } from '../lib/i18n/index.svelte';
+import { connection } from '../lib/stores/connection.svelte';
+import { _resetTopicsForTests } from '../lib/stores/topics.svelte';
 import { applySettings, refreshTray } from '../lib/desktop.svelte';
 
 // ES module exports cannot be spied on; replace the desktop glue as a whole
 vi.mock('../lib/desktop.svelte', () => ({ refreshTray: vi.fn(), applySettings: vi.fn() }));
 
 beforeEach(() => {
+  _resetTopicsForTests();
   setLanguage('en', '');
   vi.mocked(refreshTray).mockResolvedValue(undefined);
 });
@@ -123,5 +126,43 @@ describe('GuiSettings', () => {
     expect(await screen.findByText('disk full')).toBeTruthy();
     expect(currentLanguage()).toBe('en');
     expect((screen.getByLabelText(t('guisettings.language')) as HTMLSelectElement).value).toBe('system');
+  });
+
+  it('the daily check shows what the daemon has when a change fails', async () => {
+    setIpc(makeFakeIpc({
+      'GET /v1/update': () => ({ enabled: true, current: 'v1.0.0', latest: '', available: false }),
+      'POST /v1/update/settings': () => { throw { kind: 'internal', message: 'disk full' }; },
+    }));
+    connection.state = 'up';
+    connection.apiLevel = 4;
+    render(GuiSettings);
+    const daily = (await screen.findByLabelText(t('update.daily'))) as HTMLInputElement;
+    await fireEvent.click(daily);
+    await screen.findByText('disk full');
+    await waitFor(() => expect(daily.checked).toBe(true));
+  });
+
+  it('checks for updates and switches the daily check', async () => {
+    let view = { enabled: true, current: 'v1.0.0', latest: '', available: false } as Record<string, unknown>;
+    connection.state = 'up';
+    connection.apiLevel = 4;
+    const fake = setup({
+      'GET /v1/update': () => view,
+      'POST /v1/update/check': () => (view = { ...view, latest: 'v2.0.0', available: true, checked_at: '2026-12-28T10:00:00Z' }),
+      'POST /v1/update/settings': (b) => (view = { ...view, enabled: (b as { enabled: boolean }).enabled }),
+    });
+    render(GuiSettings);
+    expect(await screen.findByText(t('update.neverChecked'))).toBeTruthy();
+    await fireEvent.click(screen.getByTestId('update-check'));
+    expect(await screen.findByTestId('update-available')).toHaveTextContent('Version v2.0.0 is available');
+    const daily = screen.getByLabelText(t('update.daily')) as HTMLInputElement;
+    expect(daily.checked).toBe(true);
+    await fireEvent.click(daily);
+    await waitFor(() => expect(view.enabled).toBe(false));
+    fake.fail('POST', '/v1/update/check', { kind: 'internal', message: 'offline', code: null });
+    await waitFor(() => expect(screen.getByTestId('update-check')).not.toBeDisabled());
+    await fireEvent.click(screen.getByTestId('update-check'));
+    expect(await screen.findByText(/offline/)).toBeTruthy();
+    expect(screen.getByTestId('update-available')).toBeTruthy(); // the last result stays
   });
 });

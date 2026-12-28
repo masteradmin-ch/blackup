@@ -224,6 +224,37 @@ describe('notifications', () => {
     expect(fake.state.notified_conflicts).toContain('p1:b.sync-conflict-3.txt');
   });
 
+  it('notifies each new version once, also after a restart of the app', async () => {
+    connection.apiLevel = 4;
+    const info = { enabled: true, current: 'v1.0.0', latest: 'v2.0.0', available: true };
+    summary.value = { ...okSum };
+    fake.on('GET', '/v1/update', info);
+    stop = await initDesktop();
+    await settle();
+    expect(fake.notified).toEqual([{ title: 'Version v2.0.0 is available', body: 'Open blackup to install it.' }]);
+    stop();
+    _resetTopicsForTests();
+    stop = await initDesktop();
+    await settle();
+    expect(fake.notified).toHaveLength(1);
+    fake.on('GET', '/v1/update', { ...info, latest: 'v2.1.0' });
+    await reloadTopics(['status']);
+    await settle();
+    expect(fake.notified).toHaveLength(2);
+    fake.on('GET', '/v1/update', { ...info, latest: 'v2.2.0', enabled: false });
+    await reloadTopics(['status']);
+    await settle();
+    expect(fake.notified).toHaveLength(2);
+  });
+
+  it('does not ask an old daemon about updates', async () => {
+    connection.apiLevel = 3;
+    summary.value = { ...okSum };
+    stop = await initDesktop();
+    await settle();
+    expect(fake.count('GET', '/v1/update')).toBe(0);
+  });
+
   it('notifies once with more than 1000 conflict copies, also after reloads', async () => {
     const files = Array.from({ length: 1001 }, (_, i) => `f${i}.sync-conflict-1.txt`);
     summary.value = conflictSum(files.length);

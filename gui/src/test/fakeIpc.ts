@@ -1,6 +1,6 @@
 import { vi, type MockInstance } from 'vitest';
 import type {
-  ApiResponse, AppInfo, GuiSettings, GuiState, Ipc, IpcError, Method, TrayEvent, TrayState, TrayTexts, WatchMsg,
+  ApiResponse, AppInfo, GuiSettings, GuiState, Ipc, IpcError, Method, TrayEvent, TrayState, TrayTexts, UpdateStep, WatchMsg,
 } from '../lib/ipc';
 
 type Handler = (body: unknown, fullPath: string) => unknown;
@@ -26,6 +26,10 @@ export class FakeIpc implements Ipc {
   startResult: 'systemd' | 'spawn' = 'spawn';
   startError: IpcError | null = null;
   startCalls = 0;
+  updateRuns = 0;
+  updateError: IpcError | null = null;
+  updateCb: ((s: UpdateStep) => void) | null = null;
+  windowRestarts = 0;
 
   on(method: Method, path: string, answer: unknown): this {
     this.routes.set(`${method} ${path}`, typeof answer === 'function' ? (answer as Handler) : () => structuredClone(answer));
@@ -62,6 +66,17 @@ export class FakeIpc implements Ipc {
     if (this.startError) throw this.startError;
     return this.startResult;
   }
+  async runUpdate(): Promise<boolean> {
+    if (this.updateError) throw this.updateError;
+    this.updateRuns++;
+    return true;
+  }
+  async onUpdate(cb: (s: UpdateStep) => void): Promise<() => void> {
+    this.updateCb = cb;
+    return () => { this.updateCb = null; };
+  }
+  update(step: string, text = '', over: Partial<UpdateStep> = {}): void { this.updateCb?.({ step, text, ...over }); }
+  async restartWindow(): Promise<void> { this.windowRestarts++; }
   async getSettings(): Promise<GuiSettings> { return structuredClone(this.settings); }
   async setSettings(s: GuiSettings): Promise<void> { this.settings = structuredClone(s); this.settingsWrites.push(structuredClone(s)); }
   async getState(): Promise<GuiState> { return structuredClone(this.state); }

@@ -21,8 +21,13 @@ import (
 type Step struct {
 	Step string `json:"step"`
 	Text string `json:"text"`
+	// Code of a failure the GUI tells apart: CodeRunning.
+	Code string `json:"code,omitempty"`
 	*Result
 }
+
+// CodeRunning: failed because another update runs.
+const CodeRunning = "running"
 
 // Result is what an update did.
 type Result struct {
