@@ -17,7 +17,7 @@ const alarm = (id: string, over: Partial<AlarmView> = {}): AlarmView => ({
 });
 const notifyView = (alarms: AlarmView[]): NotifyStatusView =>
   ({ channels: [], alarms, alarm_after_s: 21600, disk_min_free_pct: 10, remind_s: 0, stale: [] }) as unknown as NotifyStatusView;
-const okSum: WatchSummary = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, alarms_unacked: 0, problems: [] };
+const okSum: WatchSummary = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, conflict_files: 0, alarms_unacked: 0, problems: [] };
 const conflictSum = (count: number): WatchSummary => ({
   ...okSum, overall: 'problem', conflicts: count, problems: [{ kind: 'conflict', pool_id: 'p1', pool: 'docs', count }],
 });

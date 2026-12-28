@@ -13,7 +13,7 @@ const LAP = 'BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB-BBBBBBB';
 const HUB = 'CCCCCCC-CCCCCCC-CCCCCCC-CCCCCCC-CCCCCCC-CCCCCCC-CCCCCCC-CCCCCCC';
 const detail = (over: Partial<Detail> = {}): Detail => ({
   id: 'p1', name: 'docs', path: '/home/u/Müller', status: 'member', open: true, members: 3, online: 1,
-  state: 'idle', completion: 100, members_synced: 1, other_members: 2, ignores: [], conflicts: 0, keep_versions_s: 604800,
+  state: 'idle', completion: 100, members_synced: 1, other_members: 2, ignores: [], conflicts: 0, conflict_files: 0, keep_versions_s: 604800,
   member_list: [
     { device: ME, name: 'desktop', self: true, online: true, need_files: 0, need_bytes: 0, addresses: [] },
     { device: LAP, name: 'laptop', self: false, online: true, last_seen: '2026-10-10T08:00:00Z', completion: 100, need_files: 0, need_bytes: 0, addresses: [], last_synced: '2026-10-10T08:00:00Z' },

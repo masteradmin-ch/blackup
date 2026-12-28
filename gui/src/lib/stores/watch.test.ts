@@ -7,7 +7,7 @@ import { _resetTopicsForTests, topicStore } from './topics.svelte';
 import { DAEMON_STARTING } from '../api';
 import { _resetWatchForTests, onWatchMsg, recheckDaemon, startWatch } from './watch.svelte';
 
-const sum = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, alarms_unacked: 0, problems: [] };
+const sum = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, conflict_files: 0, alarms_unacked: 0, problems: [] };
 const ev = (boot: string, rev: number, topics: string[]): WatchEvent => ({ boot, rev, topics, summary: { ...sum } });
 
 let fake: FakeIpc;

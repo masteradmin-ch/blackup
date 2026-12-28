@@ -344,7 +344,11 @@ export interface PoolSettings {
 export interface PoolDetail extends PoolSummary {
   member_list: MemberView[];
   ignores: string[];
-  conflicts: number /* int */;
+  conflicts: number /* int */; // conflict copies
+  /**
+   * ConflictFiles is the number of files they belong to (API level 4).
+   */
+  conflict_files: number /* int */;
   /**
    * ConflictsError is set when the pool folder could not be scanned; Conflicts is then unknown.
    */
@@ -698,6 +702,11 @@ export interface ConflictItem {
   copy: ConflictSide;
   current: ConflictSide;
   regular: boolean; // the copy is a regular file
+  /**
+   * Git is "index" for a .git/index, "internal" for any other file at or
+   * below a .git, and empty for all other files.
+   */
+  git?: string;
 }
 /**
  * ConflictsView lists conflict copies. Files is kept for older clients.
@@ -705,6 +714,23 @@ export interface ConflictItem {
 export interface ConflictsView {
   files: string[];
   items: ConflictItem[];
+  /**
+   * FileCount is the number of files the copies belong to (API level 4).
+   */
+  file_count: number /* int */;
+  /**
+   * KeepVersionsS is how long the pool keeps a version that a resolve
+   * discards, in seconds; 0: .stversions is never cleaned up.
+   */
+  keep_versions_s: number /* int */;
+}
+/**
+ * ConflictCount is the number of conflict copies and of the files they
+ * belong to.
+ */
+export interface ConflictCount {
+  copies: number /* int */;
+  files: number /* int */;
 }
 /**
  * DiffLine is one line of a unified diff. Op is " ", "+", "-", "@" or "\\"
@@ -725,6 +751,11 @@ export interface ConflictDiffView {
   item: ConflictItem;
   text: boolean;
   too_large?: boolean;
+  /**
+   * Identical: both sides exist and were found to have the same content
+   * (API level 4). False also if comparing huge files took too long.
+   */
+  identical: boolean;
   lines: DiffLine[];
 }
 /**
@@ -897,7 +928,7 @@ export interface RemoteView {
  * §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
  * Raise it whenever the GUI starts to rely on a new endpoint or field.
  */
-export const APILevel = 3;
+export const APILevel = 4;
 /**
  * Overall states of WatchSummary; "daemon down" exists only in the GUI.
  */
@@ -954,6 +985,10 @@ export interface WatchProblem {
   pool_id?: string;
   pool?: string;
   count?: number /* int */; // conflicts: number of copies; alarm: number of alarms
+  /**
+   * Files is the number of files the conflict copies belong to (API level 4).
+   */
+  files?: number /* int */;
 }
 /**
  * WatchSummary is what the tray shows without asking anything else.
@@ -962,7 +997,8 @@ export interface WatchSummary {
   overall: string;
   pools: number /* int */;
   syncing_pools: number /* int */;
-  conflicts: number /* int */;
+  conflicts: number /* int */; // copies
+  conflict_files: number /* int */; // files they belong to (API level 4)
   alarms_unacked: number /* int */;
   problems: WatchProblem[];
 }

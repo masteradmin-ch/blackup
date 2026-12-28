@@ -13,21 +13,21 @@ func TestAllTopicsOrder(t *testing.T) {
 	if !slices.Equal(AllTopics, want) {
 		t.Fatalf("AllTopics = %v, want %v", AllTopics, want)
 	}
-	if APILevel != 3 {
-		t.Fatalf("APILevel = %d, want 3", APILevel)
+	if APILevel != 4 {
+		t.Fatalf("APILevel = %d, want 4", APILevel)
 	}
 }
 
 func TestWatchEventJSON(t *testing.T) {
 	ev := WatchEvent{Boot: "0123456789abcdef", Rev: 42, Topics: []string{TopicPools},
-		Summary: WatchSummary{Overall: OverallProblem, Pools: 2, SyncingPools: 1, Conflicts: 3, AlarmsUnacked: 1,
-			Problems: []WatchProblem{{Kind: ProblemConflict, PoolID: "abc", Pool: "Über", Count: 3}, {Kind: ProblemAlarm, Count: 1}}}}
+		Summary: WatchSummary{Overall: OverallProblem, Pools: 2, SyncingPools: 1, Conflicts: 3, ConflictFiles: 2, AlarmsUnacked: 1,
+			Problems: []WatchProblem{{Kind: ProblemConflict, PoolID: "abc", Pool: "Über", Count: 3, Files: 2}, {Kind: ProblemAlarm, Count: 1}}}}
 	b, err := json.Marshal(ev)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"boot":"0123456789abcdef","rev":42,"topics":["pools"],"summary":{"overall":"problem","pools":2,"syncing_pools":1,"conflicts":3,"alarms_unacked":1,` +
-		`"problems":[{"kind":"conflict","pool_id":"abc","pool":"Über","count":3},{"kind":"alarm","count":1}]}}`
+	want := `{"boot":"0123456789abcdef","rev":42,"topics":["pools"],"summary":{"overall":"problem","pools":2,"syncing_pools":1,"conflicts":3,"conflict_files":2,"alarms_unacked":1,` +
+		`"problems":[{"kind":"conflict","pool_id":"abc","pool":"Über","count":3,"files":2},{"kind":"alarm","count":1}]}}`
 	if string(b) != want {
 		t.Fatalf("json\n got %s\nwant %s", b, want)
 	}
@@ -39,7 +39,7 @@ func TestStatusViewHasAPILevel(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["api_level"] != float64(3) {
+	if m["api_level"] != float64(4) {
 		t.Fatalf("api_level = %v in %s", m["api_level"], b)
 	}
 }
@@ -79,7 +79,7 @@ func TestRequestDTOsKeepJSONNames(t *testing.T) {
 		{DeviceAddressesRequest{Addresses: []string{"tcp://h:1"}}, `{"addresses":["tcp://h:1"]}`},
 		{IgnorePatterns{Patterns: []string{"*.tmp"}}, `{"patterns":["*.tmp"]}`},
 		{InviteView{Code: "BLK1-X"}, `{"code":"BLK1-X"}`},
-		{ConflictsView{Files: []string{"a"}, Items: []ConflictItem{}}, `{"files":["a"],"items":[]}`},
+		{ConflictsView{Files: []string{"a"}, Items: []ConflictItem{}}, `{"files":["a"],"items":[],"file_count":0,"keep_versions_s":0}`},
 		{NotifyTestRequest{Channel: "ntfy"}, `{"channel":"ntfy"}`},
 		{RemoteSetRequest{Target: "docker"}, `{"target":"docker"}`},
 	} {

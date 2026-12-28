@@ -59,12 +59,27 @@ type ConflictItem struct {
 	Copy    ConflictSide `json:"copy"`
 	Current ConflictSide `json:"current"`
 	Regular bool         `json:"regular"` // the copy is a regular file
+	// Git is "index" for a .git/index, "internal" for any other file at or
+	// below a .git, and empty for all other files.
+	Git string `json:"git,omitempty"`
 }
 
 // ConflictsView lists conflict copies. Files is kept for older clients.
 type ConflictsView struct {
 	Files []string       `json:"files"`
 	Items []ConflictItem `json:"items"`
+	// FileCount is the number of files the copies belong to (API level 4).
+	FileCount int `json:"file_count"`
+	// KeepVersionsS is how long the pool keeps a version that a resolve
+	// discards, in seconds; 0: .stversions is never cleaned up.
+	KeepVersionsS int `json:"keep_versions_s"`
+}
+
+// ConflictCount is the number of conflict copies and of the files they
+// belong to.
+type ConflictCount struct {
+	Copies int `json:"copies"`
+	Files  int `json:"files"`
 }
 
 // DiffLine is one line of a unified diff. Op is " ", "+", "-", "@" or "\\"
@@ -83,7 +98,10 @@ type ConflictDiffView struct {
 	Item     ConflictItem `json:"item"`
 	Text     bool         `json:"text"`
 	TooLarge bool         `json:"too_large,omitempty"`
-	Lines    []DiffLine   `json:"lines"`
+	// Identical: both sides exist and were found to have the same content
+	// (API level 4). False also if comparing huge files took too long.
+	Identical bool       `json:"identical"`
+	Lines     []DiffLine `json:"lines"`
 }
 
 // ResolveExpect is what the caller saw of both sides of a copy (from the

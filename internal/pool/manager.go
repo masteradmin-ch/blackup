@@ -572,7 +572,7 @@ func (m *Manager) ShowPool(ctx context.Context, ref string) (model.PoolDetail, e
 	if files, err := conflictFiles(ctx, d.Path); err != nil {
 		d.ConflictsError = err.Error()
 	} else {
-		d.Conflicts = len(files)
+		d.Conflicts, d.ConflictFiles = len(files), conflictedFiles(files)
 	}
 	return d, nil
 }
