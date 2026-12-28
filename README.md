@@ -134,7 +134,7 @@ the shell history: `blackup pool join - --path ~/projects`.
 | `blackup pool open` / `close <pool>` | allow / block joining |
 | `blackup pool leave <pool>` | leave (files stay) |
 | `blackup pool remove <pool> <device>` | remove a device, the code is renewed |
-| `blackup pool conflicts <pool>` | list conflict copies |
+| `blackup pool conflicts <pool>` | files changed on two devices at once; `… resolve` goes through them |
 | `blackup pool ignores <pool> [add\|remove\|edit] …` | exclude list |
 | `blackup pool set <pool> --keep-versions <duration>\|off` | retention of local versions (default 7 days, e.g. `14d`, `36h`) |
 | `blackup pool pending <pool> [--device <device>]` | pending files (own or a member's) |

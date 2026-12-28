@@ -203,7 +203,11 @@ func printDetail(w io.Writer, d model.PoolDetail) {
 	}
 	fmt.Fprintf(w, "Joining:   %s\n", join)
 	fmt.Fprintf(w, "Members:   %d (%d online)\n", d.Members, d.Online)
-	fmt.Fprintf(w, "Conflicts: %d\n", d.Conflicts)
+	conflicts := filesText(d.ConflictFiles)
+	if d.ConflictFiles == 0 && d.Conflicts > 0 { // a daemon before API level 4 counts only the versions
+		conflicts = countText(d.Conflicts, "other version")
+	}
+	fmt.Fprintf(w, "Conflicts: %s\n", conflicts)
 	fmt.Fprintf(w, "Ignores:   %d patterns (blackup pool ignores %s)\n", len(d.Ignores), d.Name)
 	fmt.Fprintf(w, "Versions:  %s (blackup pool set %s --keep-versions …)\n\n", keepText(d.KeepVersionsS), d.Name)
 	memberTable(w, d.MemberList)

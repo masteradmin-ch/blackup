@@ -456,63 +456,63 @@ verschwindet.
 | `pool paused: …` | der Pool-Ordner überschneidet sich jetzt mit einem anderen Pool oder einem geschützten Ordner (zum Beispiel wurde ein Symlink umgebogen), deshalb hat blackup nur diesen Ordner pausiert | die Überschneidung aufheben; der Ordner läuft von selbst weiter |
 | Zustand `removed (provisional)` | ein anderes Mitglied hat gemeldet, dass dieses Gerät entfernt wurde; das Pool-Log hat es noch nicht bestätigt, und die Synchronisation bleibt gestoppt | abwarten: Es wird endgültig oder wieder Mitglied, falls die Entfernung gegen eine gleichzeitige Änderung verloren hat. `blackup pool leave <pool>` würde den Pool vergessen, ohne die anderen Mitglieder zu benachrichtigen; die Dateien bleiben |
 
-### 5.6 Konfliktkopien
+### 5.6 Konflikte
 
 Haben zwei Geräte dieselbe Datei geändert, bevor sie synchronisiert hatten,
-behält die neuere Version den Namen, und die ältere bleibt daneben als
-`<name>.sync-conflict-<date>-<time>-<device>.<ext>` erhalten. blackup löscht
-Konfliktkopien nie. `<device>` ist das Gerät, dessen Version den Namen
-behalten hat, nicht das, von dem die Kopie stammt. `show` nennt es bei der
-aktuellen Datei, solange sich diese seither nicht geändert hat.
+behält blackup beide Versionen. Die neuere ist unter dem Namen der Datei **jetzt
+gültig**, die **andere Version** liegt daneben als
+`<name>.sync-conflict-<date>-<time>-<device>.<ext>`, bis jemand entscheidet.
+blackup löscht sie nie. `<device>` ist das Gerät, dessen Version gültig ist, nicht
+das, von dem die andere stammt; die Liste nennt es, solange sich die Datei seither
+nicht geändert hat.
 
 ```bash
-blackup pool conflicts <pool>                  # auflisten: Kopie, Zeit, Grösse, aktuelle Datei
-blackup pool conflicts <pool> show <copy>      # beide Seiten, bei Textdateien mit Diff
-blackup pool conflicts <pool> resolve <copy>... --keep current|copy
-blackup pool conflicts <pool> resolve --all --keep current       # jede Kopie
-blackup pool conflicts <pool> resolve --under github/ --keep copy # jede Kopie unter einem Ordner
+blackup pool conflicts <pool>                  # ein Eintrag pro Datei, mit den Befehlen zum Weitermachen
+blackup pool conflicts <pool> resolve          # der Reihe nach durchgehen
+blackup pool conflicts <pool> show <version>   # die Unterschiede zwischen beiden Versionen
+blackup pool conflicts <pool> resolve <version>... --keep current|copy
+blackup pool conflicts <pool> resolve --all --keep current        # jede Datei
+blackup pool conflicts <pool> resolve --under github/ --keep copy # jede Datei unter einem Ordner
 ```
 
-`<copy>` ist der Pfad aus der Liste. `--keep current` behält die Datei und
-verwirft die Kopie; `--keep copy` setzt die Kopie an die Stelle der Datei. Die
-verworfene Version wandert nach `.stversions` (eine verworfene Kopie unter
-ihrem eigenen Namen, eine ersetzte aktuelle Datei unter deren Namen) und
-bleibt dort, solange der Pool Versionen behält (standardmässig 7 Tage, siehe
-`pool set --keep-versions`). `blackup pool versions <pool> <Datei>` listet die
-verworfenen Kopien einer Datei zusammen mit deren eigenen Versionen (markiert
-mit `conflict copy <Name>`); `blackup pool restore` holt eine solche Version
-als Konfliktkopie zurück, nie über die aktuelle Datei. Ist die
-Versionsaufbewahrung auf `off` (`0`) gestellt, wird `.stversions` nie
-aufgeräumt, die Dateien bleiben dort, bis du sie selbst entfernst.
+**Der Reihe nach:** Im Terminal zeigt `resolve` ohne weitere Angaben Datei für
+Datei und fragt: `k` behält die gültige Version, `o` nimmt die andere (bei mehreren
+fragt es, welche), `d` zeigt die Unterschiede, `s` überspringt die Datei, `q`
+beendet. Ohne Antwort ändert sich nichts.
 
-`show` gibt einen Diff (3 Zeilen Kontext) aus, wenn beide Seiten Textdateien
-bis 1 MiB und 50000 Zeilen sind, sonst `binary file, no diff` oder
-`too large for a diff (over 1 MiB or 50000 lines)`; bei zwei gleichen
-Textdateien gibt es `contents are identical` aus.
+**Auf einmal:** `<version>` ist der Pfad der anderen Version, wie ihn die Liste
+ausgibt. `--keep current` behält die gültige Version, `--keep copy` setzt die andere
+an ihre Stelle. `--all` und `--under` fragen vorher, nennen die Anzahl Dateien und
+brauchen ohne Terminal `--yes`; einzeln genannte Versionen werden ohne Rückfrage
+entschieden. `--under .` meint jede Datei; liegt unter dem Ordner nichts, gibt
+`resolve` `no conflicts below <Ordner>` aus und endet mit 1.
 
-`resolve` vergleicht Grösse und Änderungszeit beider Dateien mit der Liste,
-die es soeben geholt hat. Eine Datei, die sich inzwischen geändert hat, wird
-übersprungen (`changed`), ebenso eine Kopie, die es nicht mehr gibt
-(`not_found`), eine Kopie, die keine normale Datei ist (`not_regular`), eine
-Kopie, die sich bei einem Sammel-`--keep copy` dieselbe aktuelle Datei mit
-einer anderen Kopie teilt (`ambiguous`), oder ein fehlgeschlagenes
-Verschieben (`error`). Kopien von Syncthings eigenen Dateien (zum Beispiel
-`.stignore.sync-conflict-…`) und Syncthings temporäre Dateien werden nicht
-aufgelistet und abgewiesen. Auflösungen im selben Pool laufen nacheinander.
-Jede Zeile lautet `resolved  <copy>` oder
-`skipped   <copy>: <Grund>`, danach `N resolved, M skipped`; der Exitcode ist
-1, wenn etwas übersprungen wurde, und `--json` gibt das Ergebnis aus. `--all`
-und `--under` fragen auf einem Terminal `Resolve N conflicts (keep current)?
-[y/N]` (auf stderr) und brauchen ohne Terminal `--yes`; genannte Kopien werden
-ohne Rückfrage aufgelöst. `--under .` heisst jede Kopie; liegt unter dem
-Ordner nichts, gibt `resolve` `no conflict copies below <Ordner>` aus und
-endet mit 1. Mehr als 1000 Kopien (oder etwa 900 KiB Anfrage) gehen in
-mehreren Anfragen,
-die Kopien einer Datei immer zusammen; scheitert eine spätere Anfrage, werden
-die bis dahin erledigten Kopien aufgeführt und der Rest als
-`skipped: not sent`. Eine Konfliktkopie kannst du auch einfach von Hand löschen; das
-Löschen synchronisiert sich auf alle Mitglieder. Die GUI markiert Pools mit
-Konfliktkopien orange und meldet jede neue Kopie einmal.
+Die nicht verwendete Version wandert nach `.stversions` (die andere Version unter
+ihrem eigenen Namen, eine ersetzte Datei unter deren Namen) und bleibt dort, solange
+der Pool Versionen behält (standardmässig 7 Tage, siehe `pool set --keep-versions`).
+`blackup pool versions <pool> <Datei>` listet sie zusammen mit den eigenen Versionen
+der Datei (markiert mit `conflict copy <Name>`); `blackup pool restore` holt eine
+solche Version neben die Datei zurück, nie über sie. Ist die Versionsaufbewahrung
+auf `off` (`0`) gestellt, wird `.stversions` nie aufgeräumt, die Dateien bleiben
+dort, bis du sie selbst entfernst.
+
+`show` gibt die Unterschiede (3 Zeilen Kontext) aus, wenn beide Seiten Textdateien
+bis 1 MiB und 50000 Zeilen sind. Es sagt, wenn beide Versionen gleich sind; der
+Vergleich sehr grosser Dateien wird nach 5 Sekunden aufgegeben.
+
+**Ergebnis:** `resolve` vergleicht Grösse und Änderungszeit beider Versionen mit der
+Liste, die es soeben geholt hat. Jede Zeile lautet `resolved  <version>` oder
+`skipped   <version>: <Grund>`, gefolgt von `N resolved, M skipped`; der Exit-Code ist
+1, wenn etwas übersprungen wurde, und `--json` gibt das Ergebnis aus. Gründe: Die
+Datei hat sich inzwischen geändert (`changed`), die Version gibt es nicht mehr
+(`not_found`) oder sie ist keine normale Datei (`not_regular`), ein Sammel-`--keep
+copy` traf auf eine Datei mit mehreren anderen Versionen (`ambiguous`), oder ein
+Verschieben schlug fehl (`error`). Mehr als 1000 Versionen (oder rund 900 KiB
+Anfrage) gehen in mehreren Anfragen hinaus; scheitert eine spätere, steht der Rest
+als `skipped: not sent` in der Liste. Syncthings eigene Dateien (zum Beispiel
+`.stignore.sync-conflict-…`) werden nie aufgelistet. Du kannst die andere Version
+auch von Hand löschen; die Löschung geht an alle Mitglieder. Die GUI zeigt Pools mit
+Konflikten orange und meldet neue.
 
 **Git-Repositories in einem Pool** brauchen auf jedem Gerät zwei globale
 Git-Einstellungen, sonst schreibt Git `.git/index` ständig neu und die Geräte
