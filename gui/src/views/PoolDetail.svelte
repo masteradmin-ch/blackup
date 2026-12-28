@@ -49,7 +49,7 @@
     {#if d.conflicts_error}
       <p class="problem">{t('detail.conflictsError', { error: d.conflicts_error })}</p>
     {:else}
-      <ConflictList {ref} items={conflictList.value ?? []} apiLevel={connection.apiLevel} />
+      <ConflictList {ref} view={conflictList.value} apiLevel={connection.apiLevel} versionsHref={href(`/pool/${encodeURIComponent(d.id)}/versions`)} />
     {/if}
   </section>
 {:else if detail.error}

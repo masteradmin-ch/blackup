@@ -116,34 +116,39 @@ Reached from the pool page ("Activity"), with four tabs.
 
 ### Conflicts
 
-The pool page lists conflict copies (files named `*.sync-conflict-*`). Each
-row shows the copy, the device it came from, its date and size, and a note if
-the current file is missing or if several copies belong to the same file.
-This needs blackup 0.5 or newer on this device.
+The pool page has one entry per file that was changed on two devices at the
+same time. It shows the version that is **in use now** (with the device it comes
+from, as long as that is certain) and the **other version**, each with its date
+and size. A file can have several other versions, for example after three devices
+changed it. Choosing a version needs blackup 0.5 or newer on this device.
 
-- **Filter and select:** the folder filter matches a path prefix, "Select all"
-  selects the rows the filter shows. Actions never touch hidden rows.
-- **Details:** the arrow on a row shows both sides (size, date, origin of the
-  copy) and, for text files, the differences between the current file and the
-  copy. Binary files and files over 1 MiB or 50,000 lines show no
-  differences. The details also have single-row buttons "Keep current" and
-  "Take copy" for that conflict alone.
-- **Keep current:** the copy is discarded, the current file stays.
-- **Take copies:** the copy replaces the current file (if the current file is
-  missing, the copy is restored under its name). If several copies of the same
-  file are selected together, those rows are skipped as ambiguous; resolve
-  them one at a time from their details.
-- **Result:** a confirmation names how many conflicts are resolved. The line
-  after it shows how many were resolved and skipped. Skipped rows stay in the
-  list, selected and highlighted with the reason (for example, changed since
-  it was listed).
-- **Discarded versions are kept:** every discarded file goes to the pool's
-  `.stversions` folder and stays there for the pool's version retention
-  (default 7 days). A discarded copy keeps its own name, a replaced current
-  file keeps the current name. "Versions and restore" below lists both with
-  the current file (a discarded copy marked "conflict copy …"); restoring a
-  discarded copy brings it back as the conflict copy.
-- **Not offered:** copies of Syncthing's own files (such as
+- **Keep the one in use:** the file stays as it is, the other versions are put
+  away.
+- **Use the version of …:** that version takes the file's place, the one in use
+  before and any further versions are put away.
+- **Deleted on one device, changed on another:** "Leave it deleted" or "Bring back
+  the version of …".
+- **Show differences:** for text files the lines that differ. It also says when
+  both versions are identical. Binary files and files over 1 MiB or 50,000 lines
+  show no differences.
+- **Several files at once:** "Keep the one in use for all" acts on the files the
+  folder filter shows (it matches the start of the path), never on hidden ones.
+  With files selected you can also use the other version for them; files with
+  several other versions are left out of that.
+- **Git's own files:** for `.git/index` keeping the one in use is recommended. For
+  other files below `.git` there is no recommendation, since a wrong choice can hide
+  commits; the actions for several files leave them out. If the Git settings that
+  prevent most of these conflicts are missing, a button sets them on this device
+  (see [operation.md](operation.md) §5.6).
+- **Nothing happens without a confirmation**, which says in one sentence what will
+  change. Afterwards a line says for how many files it was done. A file that could
+  not be done stays in the list with the reason (for example, changed since it was
+  listed).
+- **What you do not use is kept** in the pool's `.stversions` folder, as long as the
+  pool keeps versions (default 7 days). "Versions and restore" below lists it with
+  the file; another version put away there is marked "conflict copy …" and comes
+  back next to the file.
+- **Not listed:** versions of Syncthing's own files (such as
   `.stignore.sync-conflict-…`) and files Syncthing is still downloading.
 
 ### Versions and restore

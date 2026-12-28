@@ -3,7 +3,7 @@
 import { ipc, type IpcError, type Method } from './ipc';
 import { setNotes } from './stores/notes.svelte';
 import type {
-  ConflictDiffView, ConflictItem, ConflictsView, ResolveRequest, ResolveResult, CreatePoolRequest, CreateResult, JoinRequest, LeaveResult, NotifyStatusView, PoolDetail, PoolSettings,
+  ConflictDiffView, ConflictItem, ConflictsView, GitSettingsView, ResolveRequest, ResolveResult, CreatePoolRequest, CreateResult, JoinRequest, LeaveResult, NotifyStatusView, PoolDetail, PoolSettings,
   PoolSettingsPatch, PoolSummary, StatusView, HistoryEntry, PendingView, PoolStatsView, PoolEvent, StatsView,
   VersionsRequest, VersionsView, RestoreRequest, RestoreSummary, BackupStatusView, HubBackupView, HubBackupSetRequest,
   RemoteView, AddressesView, AlarmView, NotifyAckRequest, NotifyAckResult, NotifySetRequest, NotifySetResult, ChannelTestResult,
@@ -59,16 +59,21 @@ export const createPool = (req: CreatePoolRequest) => call<CreateResult>('POST',
 export const joinPool = (req: JoinRequest) => call<PoolSummary>('POST', '/v1/join', req);
 export const invite = async (ref: string) => (await call<{ code: string }>('GET', poolPath(ref, '/invite'))).code;
 /**
- * The pool's conflict copies (model.ConflictsView). Daemons before API level 3
- * only send `files`; those become path-only items (unknown sides), which the
- * conflict list shows without resolve controls.
+ * The pool's conflicts. Daemons before API level 3 only send `files`; those
+ * become path-only items (unknown sides, no file name), which the conflict
+ * list shows without buttons. Before level 4 `file_count` and
+ * `keep_versions_s` are missing.
  */
-export async function conflicts(ref: string): Promise<ConflictItem[]> {
+export type Conflicts = Partial<ConflictsView> & { items: ConflictItem[] };
+export async function conflicts(ref: string): Promise<Conflicts> {
   const v = await call<Partial<ConflictsView>>('GET', poolPath(ref, '/conflicts'));
-  if (v.items) return v.items;
   const unknown = () => ({ exists: true, size: 0, mtime: '' });
-  return (v.files ?? []).map((path) => ({ path, current_path: '', origin: '', regular: true, copy: unknown(), current: unknown() }));
+  const items = v.items
+    ?? (v.files ?? []).map((path) => ({ path, current_path: '', origin: '', regular: true, copy: unknown(), current: unknown() }));
+  return { ...v, items };
 }
+export const gitSettings = () => call<GitSettingsView>('GET', '/v1/device/git-settings');
+export const applyGitSettings = () => call<GitSettingsView>('POST', '/v1/device/git-settings');
 export async function conflictDiff(ref: string, path: string): Promise<ConflictDiffView> {
   const v = await call<ConflictDiffView>('GET', poolPath(ref, '/conflicts/diff') + '?' + new URLSearchParams({ path }).toString());
   return { ...v, lines: v.lines ?? [] };

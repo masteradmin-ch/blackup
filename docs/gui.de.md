@@ -122,37 +122,40 @@ Erreichbar von der Pool-Seite ("Activity"), mit vier Tabs.
 
 ### Konflikte
 
-Die Pool-Seite listet Konfliktkopien (Dateien mit `*.sync-conflict-*` im
-Namen). Jede Zeile zeigt die Kopie, das Gerät, von dem sie stammt, Datum und
-Grösse sowie einen Hinweis, wenn die aktuelle Datei fehlt oder mehrere Kopien
-zur selben Datei gehören. Das braucht blackup 0.5 oder neuer auf diesem Gerät.
+Die Pool-Seite hat einen Eintrag pro Datei, die auf zwei Geräten gleichzeitig
+geändert wurde. Er zeigt die Version, die **jetzt gültig** ist (mit dem Gerät, von
+dem sie stammt, solange das sicher ist), und die **andere Version**, je mit Datum
+und Grösse. Eine Datei kann mehrere andere Versionen haben, etwa wenn drei Geräte
+sie geändert haben. Um eine Version zu wählen, braucht es blackup 0.5 oder neuer auf
+diesem Gerät.
 
-- **Filtern und auswählen:** Der Ordnerfilter passt auf einen Pfadanfang,
-  "Alle auswählen" wählt die Zeilen, die der Filter zeigt. Aktionen betreffen
-  nie ausgeblendete Zeilen.
-- **Details:** Der Pfeil an einer Zeile zeigt beide Seiten (Grösse, Datum,
-  Herkunft der Kopie) und bei Textdateien die Unterschiede zwischen der
-  aktuellen Datei und der Kopie. Binärdateien und Dateien über 1 MiB oder
-  50 000 Zeilen zeigen keine Unterschiede. In den Details gibt es zudem die
-  Knöpfe "Aktuelle behalten" und "Kopie übernehmen" nur für diesen Konflikt.
-- **Aktuelle behalten:** Die Kopie wird verworfen, die aktuelle Datei bleibt.
-- **Kopien übernehmen:** Die Kopie ersetzt die aktuelle Datei (fehlt die
-  aktuelle Datei, wird die Kopie unter deren Namen wiederhergestellt).
-  Werden mehrere Kopien derselben Datei zusammen ausgewählt, werden diese
-  Zeilen als mehrdeutig übersprungen; sie lassen sich einzeln über ihre
-  Details auflösen.
-- **Ergebnis:** Eine Bestätigung nennt, wie viele Konflikte aufgelöst werden.
-  Die Zeile danach zeigt, wie viele aufgelöst und übersprungen wurden.
-  Übersprungene Zeilen bleiben in der Liste, ausgewählt und mit dem Grund
-  markiert (zum Beispiel seit dem Auflisten geändert).
-- **Verworfene Versionen bleiben erhalten:** Jede verworfene Datei landet im
-  Ordner `.stversions` des Pools und bleibt dort, solange der Pool Versionen
-  behält (Standard 7 Tage). Eine verworfene Kopie behält ihren eigenen Namen,
-  eine ersetzte aktuelle Datei den Namen der aktuellen Datei. Unten unter
-  "Versionen und Wiederherstellen" erscheinen beide bei der aktuellen Datei
-  (eine verworfene Kopie markiert mit "Konfliktkopie …"); eine verworfene
-  Kopie kommt beim Wiederherstellen als Konfliktkopie zurück.
-- **Nicht angeboten:** Kopien von Syncthings eigenen Dateien (etwa
+- **Die gültige behalten:** Die Datei bleibt, wie sie ist, die anderen Versionen
+  werden weggelegt.
+- **Version vom … verwenden:** Diese Version tritt an die Stelle der Datei, die
+  bisher gültige und allfällige weitere werden weggelegt.
+- **Auf einem Gerät gelöscht, auf einem anderen geändert:** "Gelöscht lassen" oder
+  "Version vom … zurückholen".
+- **Unterschiede anzeigen:** bei Textdateien die Zeilen, die sich unterscheiden. Es
+  sagt auch, wenn beide Versionen gleich sind. Binärdateien und Dateien über 1 MiB
+  oder 50 000 Zeilen zeigen keine Unterschiede.
+- **Mehrere Dateien auf einmal:** "Bei allen die gültige behalten" betrifft die
+  Dateien, die der Ordnerfilter zeigt (er passt auf den Pfadanfang), nie
+  ausgeblendete. Für ausgewählte Dateien lässt sich auch die andere Version
+  verwenden; Dateien mit mehreren anderen Versionen sind davon ausgenommen.
+- **Gits eigene Dateien:** Bei `.git/index` wird empfohlen, die gültige zu behalten.
+  Für andere Dateien unter `.git` gibt es keine Empfehlung, weil eine falsche Wahl
+  Commits unsichtbar machen kann; die Aktionen für mehrere Dateien lassen sie aus.
+  Fehlen die Git-Einstellungen, die die meisten dieser Konflikte verhindern, setzt
+  ein Knopf sie auf diesem Gerät (siehe [operation.de.md](operation.de.md) §5.6).
+- **Nichts geschieht ohne Bestätigung**, die in einem Satz sagt, was sich ändert.
+  Danach steht dort, bei wie vielen Dateien es erledigt ist. Eine Datei, bei der es
+  nicht ging, bleibt mit dem Grund in der Liste (zum Beispiel seit dem Auflisten
+  geändert).
+- **Was du nicht verwendest, bleibt erhalten:** im Ordner `.stversions` des Pools,
+  solange der Pool Versionen behält (Standard 7 Tage). Unten unter "Versionen und
+  Wiederherstellen" steht es bei der Datei; eine dort abgelegte andere Version ist
+  mit "Konfliktkopie …" markiert und kommt neben der Datei zurück.
+- **Nicht aufgelistet:** Versionen von Syncthings eigenen Dateien (etwa
   `.stignore.sync-conflict-…`) und Dateien, die Syncthing noch herunterlädt.
 
 ### Versionen und Wiederherstellen

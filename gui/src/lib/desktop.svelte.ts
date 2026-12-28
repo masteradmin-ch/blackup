@@ -57,7 +57,7 @@ interface PoolConflicts { poolId: string; pool: string; paths: string[] }
 async function loadConflicts(): Promise<PoolConflicts[]> {
   const withConflicts = (summary.value?.problems ?? []).filter((p) => p.kind === 'conflict' && p.pool_id);
   return Promise.all(withConflicts.map(async (p) => ({
-    poolId: p.pool_id!, pool: p.pool || p.pool_id!, paths: (await api.conflicts(p.pool_id!)).map((c) => c.path),
+    poolId: p.pool_id!, pool: p.pool || p.pool_id!, paths: (await api.conflicts(p.pool_id!)).items.map((c) => c.path),
   })));
 }
 

@@ -307,9 +307,9 @@ def test_07_peer_offline_while_running(cluster, hub):
     def conflicts():
         cs = conflict_files(a)
         return expect(cs, cs, f"files {a.sh(f'ls {base}').split()!r}")
-    names = poll.until(conflicts, 180, "conflict copy on A", retry_on=(LookupError, eng.EngineError))
+    poll.until(conflicts, 180, "conflict copy on A", retry_on=(LookupError, eng.EngineError))
     gui.open_pool(a, POOL)
-    gui.wait_text(a, re.escape(names[0]), 60)                                    # the path in the conflict list
+    gui.wait_text(a, r"both\.txt", 60)                                           # the file's entry in the conflict list
 
     def one_note():
         ns = conflict_notes(a)

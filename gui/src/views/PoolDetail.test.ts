@@ -46,16 +46,16 @@ describe('PoolDetail', () => {
     expect(screen.getByTestId('pool-detail')).toHaveTextContent('/home/u/Müller');
   });
 
-  it('lists conflict copies when there are any', async () => {
+  it('lists conflicts by name with an old daemon', async () => {
     fake.on('GET', '/v1/pools/p1', detail({ conflicts: 1 }));
     fake.on('GET', '/v1/pools/p1/conflicts', { files: ['a.sync-conflict-20261010-101010-BBBBBBB.txt'] });
     render(PoolDetail, { props: { ref: 'p1' } });
     await settle();
     expect(screen.getByText('a.sync-conflict-20261010-101010-BBBBBBB.txt')).toBeInTheDocument();
-    expect(screen.getByText('Resolving needs blackup 0.5 or newer on this device.')).toBeInTheDocument();
+    expect(screen.getByText('Choosing a version needs blackup 0.5 or newer on this device.')).toBeInTheDocument();
   });
 
-  it('offers resolve controls with an API level 3 daemon and reloads on the conflicts topic', async () => {
+  it('offers to choose a version with an API level 3 daemon and reloads on the conflicts topic', async () => {
     connection.apiLevel = 3;
     const copy = 'a.sync-conflict-20261010-101010-BBBBBBB.txt';
     fake.on('GET', '/v1/pools/p1', detail({ conflicts: 1 }));
@@ -68,12 +68,12 @@ describe('PoolDetail', () => {
     });
     render(PoolDetail, { props: { ref: 'p1' } });
     await settle();
-    expect(screen.getByRole('checkbox', { name: copy })).toBeInTheDocument();
+    expect(screen.getByTestId('conflict-keep-a.txt')).toBeInTheDocument();
     fake.on('GET', '/v1/pools/p1/conflicts', { files: [], items: [] });
     await reloadTopics(['conflicts']);
     await settle();
-    expect(screen.queryByRole('checkbox', { name: copy })).toBeNull();
-    expect(screen.getByText('No conflict copies.')).toBeInTheDocument();
+    expect(screen.queryByTestId('conflict-keep-a.txt')).toBeNull();
+    expect(screen.getByText('No conflicts.')).toBeInTheDocument();
   });
 
   it('shows a not-found message for an unknown pool', async () => {
@@ -89,7 +89,7 @@ describe('PoolDetail', () => {
     render(PoolDetail, { props: { ref: 'p1' } });
     await settle();
     expect(screen.getByText('Folder error: folder path missing')).toBeInTheDocument();
-    expect(screen.getByText('Conflict copies could not be counted: permission denied')).toBeInTheDocument();
+    expect(screen.getByText('Conflicts could not be counted: permission denied')).toBeInTheDocument();
   });
 
   it('disables the invite action while the daemon is down', async () => {
