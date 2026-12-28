@@ -1,6 +1,9 @@
 package syncname
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestConflict(t *testing.T) {
 	tests := []struct {
@@ -49,6 +52,21 @@ func TestIsTemp(t *testing.T) {
 	} {
 		if got := IsTemp(name); got != want {
 			t.Errorf("IsTemp(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestConflictTime(t *testing.T) {
+	at := time.Date(2026, 12, 28, 10, 59, 30, 0, time.Local)
+	for rel, want := range map[string]time.Time{
+		"d/x.sync-conflict-20261228-105930-ABCDEFG.txt": at,
+		// a copy of a copy: the last suffix counts, as in Conflict
+		"x.sync-conflict-20200101-000000-ABCDEFG.sync-conflict-20261228-105930-ABCDEFG.txt": at,
+		"x.sync-conflict-20261399-105930-ABCDEFG.txt":                                       {},
+		"x.txt": {},
+	} {
+		if got, ok := ConflictTime(rel); !got.Equal(want) || ok == want.IsZero() {
+			t.Errorf("%s: %v %v, want %v", rel, got, ok, want)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,6 +37,12 @@ func conflictEnv(t *testing.T) (e *env, copy string, changed *atomic.Int32) {
 	return e, copy, changed
 }
 
+// counter is a version counter this many seconds after conflictEnv's copy was
+// made (the time in its name).
+func counter(after int64) string {
+	return strconv.FormatInt(time.Date(2026, 10, 10, 12, 0, 0, 0, time.Local).Unix()+after, 10)
+}
+
 // setInUse lets Syncthing report a.txt as it is on disk, last modified by
 // shortID; change (optional) then alters the record.
 func setInUse(t *testing.T, e *env, shortID string, change func(*syncthing.FileInfo)) {
@@ -45,7 +52,7 @@ func setInUse(t *testing.T, e *env, shortID string, change func(*syncthing.FileI
 		t.Fatal(err)
 	}
 	f := syncthing.FileInfo{ModifiedBy: shortID, Modified: info.ModTime(), Size: info.Size(),
-		Version: []string{testDevice(1)[:7] + ":2000", shortID + ":1000"}}
+		Version: []string{testDevice(1)[:7] + ":" + counter(5000), shortID + ":" + counter(-1)}}
 	if change != nil {
 		change(&f)
 	}
@@ -56,7 +63,7 @@ func setInUse(t *testing.T, e *env, shortID string, change func(*syncthing.FileI
 		t.Fatal(err)
 	}
 	for _, c := range copies {
-		e.fake.LocalFileM[folder+filepath.Base(c)] = syncthing.FileInfo{Version: []string{testDevice(1)[:7] + ":1001"}}
+		e.fake.LocalFileM[folder+filepath.Base(c)] = syncthing.FileInfo{Version: []string{testDevice(1)[:7] + ":" + counter(0)}}
 	}
 }
 
@@ -98,8 +105,8 @@ func TestManagerConflictsInUseBy(t *testing.T) {
 		"deleted":          {change: func(f *syncthing.FileInfo) { f.Deleted = true }},
 		"invalid":          {change: func(f *syncthing.FileInfo) { f.Invalid = true }},
 		// the winner itself put another version in place later
-		"changed again by winner":    {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":1002"} }},
-		"changed when copy was made": {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":1001"} }},
+		"changed again by winner":    {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":" + counter(1)} }},
+		"changed when copy was made": {change: func(f *syncthing.FileInfo) { f.Version = []string{peer[:7] + ":" + counter(0)} }},
 		"no version":                 {change: func(f *syncthing.FileInfo) { f.Version = nil }},
 		"api error":                  {fail: errors.New("boom")},
 	} {
@@ -121,6 +128,22 @@ func TestManagerConflictsInUseBy(t *testing.T) {
 				t.Fatalf("diff: in use by %q, want %q (%v)", d.Item.InUseBy, tc.want, err)
 			}
 		})
+	}
+}
+
+// Editing the copy later moves its record past any later change of the winner,
+// which must not bring the name back (nor may a maker in another time zone).
+func TestManagerConflictsInUseByEditedCopy(t *testing.T) {
+	e, copy, _ := conflictEnv(t)
+	peer := testDevice(2)[:7]
+	setInUse(t, e, peer, func(f *syncthing.FileInfo) { f.Version = []string{peer + ":" + counter(1000)} })
+	key := DataFolderID(e.store.Pools()[0].ID) + "/" + copy
+	for _, at := range []int64{2000, 7200, -7200} {
+		e.fake.LocalFileM[key] = syncthing.FileInfo{Version: []string{testDevice(1)[:7] + ":" + counter(at)}}
+		v, err := e.m.Conflicts(context.Background(), "p")
+		if err != nil || len(v.Items) != 1 || v.Items[0].InUseBy != "" {
+			t.Fatalf("copy recorded %d s after: %+v %v", at, v, err)
+		}
 	}
 }
 
@@ -155,7 +178,7 @@ func TestManagerConflictsInUseByUnknown(t *testing.T) {
 func TestManagerConflictsLooksUpEachFileOnce(t *testing.T) {
 	e, _, _ := conflictEnv(t)
 	peer := testDevice(2)[:7]
-	second := "a.sync-conflict-20261010-130000-" + peer + ".txt"
+	second := "a.sync-conflict-20261010-120005-" + peer + ".txt"
 	if err := os.WriteFile(filepath.Join(e.home, "p", second), []byte("two\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/history"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
+	"github.com/masteradmin-ch/blackup/internal/syncname"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
 )
 
@@ -111,25 +112,41 @@ func (m *Manager) nameInUse(ctx context.Context, poolID string, items []model.Co
 			m.d.Log.Debug("cannot tell who made the version in use", "pool", poolID, "err", err)
 			return // Syncthing is not answering: do not ask for every file
 		}
-		if madeByWinner(winner, it.Current, current, copied) {
+		if madeByWinner(winner, it.Path, it.Current, current, copied) {
 			it.InUseBy = name
 		}
 	}
 }
 
+// copyRecordSlack is how far Syncthing's record of a new copy may lie from
+// the time in its name.
+const copyRecordSlack = 60 // seconds
+
 // madeByWinner reports whether the version in use is still the one with which
 // winner won the conflict: winner changed the file last, before the copy was
 // made (later it may have put another version in place, e.g. by taking a copy
 // or restoring), and the record describes the file on disk (else there is an
-// edit Syncthing has not scanned yet).
-func madeByWinner(winner string, onDisk model.ConflictSide, current, copied syncthing.FileInfo) bool {
+// edit Syncthing has not scanned yet). When the copy was made is known only
+// if its name and its record agree: an edit of the copy moves the record, and
+// a device in another time zone writes another time. The two devices' clocks
+// are compared, so a winner whose clock is behind by more than the time
+// between the conflict and its own later change goes unnoticed.
+func madeByWinner(winner, copyPath string, onDisk model.ConflictSide, current, copied syncthing.FileInfo) bool {
 	if current.ModifiedBy != winner || current.Deleted || current.Invalid ||
 		current.Size != onDisk.Size || !current.Modified.Equal(onDisk.MTime) {
 		return false
 	}
-	won, ok := current.ChangedAt(winner)
-	made, okCopy := copied.FirstChangedAt()
-	return ok && okCopy && won < made
+	won, okWon := current.ChangedAt(winner)
+	recorded, okRecord := copied.FirstChangedAt()
+	named, okName := syncname.ConflictTime(copyPath)
+	if !okWon || !okRecord || !okName {
+		return false
+	}
+	made := named.Unix()
+	if d := recorded - made; d < -copyRecordSlack || d > copyRecordSlack {
+		return false
+	}
+	return won < min(made, recorded)
 }
 
 // ConflictDiff shows one conflict copy against its current file.
