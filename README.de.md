@@ -27,7 +27,7 @@ durchsuchen und wiederherstellen sowie die Sicherungen und Alarme des Hubs
 prüfen kannst. Die GUI ist ein Client desselben lokalen Daemons, alles, was
 sie kann, kann auch die CLI.
 
-**Stand:** v0.5.2 (2026-12-08). Die Phasen 1 bis 4 sind gebaut und
+**Stand:** v0.6.0 (2026-12-28). Die Phasen 1 bis 4 sind gebaut und
 abgenommen: Sync-Pools und CLI, Hub mit Verlauf und Statistik, Sicherung mit
 borg, Benachrichtigungen, Versionen und Wiederherstellen sowie die GUI.
 Im Alltag im Einsatz seit Oktober 2026. Als Nächstes: Phase 5, Härtung und

@@ -24,7 +24,7 @@ create and join pools, invite devices, browse versions and restore, and
 check the hub's backups and alarms. The GUI is a client of the same local
 daemon, so everything it does the CLI can do too.
 
-**Status:** v0.5.2 (2026-12-08). Phases 1 to 4 are built and accepted: sync
+**Status:** v0.6.0 (2026-12-28). Phases 1 to 4 are built and accepted: sync
 pools and CLI, hub with history and statistics, backup with borg,
 notifications, versions and restore, and the GUI. In daily use since
 October 2026. Next: Phase 5, hardening and multi-pool polish (edge cases such
