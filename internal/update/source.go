@@ -34,7 +34,7 @@ func DefaultSource(getenv func(string) string) Source {
 	s := Source{
 		APIURL:  "https://api.github.com/repos/" + repo + "/releases/latest",
 		BaseURL: "https://github.com/" + repo + "/releases/download",
-		HTTP:    http.DefaultClient,
+		HTTP:    &http.Client{CheckRedirect: noDowngrade},
 	}
 	if u := getenv("BLACKUP_UPDATE_URL"); u != "" && getenv("BLACKUP_HOME") != "" {
 		u = strings.TrimSuffix(u, "/")
