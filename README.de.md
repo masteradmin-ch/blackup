@@ -142,7 +142,7 @@ Shell-History: `blackup pool join - --path ~/projects`.
 | `blackup pool open` / `close <pool>` | Beitritt erlauben / sperren |
 | `blackup pool leave <pool>` | austreten (die Dateien bleiben) |
 | `blackup pool remove <pool> <device>` | ein Gerät entfernen, der Code wird erneuert |
-| `blackup pool conflicts <pool>` | Konfliktkopien auflisten |
+| `blackup pool conflicts <pool>` | auf zwei Geräten zugleich geänderte Dateien; `… resolve` geht sie durch |
 | `blackup pool ignores <pool> [add\|remove\|edit] …` | Ausschlussliste |
 | `blackup pool set <pool> --keep-versions <duration>\|off` | Aufbewahrung lokaler Versionen (Standard 7 Tage, z. B. `14d`, `36h`) |
 | `blackup pool pending <pool> [--device <device>]` | ausstehende Dateien (eigene oder die eines Mitglieds) |

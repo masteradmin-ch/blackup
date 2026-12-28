@@ -10,13 +10,16 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
+
+// errOldDaemon: API level 2 sends no items at all (a current daemon always
+// sends a list, empty when no name parses), so nothing can be resolved.
+var errOldDaemon = errors.New("the daemon is older than this CLI and cannot resolve conflicts, restart it")
 
 // resolveBatch is the most copies sent in one resolve request.
 const resolveBatch = 1000
@@ -32,13 +35,16 @@ func (a *App) conflictsCmd() *cobra.Command {
 	var keep, under string
 	var all, yes bool
 	cmd := &cobra.Command{
-		Use:   "conflicts <pool> [show <copy> | resolve [<copy>...] --keep current|copy [--all | --under <folder>] [--yes]]",
-		Short: "List, inspect and resolve conflict copies",
-		Long: `List the conflict copies of a pool, show one next to the file it conflicts
-with (with a diff for text files), or resolve them by keeping either the
-current file or the copy. The version that is not kept is moved to
-.stversions (a discarded copy under its own name) and kept there for the
-pool's version retention.`,
+		Use:   "conflicts <pool> [show <version> | resolve [<version>... --keep current|copy | --all | --under <folder>] [--yes]]",
+		Short: "Files changed on two devices at once: list, compare, decide",
+		Long: `When two devices changed the same file at the same time, blackup keeps both
+versions: one is in use, the other lies next to it under a longer name. This
+command lists such files, shows the differences and lets you decide.
+
+"resolve" alone goes through them one by one. With names, --all or --under it
+decides at once: --keep current keeps the version in use, --keep copy uses the
+other one. The version that is not used is moved to .stversions and can be
+restored as long as the pool keeps versions.`,
 		Args: minArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -47,7 +53,7 @@ pool's version retention.`,
 			switch args[1] {
 			case "show":
 				if len(args) != 3 {
-					return usagef("conflicts show takes exactly one conflict copy")
+					return usagef("conflicts show takes exactly one version")
 				}
 				return a.showConflict(cmd, args[0], args[2])
 			case "resolve":
@@ -55,9 +61,9 @@ pool's version retention.`,
 			}
 			return usagef("unknown conflicts action %q (use show or resolve)", args[1])
 		}}
-	cmd.Flags().StringVar(&keep, "keep", "", "resolve: which version stays, current or copy")
-	cmd.Flags().BoolVar(&all, "all", false, "resolve: every conflict copy of the pool")
-	cmd.Flags().StringVar(&under, "under", "", "resolve: every conflict copy below this folder")
+	cmd.Flags().StringVar(&keep, "keep", "", "resolve: current keeps the version in use, copy uses the other one")
+	cmd.Flags().BoolVar(&all, "all", false, "resolve: every file of the pool")
+	cmd.Flags().StringVar(&under, "under", "", "resolve: every file below this folder")
 	cmd.Flags().BoolVar(&yes, "yes", false, "resolve: do not ask for confirmation")
 	return cmd
 }
@@ -83,28 +89,16 @@ func (a *App) listConflicts(cmd *cobra.Command, ref string) error {
 			}
 			return
 		}
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "COPY\tMODIFIED\tSIZE\tCURRENT")
-		for _, it := range view.Items {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", escapeControl(it.Path),
-				localMinute(it.Copy.MTime), humanBytes(it.Copy.Size), currentText(it.Current))
-		}
-		_ = tw.Flush()
+		printConflicts(w, ref, view)
+		a.printGitHint(cmd, w, view.Items)
 	})
-}
-
-func currentText(s model.ConflictSide) string {
-	if !s.Exists {
-		return "missing"
-	}
-	return humanBytes(s.Size)
 }
 
 func sideText(s model.ConflictSide) string {
 	if !s.Exists {
-		return "missing"
+		return "deleted"
 	}
-	return fmt.Sprintf("%s, modified %s", humanBytes(s.Size), localMinute(s.MTime))
+	return fmt.Sprintf("%s, changed %s", humanBytes(s.Size), localMinute(s.MTime))
 }
 
 func (a *App) showConflict(cmd *cobra.Command, ref, copyPath string) error {
@@ -118,23 +112,24 @@ func (a *App) showConflict(cmd *cobra.Command, ref, copyPath string) error {
 	}
 	v.Lines = nonNil(v.Lines)
 	return a.out(v, func(w io.Writer) {
-		fmt.Fprintf(w, "Copy:     %s (%s)\n", escapeControl(v.Item.Path), sideText(v.Item.Copy))
 		current := sideText(v.Item.Current)
 		if v.Item.InUseBy != "" {
 			current += ", from " + escapeControl(v.Item.InUseBy)
 		}
-		fmt.Fprintf(w, "Current:  %s (%s)\n\n", escapeControl(v.Item.CurrentPath), current)
+		fmt.Fprintf(w, "In use now:    %s (%s)\n", escapeControl(v.Item.CurrentPath), current)
+		fmt.Fprintf(w, "Other version: %s (%s)\n\n", escapeControl(v.Item.Path), sideText(v.Item.Copy))
 		switch {
+		case v.Identical, v.Text && len(v.Lines) == 0 && v.Item.Current.Exists:
+			fmt.Fprintln(w, "The versions are identical.")
+			return
 		case !v.Text && v.TooLarge:
-			fmt.Fprintln(w, "too large for a diff (over 1 MiB or 50000 lines)")
+			fmt.Fprintln(w, "too large to show the differences (over 1 MiB or 50000 lines)")
 			return
 		case !v.Text:
-			fmt.Fprintln(w, "binary file, no diff")
-			return
-		case len(v.Lines) == 0:
-			fmt.Fprintln(w, "contents are identical")
+			fmt.Fprintln(w, "not a text file, the differences cannot be shown")
 			return
 		}
+		fmt.Fprintln(w, "Lines with - are only in the version in use, lines with + only in the other one.")
 		for _, l := range v.Lines {
 			if l.Op == "@" {
 				fmt.Fprintln(w, safeLine(l.Text))
@@ -173,6 +168,9 @@ func (a *App) terminal() bool {
 }
 
 func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, keep, under string, all, yes bool) error {
+	if cmd.Flags().NFlag() == 0 && len(copies) == 0 && !a.json && a.terminal() {
+		return a.guideConflicts(cmd, ref)
+	}
 	if keep != "current" && keep != "copy" {
 		return usagef("resolve needs --keep current or --keep copy")
 	}
@@ -181,9 +179,9 @@ func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, 
 	case all && under != "":
 		return usagef("use either --all or --under, not both")
 	case bulk && len(copies) > 0:
-		return usagef("name conflict copies or use --all/--under, not both")
+		return usagef("name the versions or use --all/--under, not both")
 	case !bulk && len(copies) == 0:
-		return usagef("name the conflict copies to resolve, or use --all or --under <folder>")
+		return usagef("name the versions to resolve, or use --all or --under <folder>")
 	case bulk && !yes && !a.terminal():
 		return usagef("resolving in bulk asks for confirmation; add --yes when there is no terminal")
 	}
@@ -196,10 +194,7 @@ func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, 
 		return err
 	}
 	if view.Items == nil && len(view.Files) > 0 {
-		// API level 2 sends no items at all (a current daemon always sends
-		// a list, empty when no name parses); every copy would be skipped
-		// not_found.
-		return errors.New("the daemon is older than this CLI and cannot resolve conflicts, restart it")
+		return errOldDaemon
 	}
 	byPath := make(map[string]model.ConflictItem, len(view.Items))
 	for _, it := range view.Items {
@@ -213,7 +208,7 @@ func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, 
 			}
 		}
 		if len(copies) == 0 {
-			fmt.Fprintf(a.Stderr, "no conflict copies below %s\n", escapeControl(dir))
+			fmt.Fprintf(a.Stderr, "no conflicts below %s\n", escapeControl(dir))
 			return exitError{1}
 		}
 	} else if all {
@@ -222,7 +217,7 @@ func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, 
 		}
 	}
 	if bulk && len(copies) > 0 && !yes {
-		if !a.confirm(cmd, len(copies), keep) {
+		if !a.confirm(cmd, copies, byPath, keep) {
 			fmt.Fprintln(a.Stderr, "Aborted.")
 			return exitError{1}
 		}
@@ -254,14 +249,27 @@ func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, 
 	return nil
 }
 
-// confirm asks "Resolve N conflicts (keep X)? [y/N]" on stderr (stdout may
-// be redirected, e.g. --json into a file) and reads the answer from stdin.
-func (a *App) confirm(cmd *cobra.Command, n int, keep string) bool {
-	noun := "conflicts"
-	if n == 1 {
-		noun = "conflict"
+// confirm asks on stderr (stdout may be redirected, e.g. --json into a file)
+// whether to decide all these copies at once, naming the number of files and
+// how many of them are Git's own, and reads the answer from stdin.
+func (a *App) confirm(cmd *cobra.Command, copies []string, byPath map[string]model.ConflictItem, keep string) bool {
+	files, git := map[string]bool{}, map[string]bool{}
+	for _, c := range copies {
+		it := byPath[c]
+		files[it.CurrentPath] = true
+		if it.Git == gitInternal {
+			git[it.CurrentPath] = true
+		}
 	}
-	fmt.Fprintf(a.Stderr, "Resolve %d %s (keep %s)? [y/N] ", n, noun, keep)
+	what := "Keep the version in use"
+	if keep == "copy" {
+		what = "Use the other version"
+	}
+	note := ""
+	if len(git) > 0 {
+		note = fmt.Sprintf(" (internal Git files among them: %d, where a wrong choice can hide commits)", len(git))
+	}
+	fmt.Fprintf(a.Stderr, "%s for %s%s? [y/N] ", what, filesText(len(files)), note)
 	line, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false

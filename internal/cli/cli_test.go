@@ -697,7 +697,7 @@ func (f *ctlFake) ShowPool(_ context.Context, ref string) (model.PoolDetail, err
 }
 
 func (f *ctlFake) Conflicts(context.Context, string) (model.ConflictsView, error) {
-	return model.ConflictsView{Items: []model.ConflictItem{{Path: "dir/evil\x1bfile.txt"}}}, nil
+	return model.ConflictsView{Items: []model.ConflictItem{{Path: "dir/evil\x1bfile.txt", CurrentPath: "dir/evil\x1bfile.txt"}}}, nil
 }
 
 func runSvc(t *testing.T, svc api.Full, args ...string) (int, string, string) {

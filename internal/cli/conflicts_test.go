@@ -45,7 +45,7 @@ func TestConflictsListTable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d", code)
 	}
-	for _, want := range []string{"COPY", "MODIFIED", "SIZE", "CURRENT", "github/a.sync-conflict-1.txt", "1.5 kB", "2.5 kB", "missing"} {
+	for _, want := range []string{"2 files were changed on two devices", "github/a.txt\n", "In use now, from lap", "Other version", "1.5 kB", "2.5 kB", "deleted on one device, changed on another"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
@@ -73,7 +73,7 @@ func TestConflictsShowText(t *testing.T) {
 	if code != 0 || f.calls[len(f.calls)-1] != "ConflictDiff:a.sync-conflict-1.txt" {
 		t.Fatalf("code %d calls %v", code, f.calls)
 	}
-	for _, want := range []string{"Copy:     a.sync-conflict-1.txt (1.5 kB, modified 2026-11-03 10:30)\n", "modified 2026-11-03 11:30, from lap)\n", "@@ -1,2 +1,2 @@\n", " same\n", "-old\n", "+new\\x1b[31m\n"} {
+	for _, want := range []string{"Other version: a.sync-conflict-1.txt (1.5 kB, changed 2026-11-03 10:30)\n", "In use now:    a.txt (2.5 kB, changed 2026-11-03 11:30, from lap)\n", "@@ -1,2 +1,2 @@\n", " same\n", "-old\n", "+new\\x1b[31m\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
@@ -86,11 +86,11 @@ func TestConflictsShowText(t *testing.T) {
 func TestConflictsShowBinaryAndMissingCurrent(t *testing.T) {
 	f := &fake{diff: model.ConflictDiffView{Item: citem("a.sync-conflict-1.bin", "a.bin", false)}}
 	_, out, _ := run(t, f, "pool", "conflicts", "p", "show", "a.sync-conflict-1.bin")
-	if !strings.Contains(out, "binary file, no diff") || !strings.Contains(out, "missing") {
+	if !strings.Contains(out, "not a text file") || !strings.Contains(out, "deleted") {
 		t.Fatalf("out %q", out)
 	}
 	f.diff.TooLarge = true
-	if _, out, _ = run(t, f, "pool", "conflicts", "p", "show", "a.sync-conflict-1.bin"); !strings.Contains(out, "too large for a diff (over 1 MiB or 50000 lines)") {
+	if _, out, _ = run(t, f, "pool", "conflicts", "p", "show", "a.sync-conflict-1.bin"); !strings.Contains(out, "too large to show the differences (over 1 MiB or 50000 lines)") {
 		t.Fatalf("too large: out %q", out)
 	}
 	if code, _, _ := run(t, f, "pool", "conflicts", "p", "show"); code != 2 {
@@ -149,7 +149,7 @@ func TestResolveAllConfirmation(t *testing.T) {
 	// the prompt and "Aborted." go to stderr, so --json output stays valid
 	code, out, errOut := runTTY(t, f, "n\n", true, "--json", "pool", "conflicts", "p", "resolve", "--keep", "current", "--all")
 	if code == 0 || len(f.resolveReqs) != 0 || out != "" ||
-		!strings.Contains(errOut, "Resolve 2 conflicts (keep current)? [y/N]") || !strings.Contains(errOut, "Aborted.") {
+		!strings.Contains(errOut, "Keep the version in use for 2 files? [y/N]") || !strings.Contains(errOut, "Aborted.") {
 		t.Fatalf("code %d reqs %d out %q err %q", code, len(f.resolveReqs), out, errOut)
 	}
 	f = &fake{conflicts: twoConflicts()}
@@ -365,7 +365,7 @@ func TestResolveCurrentDaemonWithUnparsedNames(t *testing.T) {
 	}
 	f = &fake{conflicts: view}
 	code, _, errOut = runTTY(t, f, "", false, "pool", "conflicts", "p", "resolve", "--keep", "current", "--under", "x", "--yes")
-	if code != 1 || strings.Contains(errOut, "older") || !strings.Contains(errOut, "no conflict copies below x") {
+	if code != 1 || strings.Contains(errOut, "older") || !strings.Contains(errOut, "no conflicts below x") {
 		t.Fatalf("--under: code %d err %q", code, errOut)
 	}
 	f = &fake{conflicts: view}
@@ -394,7 +394,7 @@ func TestResolveUnderDot(t *testing.T) {
 func TestResolveUnderEmpty(t *testing.T) {
 	f := &fake{conflicts: twoConflicts()}
 	code, out, errOut := runTTY(t, f, "", true, "pool", "conflicts", "p", "resolve", "--keep", "current", "--under", "x")
-	if code != 1 || len(f.resolveReqs) != 0 || out != "" || !strings.Contains(errOut, "no conflict copies below x") || strings.Contains(errOut, "[y/N]") {
+	if code != 1 || len(f.resolveReqs) != 0 || out != "" || !strings.Contains(errOut, "no conflicts below x") || strings.Contains(errOut, "[y/N]") {
 		t.Fatalf("code %d reqs %d out %q err %q", code, len(f.resolveReqs), out, errOut)
 	}
 }
@@ -402,7 +402,7 @@ func TestResolveUnderEmpty(t *testing.T) {
 func TestShowIdentical(t *testing.T) {
 	f := &fake{diff: model.ConflictDiffView{Item: citem("a.sync-conflict-1.txt", "a.txt", true), Text: true}}
 	code, out, _ := run(t, f, "pool", "conflicts", "p", "show", "a.sync-conflict-1.txt")
-	if code != 0 || !strings.Contains(out, "contents are identical\n") {
+	if code != 0 || !strings.Contains(out, "The versions are identical.\n") {
 		t.Fatalf("code %d out %q", code, out)
 	}
 }
