@@ -2,7 +2,7 @@
 
 *Deutsch: [architecture.de.md](architecture.de.md)*
 
-This page describes how blackup is built, as implemented in v0.5.2
+This page describes how blackup is built, as implemented in v0.6.0
 (Phases 1 to 4: sync core and CLI, hub, backup, GUI). It is the readable
 summary with diagrams. Toolchain, make targets, tests and the release
 process: [`development.md`](development.md).
@@ -56,6 +56,9 @@ daemon.
 | `internal/api` | Unix socket server and typed client (HTTP/JSON), `GET /v1/watch` (SSE) |
 | `internal/watch` | change broadcaster for the GUI: summary, fingerprints per topic, revision counter, subscribers (§11) |
 | `internal/cli` | commands (cobra), text/`--json` output |
+| `internal/conflict` | conflict copies: list, compare, resolve |
+| `internal/gitconf` | read and set the two Git settings synced repositories need |
+| `internal/update` | look for new releases, replace the installed files, restart the daemon or go back (§12) |
 | `internal/fsutil` | file system helpers, among them atomic writing (temp file, fsync, rename) |
 | `internal/version` | build version |
 | `internal/testnet` | tests only: controllable TCP proxy for integration tests |
@@ -294,6 +297,15 @@ the store entry.
   the second rename fails the current file is put back. Every resolved copy
   is written to the local pool history (action `resolved`, unsynced), and
   the conflict count is refreshed at once.
+- The conflict list names the device that made the version in use only if
+  that is certain (`pool.madeByWinner`). Syncthing puts the short ID of the
+  *winning* device into the copy's name; that device still counts as the
+  author only if Syncthing's own records say it changed the file last, before
+  the copy was made, and the file on disk is the recorded one. In any doubt
+  no device is named. The daemon also gives the number of files (several
+  copies of one file count once), the version retention, whether both sides
+  are identical, and whether a file belongs to a Git repository (its index,
+  or anything else in `.git`), so CLI and GUI say the same.
 - An existing, differing `.stignore` in the join folder is saved to
   `<state>/ignore-backups/<pool-id>.stignore` (not in the pool folder, so it
   is not synced along) before blackup writes its own.
@@ -709,7 +721,8 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
 
 `StatusView` carries `api_level` (integer). Daemons before Phase 4 do not
 send the field, which counts as level 1. Phase 4 sets level 2 (`/v1/watch`,
-remote settings, `model.APILevel`). The GUI knows the minimum level it needs
+remote settings, `model.APILevel`), v0.5 level 3 (resolving conflicts), v0.6
+level 4 (facts per conflicted file, Git settings, updates, hub version). The GUI knows the minimum level it needs
 and shows "The daemon is too old for this GUI" for an older daemon, instead
 of individual errors. Every later API extension the GUI relies on raises the
 level; endpoints are never silently redefined.
@@ -780,6 +793,54 @@ the code `hub_unreachable`. Rules and limits in detail:
 - `backup init`, passphrase and paper key stay out of the GUI.
 - Remote settings only with the hub switch and the guard rules; the default
   is `deny`.
+
+## 12. Updates
+
+Usage: [`operation.md`](operation.md) section 2.1. The daemon only *looks* for
+a new release; replacing files is done by the process `blackup update`, which
+the GUI starts as well. So the daemon never replaces itself, and an update goes
+on when the daemon or the window ends.
+
+```
+daemon: update.Checker (once a day, on request) → api.github.com, latest release
+          └─ state/update.json → GET /v1/update → notice in status, overview, one notification
+
+blackup update
+  lock → finish an update that was cut off → look for the release → ask
+   → download → SHA256SUMS → run the new program once ("version")
+   → keep the old files (update/previous) → look for the daemon again
+   → replace, each file with one rename, the program last
+   → restart → the new version answers? ── yes → done
+                                         └─ no → old files and config.json back, old version runs
+```
+
+- **What is updated:** only what `install.sh` puts into `~/.local`, by the same
+  rules (GUI only if installed, a masked unit stays masked, a stopped daemon
+  stays stopped). A checkout build, a package, a development build or an older
+  release is refused. So is an installation with the file `managed-by` next to
+  `config.json`: `setup.sh` leaves it on the hub. It is no key in `config.json`,
+  because older versions refuse unknown keys and could not run after a rollback.
+- **The daemon** is found through its socket and must be the installed program.
+  As a systemd unit it is restarted by systemd in one job, otherwise with its
+  own environment and folder in a session of its own. Every process is
+  identified by number and start time. If the daemon is a unit but systemd
+  cannot be asked, nothing is changed.
+- **Going back:** the new version has 60 s to answer, and 60 s more while it says
+  that it waits for its Syncthing. A new daemon that does not end is killed. The
+  old files are kept as hard links, so going back needs no disk space.
+- **Cut off** (power loss, killed): `update/previous/update.json` exists from
+  just before the first replaced file until the end. With it the next `blackup
+  update` finishes the restart or goes back, and starts a daemon that was running.
+- **One release back:** a new version must leave its data readable for the
+  previous one. `make integration-prev` checks that with the real program of the
+  previous release.
+- **Hub:** clients see its version through the read-only `remote-serve` operation
+  `info`; it is updated only with `setup.sh`.
+
+Accepted limits: `SHA256SUMS` comes from the same place as the files, so it
+finds damaged downloads, not a taken-over GitHub account (releases are not
+signed). The daily check shows GitHub this device's IP address; it can be
+switched off.
 
 ## Diagrams
 

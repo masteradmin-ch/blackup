@@ -3,7 +3,7 @@
 > **Hinweis:** Dies ist die deutsche Übersetzung von [architecture.md](architecture.md).
 > Massgeblich ist die englische Fassung; bei Abweichungen gilt sie.
 
-Diese Seite beschreibt, wie blackup gebaut ist, so wie es in v0.5.2
+Diese Seite beschreibt, wie blackup gebaut ist, so wie es in v0.6.0
 umgesetzt ist (Phasen 1 bis 4: Sync-Kern und CLI, Hub, Sicherung, GUI). Sie
 ist die lesbare Zusammenfassung mit Diagrammen. Werkzeuge,
 Make-Targets, Tests und der Release-Ablauf:
@@ -59,6 +59,9 @@ Ausweichorte: `daemon.lock` verhindert schon einen zweiten Daemon.
 | `internal/api` | Unix-Socket-Server und typisierter Client (HTTP/JSON), `GET /v1/watch` (SSE) |
 | `internal/watch` | Änderungs-Broadcaster für die GUI: Zusammenfassung, Fingerabdrücke pro Thema, Revisionszähler, Abonnenten (§11) |
 | `internal/cli` | Befehle (cobra), Text-/`--json`-Ausgabe |
+| `internal/conflict` | Konfliktkopien: auflisten, vergleichen, auflösen |
+| `internal/gitconf` | die zwei Git-Einstellungen lesen und setzen, die synchronisierte Repositorys brauchen |
+| `internal/update` | neue Releases suchen, installierte Dateien ersetzen, Daemon neu starten oder zurückgehen (§12) |
 | `internal/fsutil` | Dateisystem-Helfer, darunter atomares Schreiben (Temp-Datei, fsync, rename) |
 | `internal/version` | Build-Version |
 | `internal/testnet` | nur für Tests: steuerbarer TCP-Proxy für Integrationstests |
@@ -315,6 +318,16 @@ ausführt, was den Store-Eintrag löscht.
   aktuelle Datei zurück. Jede aufgelöste Kopie landet in der lokalen
   Pool-Historie (Aktion `resolved`, nicht synchronisiert), und der
   Konfliktzähler wird sofort neu berechnet.
+- Die Konfliktliste nennt das Gerät, von dem die gültige Version stammt, nur
+  wenn das sicher ist (`pool.madeByWinner`). Syncthing schreibt die Kurz-ID
+  des *Gewinners* in den Namen der Kopie; als Urheber gilt dieses Gerät nur,
+  wenn es laut Syncthings eigenen Einträgen die Datei zuletzt geändert hat,
+  und zwar vor dem Entstehen der Kopie, und die Datei auf der Platte dem
+  Eintrag entspricht. Im Zweifel wird kein Gerät genannt. Der Daemon liefert
+  auch die Anzahl Dateien (mehrere Kopien einer Datei zählen einmal), die
+  Aufbewahrungsfrist, ob beide Seiten identisch sind und ob eine Datei zu
+  einem Git-Repository gehört (Index oder übriges `.git`), sodass CLI und GUI
+  dasselbe sagen.
 - Eine vorhandene, abweichende `.stignore` im Beitrittsordner wird nach
   `<state>/ignore-backups/<pool-id>.stignore` gesichert (nicht im
   Pool-Ordner, damit sie nicht mitsynchronisiert wird), bevor blackup seine
@@ -746,7 +759,9 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
 
 `StatusView` trägt `api_level` (Ganzzahl). Daemons vor Phase 4 senden das Feld
 nicht, was als Stufe 1 gilt. Phase 4 setzt Stufe 2 (`/v1/watch`,
-Remote-Einstellungen, `model.APILevel`). Die GUI kennt die Mindeststufe, die
+Remote-Einstellungen, `model.APILevel`), v0.5 Stufe 3 (Konflikte auflösen),
+v0.6 Stufe 4 (Angaben pro Konfliktdatei, Git-Einstellungen, Updates,
+Hub-Version). Die GUI kennt die Mindeststufe, die
 sie braucht, und zeigt bei einem älteren Daemon "The daemon is too old for
 this GUI", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
 die GUI stützt, erhöht die Stufe; Endpunkte werden nie stillschweigend
@@ -822,6 +837,58 @@ Konflikt mit dem Code `hub_unreachable`. Regeln und Grenzen im Detail:
 - `backup init`, Passphrase und Papierschlüssel bleiben ausserhalb der GUI.
 - Remote-Einstellungen nur mit dem Hub-Schalter und den Wächterregeln; der
   Standard ist `deny`.
+
+## 12. Updates
+
+Bedienung: [`operation.de.md`](operation.de.md) Abschnitt 2.1. Der Daemon
+*sucht* nur nach einem neuen Release; Dateien ersetzt der Prozess `blackup
+update`, den auch die GUI startet. Der Daemon ersetzt sich also nie selbst, und
+ein Update läuft weiter, wenn der Daemon oder das Fenster endet.
+
+```
+daemon: update.Checker (once a day, on request) → api.github.com, latest release
+          └─ state/update.json → GET /v1/update → notice in status, overview, one notification
+
+blackup update
+  lock → finish an update that was cut off → look for the release → ask
+   → download → SHA256SUMS → run the new program once ("version")
+   → keep the old files (update/previous) → look for the daemon again
+   → replace, each file with one rename, the program last
+   → restart → the new version answers? ── yes → done
+                                         └─ no → old files and config.json back, old version runs
+```
+
+- **Was aktualisiert wird:** nur, was `install.sh` nach `~/.local` legt, nach
+  denselben Regeln (GUI nur, wenn installiert; eine maskierte Unit bleibt
+  maskiert; ein gestoppter Daemon bleibt gestoppt). Ein Build aus einem
+  Checkout, ein Paket, ein Entwicklungs-Build und ein älteres Release werden
+  verweigert, ebenso eine Installation mit der Datei `managed-by` neben
+  `config.json`: Die legt `setup.sh` auf dem Hub an. Sie ist kein Schlüssel in
+  `config.json`, weil ältere Versionen unbekannte Schlüssel verweigern und nach
+  einem Rückfall nicht laufen könnten.
+- **Der Daemon** wird über seinen Socket gefunden und muss das installierte
+  Programm sein. Als systemd-Unit startet ihn systemd in einem Auftrag neu,
+  sonst startet er mit seiner eigenen Umgebung und seinem Ordner in einer
+  eigenen Sitzung. Jeder Prozess wird an Nummer und Startzeit erkannt. Ist der
+  Daemon eine Unit, systemd aber nicht erreichbar, ändert sich nichts.
+- **Zurück:** Die neue Version hat 60 s Zeit zu antworten, und 60 s mehr,
+  solange sie meldet, dass sie auf ihr Syncthing wartet. Ein neuer Daemon, der
+  nicht endet, wird abgeschossen. Die alten Dateien bleiben als Hardlinks
+  erhalten, der Rückweg braucht also keinen Speicherplatz.
+- **Abgebrochen** (Stromausfall, abgeschossen): `update/previous/update.json`
+  besteht von kurz vor der ersten ersetzten Datei bis zum Schluss. Damit bringt
+  das nächste `blackup update` den Neustart zu Ende oder geht zurück und startet
+  einen Daemon, der vorher lief.
+- **Ein Release zurück:** Eine neue Version muss ihre Daten für die vorherige
+  lesbar lassen. `make integration-prev` prüft das mit dem echten Programm des
+  vorherigen Release.
+- **Hub:** Clients sehen seine Version über die nur lesende
+  `remote-serve`-Operation `info`; aktualisiert wird er nur mit `setup.sh`.
+
+Akzeptierte Grenzen: `SHA256SUMS` kommt vom selben Ort wie die Dateien, findet
+also beschädigte Downloads, aber kein übernommenes GitHub-Konto (Releases sind
+nicht signiert). Die tägliche Prüfung zeigt GitHub die IP-Adresse dieses
+Geräts; sie lässt sich abschalten.
 
 ## Diagramme
 
