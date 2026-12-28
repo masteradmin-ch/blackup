@@ -60,6 +60,12 @@ func Locate(exe string, env Env) (Target, error) {
 		}
 		t.BinDir, t.DataDir = filepath.Join(prefix, "bin"), filepath.Join(prefix, "share")
 		t.UnitDir = filepath.Join(prefix, "systemd")
+		real := filepath.Join(env.Home, ".local", "bin")
+		if a, err := os.Stat(t.BinDir); err == nil {
+			if b, err := os.Stat(real); err == nil && os.SameFile(a, b) {
+				return Target{}, fmt.Errorf("BLACKUP_UPDATE_PREFIX must not be the real installation (%s)", real)
+			}
+		}
 	} else {
 		t.BinDir = filepath.Join(env.Home, ".local", "bin")
 		t.DataDir = abs("XDG_DATA_HOME", filepath.Join(env.Home, ".local", "share"))

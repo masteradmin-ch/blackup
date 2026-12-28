@@ -76,6 +76,7 @@ Auf Fedora kommt `WebKitWebDriver` aus `webkitgtk6.0`; es steuert die
 | `make lint` | `gofmt`, `go vet` und `staticcheck` (auch mit dem Tag `integration`), `shellcheck` über alle Skripte, falls installiert, danach `make doc-links` |
 | `make doc-links` | prüft jeden relativen Link und Anker in `README*.md`, und `docs/*.md` |
 | `make integration` | Integrationstests mit `-race`; `COUNT=n` wiederholt sie, das Zeitlimit ist 60 min pro Durchlauf (`TIMEOUT=` in Minuten überschreibt es) |
+| `make integration-prev` | startet das vorige Release auf Daten dieser Version; Pflicht vor einem Release (`PREV_VERSION` und `PREV_SHA256` im `Makefile` nach jedem Release nachziehen) |
 | `make check` | `lint test gui-lint gui-test integration` nacheinander |
 | `make gen-ts` | erzeugt `gui/src/lib/gen/model.ts` neu aus `internal/model` (`tygo.yaml`) |
 | `make check-gen` | schlägt fehl, wenn `model.ts` veraltet oder nicht committet ist |
@@ -287,6 +288,7 @@ Release-Workflow baut und veröffentlicht; nichts wird von Hand hochgeladen.
    - `make lint test gui-lint gui-test`
    - `make gui-e2e`
    - `COUNT=5 make integration`
+   - `make integration-prev`
    - `make gui-desktop-e2e` mit beiden Distributionsläufen, auf einem
      AppImage aus der CI, gebaut aus diesem Commit
    - der kurze manuelle Check auf einem echten KDE-Desktop: Fenstersymbol,

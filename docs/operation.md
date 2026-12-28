@@ -148,8 +148,29 @@ blackup completion bash > ~/.local/share/bash-completion/completions/blackup
 
 ### 2.1 Clients
 
-Run the install again; it replaces the files, rewrites the unit and
-restarts the daemon:
+From v0.6 on:
+
+```bash
+blackup update                       # --yes does not ask
+```
+
+It downloads the latest release, checks every file against the release's
+checksums, replaces the installed files the way `install.sh` does and restarts
+the daemon. What ran before runs again; a stopped daemon stays stopped. If the
+new version does not answer within a minute, the old files and `config.json`
+come back, the old version runs again, and the command ends with status 1 and
+the reason. `Ctrl-C` stops it only until the first file has been replaced.
+
+It refuses, and changes nothing, when blackup was not installed by `install.sh`
+(a build in a checkout, a package), when the running daemon is another program
+than the installed one, and for development builds. There is no way back to an
+older version with it. Should the machine lose power during the update, run
+`blackup update` once more: it finishes the update or goes back, and starts the
+daemon if it was running. If `config.json` was put back, the
+replaced one is kept in `~/.local/state/blackup/update/config-replaced-<time>.json`.
+
+To get to v0.6 itself, or as another way, run the install again; it replaces
+the files, rewrites the unit and restarts the daemon:
 
 ```bash
 scripts/install.sh                   # or: --version vX.Y.Z, --no-gui as before

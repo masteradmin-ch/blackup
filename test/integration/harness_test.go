@@ -177,6 +177,8 @@ type Node struct {
 	DataRoot string // parent of all pool folders of this node
 	ID       string // Syncthing device ID
 	Port     int    // Syncthing listen port on 127.0.0.1
+	bin      string // the program; "" is the build under test
+	extraEnv []string
 	cmd      *exec.Cmd
 	done     chan struct{}
 	// reserved holds Port until the first Start, so no other listener
@@ -361,7 +363,16 @@ func (c *Cluster) StartAll() {
 	}
 }
 
-func (n *Node) env() []string { return append(os.Environ(), "BLACKUP_HOME="+n.Home) }
+func (n *Node) env() []string {
+	return append(append(os.Environ(), "BLACKUP_HOME="+n.Home), n.extraEnv...)
+}
+
+func (n *Node) program() string {
+	if n.bin != "" {
+		return n.bin
+	}
+	return blackupBin
+}
 
 // Start launches the daemon and waits until its API answers.
 func (n *Node) Start() {
@@ -374,7 +385,7 @@ func (n *Node) Start() {
 	if err != nil {
 		n.t.Fatal(err)
 	}
-	cmd := exec.Command(blackupBin, "daemon")
+	cmd := exec.Command(n.program(), "daemon")
 	cmd.Env = append(n.env(), "BLACKUP_LOG_LEVEL=debug") // verbose logs for failure diagnostics
 	cmd.Stdout, cmd.Stderr = logf, logf
 	// If the test binary dies without running t.Cleanup (e.g. `go test
@@ -503,7 +514,7 @@ func (n *Node) KillSyncthing() {
 func (n *Node) CLI(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cliTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, blackupBin, args...)
+	cmd := exec.CommandContext(ctx, n.program(), args...)
 	cmd.Env = n.env()
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

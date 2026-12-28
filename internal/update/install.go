@@ -20,7 +20,7 @@ type placed struct {
 	src  string // a downloaded file, or
 	data []byte // the content
 
-	previous string // copy of the file before the update, "" if there was none
+	previous string // the file as it was before the update, "" if there was none
 	link     string // where dest pointed to, if it was a symlink
 	swapped  bool
 }
@@ -32,12 +32,13 @@ func (p *placed) next() string { return p.dest + ".new" }
 type Swap struct {
 	t     Target
 	files []*placed
+	mark  mark
 	// beforeRename is a test hook.
 	beforeRename func(i int) error
 }
 
-// Prepare writes all new files next to the old ones and copies the old ones
-// to <state>/update/previous. dir has the verified release files.
+// Prepare writes all new files next to the old ones and keeps the old ones in
+// <state>/update/previous. dir has the verified release files.
 func Prepare(t Target, dir string, getenv func(string) string) (_ *Swap, err error) {
 	s := &Swap{t: t}
 	icon := filepath.Join(t.DataDir, "icons", "hicolor", "128x128", "apps", "blackup-gui.png")
@@ -136,8 +137,12 @@ func (p *placed) keepPrevious(to string) error {
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a file", p.dest)
 	}
-	if err := copyFile(p.dest, to, fi.Mode().Perm()); err != nil {
-		return err
+	// A second name for the same file needs no space, neither now nor when it
+	// is brought back. Another file system: a copy.
+	if os.Link(p.dest, to) != nil {
+		if err := copyFile(p.dest, to, fi.Mode().Perm()); err != nil {
+			return err
+		}
 	}
 	p.previous = to
 	return nil
@@ -203,7 +208,7 @@ func (s *Swap) Commit() error {
 
 // Rollback brings every replaced file back, the program first, and removes
 // those that did not exist before. It goes on after an error; the copies then
-// stay in <state>/update/previous.
+// stay in <state>/update/previous. It may be called again.
 func (s *Swap) Rollback() error {
 	var errs []error
 	for i := len(s.files) - 1; i >= 0; i-- {
@@ -240,8 +245,16 @@ func (p *placed) restore() error {
 		return fsutil.SyncDir(filepath.Dir(p.dest))
 	}
 	fi, err := os.Stat(p.previous)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(p.dest); err == nil {
+			return nil // brought back by a rollback that was cut off
+		}
+	}
 	if err != nil {
 		return err
+	}
+	if os.Rename(p.previous, p.dest) == nil {
+		return fsutil.SyncDir(filepath.Dir(p.dest))
 	}
 	if err := copyFile(p.previous, p.next(), fi.Mode().Perm()); err != nil {
 		return err
@@ -255,6 +268,7 @@ func (p *placed) restore() error {
 // Close removes what the update left lying around. Call it when the new
 // version is accepted or after a complete Rollback.
 func (s *Swap) Close() {
+	os.Remove(s.markPath())
 	for _, p := range s.files {
 		os.Remove(p.next())
 	}

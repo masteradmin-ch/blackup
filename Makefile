@@ -3,7 +3,7 @@ LDFLAGS := -X github.com/masteradmin-ch/blackup/internal/version.Version=$(VERSI
 PREFIX  ?= $(HOME)/.local
 UNITDIR ?= $(HOME)/.config/systemd/user
 
-.PHONY: build test lint integration check install uninstall gui-deps gui-dist gui-lint gui-test gui-build gui-e2e gui-desktop-e2e gen-ts check-gen doc-links
+.PHONY: build test lint integration integration-prev check install uninstall gui-deps gui-dist gui-lint gui-test gui-build gui-e2e gui-desktop-e2e gen-ts check-gen doc-links
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/blackup ./cmd/blackup
@@ -36,6 +36,17 @@ integration:
 		timeout=$${TIMEOUT:-$$(( count * 60 ))}; \
 		go test -tags integration -race -count=$$count -timeout $${timeout}m ./test/integration/... ; \
 	else echo "no integration tests yet"; fi
+
+# The previous release must start on data this version wrote (required before
+# a release): PREV_VERSION and PREV_SHA256 are its tag and checksum.
+PREV_VERSION := v0.5.2
+PREV_SHA256  := 8a7e9eed8560d391b2ec6bd1264d1b1d8906699483399034a5fd6d9f227f5c03
+integration-prev:
+	mkdir -p bin
+	curl -fsSL --proto '=https' --proto-redir '=https' -o bin/blackup-prev https://github.com/masteradmin-ch/blackup/releases/download/$(PREV_VERSION)/blackup-linux-amd64
+	echo "$(PREV_SHA256)  bin/blackup-prev" | sha256sum -c --quiet
+	chmod 755 bin/blackup-prev
+	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 10m -run '^TestPreviousReleaseReadsOurData$$' ./test/integration
 
 # GUI (Phase 4). npm ci only when the lock file changed.
 gui/node_modules/.package-lock.json: gui/package-lock.json

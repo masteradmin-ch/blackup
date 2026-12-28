@@ -151,6 +151,7 @@ Shell-History: `blackup pool join - --path ~/projects`.
 | `blackup pool events <pool>` | das Pool-Ledger, lesbar (nie das Geheimnis) |
 | `blackup device name [<name>]` | Gerätenamen anzeigen/setzen |
 | `blackup device addresses [set <addr>...\|clear]` | feste Adressen dieses Geräts (z. B. für einen Hub) |
+| `blackup update [--yes]` | die neueste Version installieren und den Daemon neu starten; bei einem Fehler geht es von selbst zurück |
 | `blackup update --check \| --auto-check on\|off` | nach einer neuen Version suchen oder die tägliche Suche schalten |
 | `blackup device git-settings [--apply]` | die Git-Einstellungen zeigen oder setzen, die synchronisierte Repositories brauchen |
 | `blackup pool versions <pool> <path>` | frühere Versionen einer Datei / Stände eines Ordners (auch gelöschte) |
