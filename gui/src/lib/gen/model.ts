@@ -818,6 +818,34 @@ export interface RemoteSetRequest {
 }
 
 //////////
+// source: update.go
+
+/**
+ * UpdateView is what is known about new releases (API level 4).
+ */
+export interface UpdateView {
+  enabled: boolean; // the daily check is on
+  current: string; // the running daemon's version
+  latest: string; // the latest release, "" before the first check
+  /**
+   * Available: Latest is newer than Current. Never for a development build.
+   */
+  available: boolean;
+  checked_at?: string /* RFC 3339 */;
+  /**
+   * Managed names what updates this installation instead of `blackup
+   * update`, e.g. the hub's setup script; empty on a client.
+   */
+  managed?: string;
+}
+/**
+ * UpdateSettingsRequest switches the daily check on or off.
+ */
+export interface UpdateSettingsRequest {
+  enabled: boolean;
+}
+
+//////////
 // source: versions.go
 
 export const SourceCurrent = "current";

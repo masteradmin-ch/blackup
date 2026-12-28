@@ -189,6 +189,7 @@ func (s *Server) Handler() http.Handler {
 	s.backupRoutes(mux, ref)
 	s.notifyRoutes(mux)
 	s.versionRoutes(mux)
+	s.updateRoutes(mux)
 	return mux
 }
 
@@ -425,6 +426,26 @@ func (s *startWriter) Write(p []byte) (int, error) {
 // noteHeader carries the request's notes (model.AddNote), each one
 // URL-escaped, so any text fits into a header.
 const noteHeader = "Blackup-Note"
+
+func (s *Server) updateRoutes(mux *http.ServeMux) {
+	up := func(fn func(*http.Request) (any, error)) http.Handler {
+		return s.h(func(r *http.Request) (any, error) {
+			if err := need(s.svc.Update, "updates"); err != nil {
+				return nil, err
+			}
+			return fn(r)
+		})
+	}
+	mux.Handle("GET /v1/update", up(func(r *http.Request) (any, error) { return s.svc.Update.UpdateInfo(r.Context()) }))
+	mux.Handle("POST /v1/update/check", up(func(r *http.Request) (any, error) { return s.svc.Update.UpdateCheck(r.Context()) }))
+	mux.Handle("POST /v1/update/settings", up(func(r *http.Request) (any, error) {
+		var req model.UpdateSettingsRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Update.UpdateSettings(r.Context(), req)
+	}))
+}
 
 // h adapts a handler function to JSON responses and typed errors; the
 // notes the handler adds become response headers.

@@ -45,6 +45,8 @@ type Config struct {
 	// NotifyTickS is how often the notification checks run and the outbox
 	// is flushed (test knob).
 	NotifyTickS int `json:"notify_tick_s,omitempty"`
+	// UpdateCheck switches the daily look for a new release; nil is on.
+	UpdateCheck *bool `json:"update_check,omitempty"`
 }
 
 // Load reads path; a missing file yields the defaults. Unknown fields are an
@@ -136,6 +138,9 @@ func (c Config) withDefaults() Config {
 }
 
 func secs(n int) time.Duration { return time.Duration(n) * time.Second }
+
+// UpdateCheckOn reports whether the daily look for a new release is on.
+func (c Config) UpdateCheckOn() bool { return c.UpdateCheck == nil || *c.UpdateCheck }
 
 func (c Config) ReconcileInterval() time.Duration  { return secs(c.ReconcileIntervalS) }
 func (c Config) JoinProbeTimeout() time.Duration   { return secs(c.JoinProbeTimeoutS) }

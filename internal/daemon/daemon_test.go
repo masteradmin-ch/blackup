@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,15 @@ func TestRunSmoke(t *testing.T) {
 	base, _ := os.MkdirTemp("", "bkd")
 	t.Cleanup(func() { os.RemoveAll(base) })
 	t.Setenv("BLACKUP_HOME", base)
+	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/latest" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(`{"tag_name":"v99.0.0"}`))
+	}))
+	defer releases.Close()
+	t.Setenv("BLACKUP_UPDATE_URL", releases.URL)
 	paths, _ := config.ResolvePaths()
 	cfg, _ := config.Load(paths.ConfigFile)
 	cfg.ListenAddresses = []string{"tcp://127.0.0.1:0"}
@@ -162,6 +172,15 @@ func TestRunSmoke(t *testing.T) {
 	}
 	if procs := syncthingProcsFor(t, paths.SyncthingHome); len(procs) != 1 {
 		t.Fatalf("syncthing processes while running: %v", procs)
+	}
+	if v, err := c.UpdateCheck(ctx); err != nil || v.Latest != "v99.0.0" || !v.Enabled {
+		t.Fatalf("update check: %+v %v", v, err)
+	}
+	if v, err := c.UpdateSettings(ctx, model.UpdateSettingsRequest{}); err != nil || v.Enabled || v.Latest != "v99.0.0" {
+		t.Fatalf("daily check off: %+v %v", v, err)
+	}
+	if _, err := os.Stat(paths.UpdateFile()); err != nil {
+		t.Fatal(err)
 	}
 	dir, err := os.MkdirTemp("", "bkdata")
 	if err != nil {
@@ -253,7 +272,7 @@ func TestRunLogsStartupInfo(t *testing.T) {
 	out := buf.String()
 	for _, want := range []string{
 		`msg="blackup daemon starting"`, "version=", "config=", "state_dir=", "syncthing_home=", "pools_dir=", "socket=",
-		`msg="api listening"`,
+		`msg="api listening"`, `msg="looking for new versions" component=update daily=true`,
 		`msg="blackup daemon running"`, "device=",
 		`msg="blackup daemon stopping"`,
 	} {

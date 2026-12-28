@@ -24,6 +24,7 @@ type watchDeps struct {
 	Conflicts func() (map[string]model.ConflictCount, bool)           // cached; see newConflictCounts
 	Alarms    func() []model.AlarmView                                // this device's own, never the hub's
 	Backup    func(context.Context) ([]model.BackupStatusView, error) // nil: no backup manager
+	Update    func() model.UpdateView                                 // nil: no look for new releases
 }
 
 // watchSource evaluates the summary and one fingerprint per topic. Every
@@ -51,12 +52,21 @@ func watchSource(d watchDeps) watch.Source {
 				bk = stableBackup(b, time.Now())
 			}
 		}
+		status := struct {
+			model.StatusView
+			NewVersion string
+		}{StatusView: sv}
+		if d.Update != nil {
+			if u := d.Update(); u.Available {
+				status.NewVersion = u.Latest
+			}
+		}
 		sum := watch.Summarize(pools, conflicts, alarms)
 		sum.ConflictsPending = !ok
 		return watch.Snapshot{
 			Summary: sum,
 			Fingerprints: map[string]string{
-				model.TopicStatus:    watch.Fingerprint(sv),
+				model.TopicStatus:    watch.Fingerprint(status),
 				model.TopicPools:     watch.Fingerprint(pools),
 				model.TopicConflicts: conflictsPrint,
 				model.TopicAlarms:    watch.Fingerprint(alarms),

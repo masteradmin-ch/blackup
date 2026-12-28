@@ -43,6 +43,15 @@ func escapeControl(s string) string {
 	return s
 }
 
+// escapeError is escapeControl for a message that may have several lines.
+func escapeError(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = escapeControl(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
 // nonNil turns a nil slice into an empty one so it marshals to JSON as []
 // instead of null (a nil slice from e.g. RemoveIgnores or a device without
 // pools is a normal, non-error result, not a missing value).

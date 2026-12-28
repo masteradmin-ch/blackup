@@ -240,7 +240,9 @@ func NewCluster(t *testing.T, n int) *Cluster {
 		}
 	}
 	for i, node := range c.Nodes {
+		noUpdates := false // tests must not ask GitHub
 		cfg := config.Config{
+			UpdateCheck:            &noUpdates,
 			DeviceName:             "node-" + node.Name,
 			DefaultPoolDir:         node.DataRoot,
 			ListenAddresses:        []string{fmt.Sprintf("tcp://127.0.0.1:%d", node.Port)},

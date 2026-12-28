@@ -159,6 +159,12 @@ With `make install`, pull, run `make install` again and then
 `systemctl --user restart blackup`. Pool folders, settings and state are
 never touched by an update.
 
+blackup looks for a new release once a day (and on `blackup update --check`) and
+says so in `blackup status`. It asks GitHub's public API without a login and sends
+nothing about this device; GitHub sees its IP address, as with any request.
+Without a connection it stays silent and keeps the last result. Switch it off with
+`blackup update --auto-check off`.
+
 ### 2.2 Order: the hub first, then the clients one by one
 
 1. **Hub:** in your checkout, switch to the new tag and run the hub's setup
@@ -240,6 +246,7 @@ Example (a device whose own pools live under `~/sync`, with Syncthing from
 | `restore_dir` | `~/blackup-restore` | default target of `pool restore` without `--to`/`--in-place` |
 | `borg_path` | `borg` | the borg binary (backups, normally only on the hub) |
 | `ssh_path` | `ssh` | the ssh binary used for borg and for asking the hub |
+| `update_check` | `true` | look for a new release once a day; set it with `blackup update --auto-check on\|off` |
 
 ### 3.2 Timing knobs
 
@@ -368,7 +375,7 @@ per member, errors).
 | `cannot run syncthing: … (install Syncthing …)` | Syncthing is missing or not in the service's `PATH`: install it or set `syncthing_path` |
 | `syncthing v1.… is too old, need v2.x or newer` | install Syncthing ≥ 2.0 (Debian and Ubuntu packages are 1.x; use Syncthing's apt repository or its release binary with `syncthing_path`) |
 | `another blackup daemon is already running for this BLACKUP_HOME` | a second start; nothing to do. Under systemd and by hand at the same time: stop the hand-started one |
-| `…/config.json: json: unknown field "…"` | a typo in `config.json` ([section 3](#3-configuration)) |
+| `…/config.json: json: unknown field "…"` | a typo in `config.json` ([section 3](#3-configuration)), or an older version than the one that wrote it: before going back to a version before v0.6, run `blackup update --auto-check on`, or remove `update_check` from the file |
 | `default_pool_dir must be an absolute path` (or `restore_dir`) | use a full path, no `~` |
 | `syncthing GUI socket path … is too long` | the state folder path is too long for a Unix socket; use a shorter `BLACKUP_HOME` |
 

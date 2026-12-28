@@ -114,12 +114,22 @@ type VersionService interface {
 	RemoteServe(ctx context.Context, device string, req model.RemoteRequest, w io.Writer) error
 }
 
+// UpdateService looks for new releases (API level 4); it is implemented by
+// update.Checker.
+type UpdateService interface {
+	// UpdateInfo is the last result, UpdateCheck asks for a new one.
+	UpdateInfo(ctx context.Context) (model.UpdateView, error)
+	UpdateCheck(ctx context.Context) (model.UpdateView, error)
+	UpdateSettings(ctx context.Context, req model.UpdateSettingsRequest) (model.UpdateView, error)
+}
+
 // Full is everything the CLI (and later the GUI) can ask the daemon.
 type Full interface {
 	Service
 	BackupService
 	NotifyService
 	VersionService
+	UpdateService
 }
 
 // WatchService hands out watch subscriptions (Phase-4 spec §4.1); it is
@@ -135,6 +145,7 @@ type Services struct {
 	Backup   BackupService
 	Notify   NotifyService
 	Versions VersionService
+	Update   UpdateService
 	// Watch serves GET /v1/watch; nil answers not_found.
 	Watch WatchService
 	// OnChange, if set, is called after every successful POST, PUT or

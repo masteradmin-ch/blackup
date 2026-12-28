@@ -228,6 +228,21 @@ func (c *Client) SetDeviceAddresses(ctx context.Context, a []string) (out model.
 	return
 }
 
+func (c *Client) UpdateInfo(ctx context.Context) (out model.UpdateView, err error) {
+	err = c.call(ctx, http.MethodGet, "/v1/update", nil, &out)
+	return
+}
+
+func (c *Client) UpdateCheck(ctx context.Context) (out model.UpdateView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/update/check", nil, &out)
+	return
+}
+
+func (c *Client) UpdateSettings(ctx context.Context, req model.UpdateSettingsRequest) (out model.UpdateView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/update/settings", req, &out)
+	return
+}
+
 func (c *Client) GitSettings(ctx context.Context) (out model.GitSettingsView, err error) {
 	err = c.call(ctx, http.MethodGet, "/v1/device/git-settings", nil, &out)
 	return
