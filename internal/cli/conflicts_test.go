@@ -16,7 +16,7 @@ import (
 var t0 = time.Date(2026, 11, 3, 10, 30, 0, 0, time.Local)
 
 func citem(copy, cur string, curExists bool) model.ConflictItem {
-	return model.ConflictItem{Path: copy, CurrentPath: cur, Origin: "lap", Regular: true,
+	return model.ConflictItem{Path: copy, CurrentPath: cur, Origin: "misleading", InUseBy: "lap", Regular: true,
 		Copy:    model.ConflictSide{Exists: true, Size: 1500, MTime: t0},
 		Current: model.ConflictSide{Exists: curExists, Size: 2500, MTime: t0.Add(time.Hour)}}
 }
@@ -45,10 +45,13 @@ func TestConflictsListTable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d", code)
 	}
-	for _, want := range []string{"COPY", "ORIGIN", "MODIFIED", "SIZE", "CURRENT", "github/a.sync-conflict-1.txt", "lap", "1.5 kB", "2.5 kB", "missing"} {
+	for _, want := range []string{"COPY", "MODIFIED", "SIZE", "CURRENT", "github/a.sync-conflict-1.txt", "1.5 kB", "2.5 kB", "missing"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}
+	}
+	if strings.Contains(out, "misleading") {
+		t.Errorf("the list names the copy's origin: %q", out)
 	}
 }
 
@@ -70,7 +73,7 @@ func TestConflictsShowText(t *testing.T) {
 	if code != 0 || f.calls[len(f.calls)-1] != "ConflictDiff:a.sync-conflict-1.txt" {
 		t.Fatalf("code %d calls %v", code, f.calls)
 	}
-	for _, want := range []string{"Copy:", "Current:", "@@ -1,2 +1,2 @@\n", " same\n", "-old\n", "+new\\x1b[31m\n"} {
+	for _, want := range []string{"Copy:     a.sync-conflict-1.txt (1.5 kB, modified 2026-11-03 10:30)\n", "modified 2026-11-03 11:30, from lap)\n", "@@ -1,2 +1,2 @@\n", " same\n", "-old\n", "+new\\x1b[31m\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)
 		}

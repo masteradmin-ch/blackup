@@ -684,7 +684,17 @@ export interface ConflictSide {
 export interface ConflictItem {
   path: string; // the copy, relative, slash-separated
   current_path: string;
-  origin: string; // device name or short ID
+  /**
+   * Origin is misleading: it names the device in the copy's file name,
+   * which is the one whose version won and is in use, not the author of
+   * the copy. Kept for old clients only; show InUseBy instead.
+   */
+  origin: string;
+  /**
+   * InUseBy names the member that made the version in use. Empty when
+   * that is not certain, e.g. because the file changed since the conflict.
+   */
+  in_use_by?: string;
   copy: ConflictSide;
   current: ConflictSide;
   regular: boolean; // the copy is a regular file

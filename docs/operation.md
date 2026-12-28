@@ -439,10 +439,12 @@ logs each one once when it appears and once when it goes away.
 When two devices changed the same file before they synced, the newer version
 keeps the name and the older one stays next to it as
 `<name>.sync-conflict-<date>-<time>-<device>.<ext>`. blackup never deletes
-conflict copies.
+conflict copies. `<device>` is the device whose version kept the name, not the
+one the copy comes from. `show` names it next to the current file, as long as
+the file has not changed since.
 
 ```bash
-blackup pool conflicts <pool>                  # list them: copy, origin, size, current file
+blackup pool conflicts <pool>                  # list them: copy, time, size, current file
 blackup pool conflicts <pool> show <copy>      # both sides, and a diff for text files
 blackup pool conflicts <pool> resolve <copy>... --keep current|copy
 blackup pool conflicts <pool> resolve --all --keep current       # every copy

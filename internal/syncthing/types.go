@@ -167,6 +167,16 @@ type Event struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// FileInfo is what this device's Syncthing database records for one file.
+type FileInfo struct {
+	// ModifiedBy is the short ID of the device that made this version.
+	ModifiedBy string    `json:"modifiedBy"`
+	Modified   time.Time `json:"modified"`
+	Size       int64     `json:"size"`
+	Deleted    bool      `json:"deleted"`
+	Invalid    bool      `json:"invalid"`
+}
+
 // HTTPError is returned for non-2xx responses.
 type HTTPError struct {
 	Status int

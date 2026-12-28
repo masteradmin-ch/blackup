@@ -83,3 +83,15 @@ func TestExcluded(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberName(t *testing.T) {
+	members := map[string]string{"OAOFF5G-AAAAAAA": "laptop"}
+	if got, ok := MemberName("OAOFF5G", members); got != "laptop" || !ok {
+		t.Errorf("member: %q %v", got, ok)
+	}
+	for _, id := range []string{"QQQQQQQ", ""} {
+		if got, ok := MemberName(id, members); got != "" || ok {
+			t.Errorf("%q: %q %v, want no name", id, got, ok)
+		}
+	}
+}

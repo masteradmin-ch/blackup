@@ -15,8 +15,8 @@ var marker = regexp.MustCompile(`\.sync-conflict-\d{8}-\d{6}-([A-Z0-9]{7})`)
 
 // Conflict splits a slash-separated relative path of a conflict copy into the
 // path of the file it conflicts with (current) and the short ID of the device
-// that produced the copy. Only the base name is inspected; the directory part
-// is kept unchanged. For a copy of a copy, only the last marker is removed, so
+// whose version won and kept the name. Only the base name is inspected; the
+// directory part is kept unchanged. For a copy of a copy, only the last marker is removed, so
 // current is exactly one level up. ok is false for non-conflict names and for
 // a bare marker name (nothing left of the base name), and for a Syncthing temp file (a copy still in transit is not a copy yet).
 func Conflict(rel string) (current, shortID string, ok bool) {

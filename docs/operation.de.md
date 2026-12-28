@@ -461,10 +461,12 @@ verschwindet.
 Haben zwei Geräte dieselbe Datei geändert, bevor sie synchronisiert hatten,
 behält die neuere Version den Namen, und die ältere bleibt daneben als
 `<name>.sync-conflict-<date>-<time>-<device>.<ext>` erhalten. blackup löscht
-Konfliktkopien nie.
+Konfliktkopien nie. `<device>` ist das Gerät, dessen Version den Namen
+behalten hat, nicht das, von dem die Kopie stammt. `show` nennt es bei der
+aktuellen Datei, solange sich diese seither nicht geändert hat.
 
 ```bash
-blackup pool conflicts <pool>                  # auflisten: Kopie, Herkunft, Grösse, aktuelle Datei
+blackup pool conflicts <pool>                  # auflisten: Kopie, Zeit, Grösse, aktuelle Datei
 blackup pool conflicts <pool> show <copy>      # beide Seiten, bei Textdateien mit Diff
 blackup pool conflicts <pool> resolve <copy>... --keep current|copy
 blackup pool conflicts <pool> resolve --all --keep current       # jede Kopie

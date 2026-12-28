@@ -47,12 +47,18 @@ type ConflictSide struct {
 
 // ConflictItem describes one conflict copy and the file it conflicts with.
 type ConflictItem struct {
-	Path        string       `json:"path"` // the copy, relative, slash-separated
-	CurrentPath string       `json:"current_path"`
-	Origin      string       `json:"origin"` // device name or short ID
-	Copy        ConflictSide `json:"copy"`
-	Current     ConflictSide `json:"current"`
-	Regular     bool         `json:"regular"` // the copy is a regular file
+	Path        string `json:"path"` // the copy, relative, slash-separated
+	CurrentPath string `json:"current_path"`
+	// Origin is misleading: it names the device in the copy's file name,
+	// which is the one whose version won and is in use, not the author of
+	// the copy. Kept for old clients only; show InUseBy instead.
+	Origin string `json:"origin"`
+	// InUseBy names the member that made the version in use. Empty when
+	// that is not certain, e.g. because the file changed since the conflict.
+	InUseBy string       `json:"in_use_by,omitempty"`
+	Copy    ConflictSide `json:"copy"`
+	Current ConflictSide `json:"current"`
+	Regular bool         `json:"regular"` // the copy is a regular file
 }
 
 // ConflictsView lists conflict copies. Files is kept for older clients.

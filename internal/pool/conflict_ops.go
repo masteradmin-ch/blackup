@@ -4,11 +4,13 @@ import (
 	"context"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/conflict"
 	"github.com/masteradmin-ch/blackup/internal/history"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
+	"github.com/masteradmin-ch/blackup/internal/syncthing"
 )
 
 // conflictPool resolves ref to a pool this device is a member of (anything
@@ -65,11 +67,50 @@ func (m *Manager) Conflicts(ctx context.Context, ref string) (model.ConflictsVie
 	if files == nil {
 		files = []string{}
 	}
-	return model.ConflictsView{Files: files, Items: conflict.List(root, files, members)}, nil
+	items := conflict.List(root, files, members)
+	m.nameInUse(ctx, p.ID, items, members)
+	return model.ConflictsView{Files: files, Items: items}, nil
+}
+
+// inUseTimeout bounds all Syncthing lookups of one listing; what is not
+// answered by then stays without a name.
+const inUseTimeout = 2 * time.Second
+
+// nameInUse sets InUseBy of the items. Syncthing puts the short ID of the
+// device whose version won into the copy's name. That device made the version
+// in use only as long as nobody changed the file since, so Syncthing's own
+// record must still name the same device and describe the file on disk (else
+// there is an edit it has not scanned yet). In any doubt there is no name.
+func (m *Manager) nameInUse(ctx context.Context, poolID string, items []model.ConflictItem, members map[string]string) {
+	ctx, cancel := context.WithTimeout(ctx, inUseTimeout)
+	defer cancel()
+	known := map[string]syncthing.FileInfo{} // by current path; zero: not known
+	for i := range items {
+		it := &items[i]
+		if !it.Current.Exists {
+			continue
+		}
+		info, seen := known[it.CurrentPath]
+		if !seen {
+			var err error
+			info, _, err = m.d.API.LocalFile(ctx, DataFolderID(poolID), it.CurrentPath)
+			if err != nil {
+				m.d.Log.Debug("cannot tell who made the version in use", "pool", poolID, "err", err)
+				return // Syncthing is not answering: do not ask for every file
+			}
+			known[it.CurrentPath] = info
+		}
+		_, winner, ok := conflict.Parse(it.Path)
+		if !ok || info.ModifiedBy != winner || info.Deleted || info.Invalid ||
+			info.Size != it.Current.Size || !info.Modified.Equal(it.Current.MTime) {
+			continue
+		}
+		it.InUseBy, _ = conflict.MemberName(winner, members)
+	}
 }
 
 // ConflictDiff shows one conflict copy against its current file.
-func (m *Manager) ConflictDiff(_ context.Context, ref, path string) (model.ConflictDiffView, error) {
+func (m *Manager) ConflictDiff(ctx context.Context, ref, path string) (model.ConflictDiffView, error) {
 	p, members, err := m.conflictPool(ref)
 	if err != nil {
 		return model.ConflictDiffView{}, err
@@ -79,7 +120,14 @@ func (m *Manager) ConflictDiff(_ context.Context, ref, path string) (model.Confl
 		return model.ConflictDiffView{}, err
 	}
 	defer root.Close()
-	return conflict.Show(root, path, members)
+	view, err := conflict.Show(root, path, members)
+	if err != nil {
+		return model.ConflictDiffView{}, err
+	}
+	items := []model.ConflictItem{view.Item}
+	m.nameInUse(ctx, p.ID, items, members)
+	view.Item = items[0]
+	return view, nil
 }
 
 // resolveLock returns the lock that serializes the conflict resolves of one
@@ -101,8 +149,7 @@ func (m *Manager) resolveLock(poolID string) *sync.Mutex {
 
 // ResolveConflicts resolves conflict copies of the pool (see conflict.Resolve)
 // and records every resolved copy in the pool's local history (action
-// "resolved", Device this device, Note "keep current; copy from <origin>" or
-// "take copy; copy from <origin>" with the origin's name or short ID). The
+// "resolved", Device this device, Note "keep current" or "take copy"). The
 // history stays local and unsynced. If at least one copy was resolved,
 // OnConflictsChanged is called once. Resolves of one pool run one after the
 // other.
@@ -135,7 +182,7 @@ func (m *Manager) ResolveConflicts(_ context.Context, ref string, req model.Reso
 			continue
 		}
 		entries = append(entries, history.Entry{At: m.d.Now().UTC(), Action: history.ActionResolved, Path: it.CurrentPath,
-			Device: m.d.Self, Origin: history.OriginLocal, Note: note + "; copy from " + it.Origin})
+			Device: m.d.Self, Origin: history.OriginLocal, Note: note})
 	}
 	if len(entries) > 0 {
 		m.mu.Lock()
