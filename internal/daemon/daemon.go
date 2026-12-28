@@ -24,6 +24,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/remote"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
+	"github.com/masteradmin-ch/blackup/internal/update"
 	"github.com/masteradmin-ch/blackup/internal/version"
 	"github.com/masteradmin-ch/blackup/internal/versions"
 	"github.com/masteradmin-ch/blackup/internal/watch"
@@ -269,6 +270,13 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	if bk != nil {
 		wd.Backup = func(ctx context.Context) ([]model.BackupStatusView, error) { return bk.BackupStatus(ctx, "") }
 	}
+	up := update.NewChecker(update.CheckerDeps{
+		Current: version.Version, File: paths.UpdateFile(), Source: update.DefaultSource(os.Getenv),
+		Enabled: mgr.UpdateCheckOn, SetEnabled: mgr.SetUpdateCheck, OnChange: func() { wh.Trigger() },
+		Log: log.With("component", "update"),
+	})
+	svcs.Update = up
+	wd.Update = func() model.UpdateView { v, _ := up.UpdateInfo(ctx); return v }
 	wh = watch.New(watchSource(wd), watch.Options{Log: log.With("component", "watch")})
 	if nt != nil {
 		nt.Center().SetOnChange(wh.Trigger)
@@ -292,6 +300,7 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	defer stopWatch()
 	watchers.Go(func() { conflicts.Run(watchCtx) })
 	watchers.Go(func() { wh.Run(watchCtx) })
+	watchers.Go(func() { up.Run(watchCtx) })
 	if bk != nil {
 		watchers.Go(func() { bk.Loop(bkCtx, cfg.BackupTick()) })
 	}

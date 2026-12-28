@@ -219,3 +219,28 @@ func TestWatchSourceConflictsBeforeFirstWalk(t *testing.T) {
 		t.Fatalf("pending %v, then %v", a.Summary.ConflictsPending, b.Summary.ConflictsPending)
 	}
 }
+
+func TestWatchStatusTopicFollowsNewVersion(t *testing.T) {
+	var u model.UpdateView
+	src := watchSource(watchDeps{Status: statusWith(), Conflicts: func() (map[string]model.ConflictCount, bool) { return nil, true }, Alarms: noAlarms,
+		Update: func() model.UpdateView { return u }})
+	print := func() string {
+		s, err := src(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Fingerprints[model.TopicStatus]
+	}
+	none := print()
+	at := time.Now()
+	u = model.UpdateView{Latest: "v0.6.0", CheckedAt: &at}
+	if print() != none {
+		t.Fatal("a check without a new version is no change")
+	}
+	u.Available = true
+	first := print()
+	u.Latest = "v0.6.1"
+	if first == none || print() == first {
+		t.Fatal("a new version is not in the status fingerprint")
+	}
+}

@@ -102,7 +102,7 @@ func (a *App) Run(args []string) int {
 		fmt.Fprintln(a.Stderr, "blackup daemon is still starting, try again in a moment")
 		return 1
 	}
-	fmt.Fprintln(a.Stderr, "error:", err)
+	fmt.Fprintln(a.Stderr, "error:", escapeError(err.Error()))
 	var ue usageError
 	if errors.As(err, &ue) {
 		return 2
@@ -127,7 +127,7 @@ func (a *App) root() *cobra.Command {
 	root.SetVersionTemplate(version.String() + "\n")
 	root.PersistentFlags().BoolVar(&a.json, "json", false, "print machine readable JSON")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
-	root.AddCommand(a.versionCmd(), a.statusCmd(), a.daemonCmd(), a.deviceCmd(), a.poolCmd(), a.statsCmd(), a.backupCmd(), a.notifyCmd(), a.remoteServeCmd())
+	root.AddCommand(a.versionCmd(), a.statusCmd(), a.daemonCmd(), a.deviceCmd(), a.poolCmd(), a.statsCmd(), a.backupCmd(), a.notifyCmd(), a.updateCmd(), a.remoteServeCmd())
 	return root
 }
 
@@ -195,8 +195,13 @@ func (a *App) statusCmd() *cobra.Command {
 			if nerr == nil && nv.HubError != "" { // F16: the hub's part is a note
 				model.AddNote(cmd.Context(), "alarms of the hub not shown: "+nv.HubError)
 			}
+			uv, uerr := s.UpdateInfo(cmd.Context())
 			return a.out(sv, func(w io.Writer) {
 				printStatus(w, sv)
+				if uerr == nil && uv.Enabled && uv.Available {
+					fmt.Fprintln(w)
+					printUpdateNotice(w, uv)
+				}
 				if nerr == nil && len(nv.Alarms) > 0 {
 					fmt.Fprintln(w, "\nAlarms:")
 					printAlarms(w, nv.Alarms)

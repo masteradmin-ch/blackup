@@ -32,6 +32,9 @@ func (p Paths) HistoryDir() string { return filepath.Join(p.StateDir(), "history
 // StatsFile holds the local transfer statistics.
 func (p Paths) StatsFile() string { return filepath.Join(p.StateDir(), "stats.json") }
 
+// UpdateFile holds the result of the last look for a new release.
+func (p Paths) UpdateFile() string { return filepath.Join(p.StateDir(), "update.json") }
+
 // ResolvePaths uses BLACKUP_HOME if set (everything below it), else XDG directories.
 func ResolvePaths() (Paths, error) {
 	if base := os.Getenv("BLACKUP_HOME"); base != "" {

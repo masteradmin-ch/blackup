@@ -143,6 +143,7 @@ the shell history: `blackup pool join - --path ~/projects`.
 | `blackup pool events <pool>` | the pool ledger, readable (never the secret) |
 | `blackup device name [<name>]` | show/set the device name |
 | `blackup device addresses [set <addr>...\|clear]` | fixed addresses of this device (e.g. for a hub) |
+| `blackup update --check \| --auto-check on\|off` | look for a new version, or switch the daily check |
 | `blackup device git-settings [--apply]` | show or set the Git settings that synced repositories need |
 | `blackup pool versions <pool> <path>` | earlier versions of a file / states of a folder (also deleted ones) |
 | `blackup pool restore <pool> <path>... (--at <time>\|--version <id>) [--to <folder>\|--in-place]` | bring back an earlier state (default: new folder under `~/blackup-restore`) |

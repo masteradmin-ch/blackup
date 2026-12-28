@@ -164,6 +164,12 @@ Mit `make install`: pullen, `make install` erneut ausführen und danach
 `systemctl --user restart blackup`. Pool-Ordner, Einstellungen und Zustand
 berührt ein Update nie.
 
+blackup sucht einmal am Tag (und mit `blackup update --check`) nach einem neuen
+Release und sagt es in `blackup status`. Es fragt die öffentliche API von GitHub
+ohne Anmeldung und schickt nichts über dieses Gerät; GitHub sieht dessen
+IP-Adresse, wie bei jeder Anfrage. Ohne Verbindung bleibt es still und behält das
+letzte Ergebnis. Abschalten mit `blackup update --auto-check off`.
+
 ### 2.2 Reihenfolge: zuerst der Hub, dann die Clients einzeln
 
 1. **Hub:** im Checkout auf das neue Tag wechseln und die Einrichtung des
@@ -251,6 +257,7 @@ Syncthing aus `~/.local/bin`):
 | `restore_dir` | `~/blackup-restore` | Standardziel von `pool restore` ohne `--to`/`--in-place` |
 | `borg_path` | `borg` | das borg-Binary (Sicherungen, normalerweise nur auf dem Hub) |
 | `ssh_path` | `ssh` | das ssh-Binary für borg und für Anfragen an den Hub |
+| `update_check` | `true` | einmal am Tag nach einem neuen Release suchen; setzen mit `blackup update --auto-check on\|off` |
 
 ### 3.2 Takt-Einstellungen (für Tests)
 
@@ -385,7 +392,7 @@ Mitglied, Fehler).
 | `cannot run syncthing: … (install Syncthing …)` | Syncthing fehlt oder liegt nicht im `PATH` des Dienstes: installieren oder `syncthing_path` setzen |
 | `syncthing v1.… is too old, need v2.x or newer` | Syncthing ≥ 2.0 installieren (die Pakete von Debian und Ubuntu sind 1.x; das apt-Repository von Syncthing oder dessen Release-Binary mit `syncthing_path` verwenden) |
 | `another blackup daemon is already running for this BLACKUP_HOME` | ein zweiter Start; nichts zu tun. Läuft er unter systemd und zugleich von Hand: den von Hand gestarteten stoppen |
-| `…/config.json: json: unknown field "…"` | ein Tippfehler in `config.json` ([Abschnitt 3](#3-konfiguration)) |
+| `…/config.json: json: unknown field "…"` | ein Tippfehler in `config.json` ([Abschnitt 3](#3-konfiguration)), oder eine ältere Version als die, die sie geschrieben hat: vor der Rückkehr zu einer Version vor v0.6 `blackup update --auto-check on` ausführen oder `update_check` aus der Datei entfernen |
 | `default_pool_dir must be an absolute path` (oder `restore_dir`) | einen vollen Pfad angeben, kein `~` |
 | `syncthing GUI socket path … is too long` | der Pfad des Zustandsordners ist zu lang für einen Unix-Socket; ein kürzeres `BLACKUP_HOME` verwenden |
 

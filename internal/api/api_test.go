@@ -376,6 +376,45 @@ func TestRejectsUnknownJSONFields(t *testing.T) {
 	}
 }
 
+type fakeUpdate struct{ enabled bool }
+
+func (f *fakeUpdate) UpdateInfo(context.Context) (model.UpdateView, error) {
+	return model.UpdateView{Enabled: f.enabled, Current: "v0.5.2"}, nil
+}
+func (f *fakeUpdate) UpdateCheck(context.Context) (model.UpdateView, error) {
+	return model.UpdateView{Latest: "v0.6.0", Available: true}, nil
+}
+func (f *fakeUpdate) UpdateSettings(_ context.Context, r model.UpdateSettingsRequest) (model.UpdateView, error) {
+	f.enabled = r.Enabled
+	return model.UpdateView{Enabled: r.Enabled}, nil
+}
+
+func TestUpdateRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeUpdate{}
+	srv := httptest.NewServer(NewServer(Services{Pool: &fakeService{}, Update: f}, slog.New(slog.DiscardHandler)).Handler())
+	defer srv.Close()
+	c := &Client{hc: &http.Client{Transport: toServer(srv.Listener.Addr().String())}}
+	if v, err := c.UpdateSettings(ctx, model.UpdateSettingsRequest{Enabled: true}); err != nil || !v.Enabled || !f.enabled {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if v, err := c.UpdateInfo(ctx); err != nil || !v.Enabled || v.Current != "v0.5.2" || v.CheckedAt != nil {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if v, err := c.UpdateCheck(ctx); err != nil || !v.Available || v.Latest != "v0.6.0" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if _, err := startServer(t, &fakeService{}).UpdateInfo(ctx); model.KindOf(err) == "" || err == nil {
+		t.Fatalf("without the part: %v", err)
+	}
+}
+
+func toServer(addr string) *http.Transport {
+	return &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	}}
+}
+
 func TestGitSettingsRoundTrip(t *testing.T) {
 	f := &fakeService{}
 	c := startServer(t, f)

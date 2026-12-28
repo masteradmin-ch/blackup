@@ -20,6 +20,7 @@ import (
 
 type fake struct {
 	git            model.GitSettingsView
+	update         model.UpdateView
 	calls          []string
 	err            error
 	resolveFailAt  int // the n-th ResolveConflicts call (1-based) fails
@@ -68,6 +69,16 @@ func (f *fake) Status(context.Context) (model.StatusView, error) {
 	return model.StatusView{Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
 		Syncthing: model.SyncthingView{Running: true, PID: 42, Version: "v2.1.3"},
 		Pools:     pools}, f.rec("Status")
+}
+func (f *fake) UpdateInfo(context.Context) (model.UpdateView, error) {
+	return f.update, f.rec("UpdateInfo")
+}
+func (f *fake) UpdateCheck(context.Context) (model.UpdateView, error) {
+	return f.update, f.rec("UpdateCheck")
+}
+func (f *fake) UpdateSettings(_ context.Context, r model.UpdateSettingsRequest) (model.UpdateView, error) {
+	f.update.Enabled = r.Enabled
+	return f.update, f.rec(fmt.Sprintf("UpdateSettings:%v", r.Enabled))
 }
 func (f *fake) ListPools(ctx context.Context) ([]model.PoolSummary, error) {
 	s, _ := f.Status(ctx)

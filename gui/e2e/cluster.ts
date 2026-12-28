@@ -29,6 +29,7 @@ export function buildConfigs(nodes: E2ENode[]): Record<string, unknown>[] {
     disable_local_discovery: true,
     disable_relays: true,
     disable_nat: true,
+    update_check: false, // tests must not ask GitHub
     peer_addresses: Object.fromEntries(
       nodes.filter((o) => o !== n).map((o) => [o.id, [`tcp://127.0.0.1:${o.port}`]]),
     ),

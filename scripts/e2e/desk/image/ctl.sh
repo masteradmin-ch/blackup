@@ -13,7 +13,7 @@ case "${1:?command}" in
     [ "$role" = hub ] && extra=', "borg_path": "/usr/local/bin/borg"'
     cat >"$CFG" <<JSON
 {"device_name": "desk-$role", "listen_addresses": ["tcp://:22000"],
- "disable_global_discovery": true, "disable_relays": true, "disable_nat": true,
+ "disable_global_discovery": true, "disable_relays": true, "disable_nat": true, "update_check": false,
  "default_pool_dir": "/home/bk/pools", "restore_dir": "/home/bk/restore",
  "reconcile_interval_s": 2, "reconnect_interval_s": 2, "fs_watcher_delay_s": 1,
  "backup_tick_s": 5, "notify_tick_s": 5$extra}
