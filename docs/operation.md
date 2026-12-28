@@ -31,7 +31,7 @@ scripts/install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--
 | Option | Effect |
 |---|---|
 | (none) | latest release, daemon and GUI |
-| `--version v0.5.2` | a specific release tag |
+| `--version v0.6.0` | a specific release tag |
 | `--no-gui` | daemon only (headless client) |
 | `--no-service` | do not touch the systemd unit and do not restart the daemon |
 | `--from DIR` | take the release files from `DIR` instead of downloading them (offline, see 1.4) |
@@ -104,7 +104,7 @@ Or do its steps by hand (daemon only):
 
 ```bash
 mkdir -p ~/blackup-release && cd ~/blackup-release
-gh release download v0.5.2 -R masteradmin-ch/blackup
+gh release download v0.6.0 -R masteradmin-ch/blackup
 sha256sum -c SHA256SUMS                              # every line must say OK
 install -Dm755 blackup-linux-amd64 ~/.local/bin/blackup
 mkdir -p ~/.config/systemd/user
@@ -192,7 +192,7 @@ Without a connection it stays silent and keeps the last result. Switch it off wi
    checked-out tree (needs Go), so the tag must be checked out:
 
    ```bash
-   git fetch --tags && git checkout v0.5.2
+   git fetch --tags && git checkout v0.6.0
    scripts/hub/setup.sh <service-user>@<hub> [--jump <host>]
    git checkout main
    ```
