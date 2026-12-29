@@ -50,23 +50,18 @@ func (m *Manager) peerSync(ctx context.Context, p store.Pool, st ledger.PoolStat
 }
 
 // memberViews lists the pool's members with what this device knows about
-// their sync state; sync is peerSync's result. This device's own entry keeps
-// the sync fields empty (spec §4.2). LastSynced comes from the statistics
-// sampled in the Tick (spec §5a.3) of pool id.
-func (m *Manager) memberViews(ctx context.Context, id string, st ledger.PoolState, conns map[string]syncthing.Connection, sync map[string]*syncthing.Completion) []model.MemberView {
-	stats, err := m.queryDeviceStats(ctx)
-	if err != nil {
-		m.d.Log.Debug("cannot query device statistics", "err", err)
-		if syncthing.IsNotReady(err) {
-			stats = m.deviceStats
-		}
-	}
+// their sync state; stats is lastStats' answer, sync peerSync's
+// result. This device's own entry keeps the sync fields empty (spec §4.2).
+// LastSynced comes from the statistics sampled in the Tick (spec §5a.3) of
+// pool id.
+func (m *Manager) memberViews(id string, st ledger.PoolState, conns map[string]syncthing.Connection, stats map[string]syncthing.DeviceStat, sync map[string]*syncthing.Completion) []model.MemberView {
 	out := []model.MemberView{}
 	for _, mem := range st.SortedMembers() {
 		mv := model.MemberView{Device: mem.Device, Name: mem.Name, Self: mem.Device == m.d.Self, Addresses: []string{}}
 		if !mv.Self {
 			mv.Online = conns[mem.Device].Connected
-			mv.LastSeen = seenAt(stats[mem.Device].LastSeen)
+			stat, asked := stats[mem.Device]
+			mv.LastSeen = seenAt(stat.LastSeen)
 			mv.Addresses = slices.Clone(orEmpty(st.Addresses[mem.Device]))
 			if c := sync[mem.Device]; c != nil {
 				pct := c.Completion
@@ -78,6 +73,7 @@ func (m *Manager) memberViews(ctx context.Context, id string, st ledger.PoolStat
 					mv.LastSeen = &at
 				}
 			}
+			mv.NeverSeen = asked && mv.LastSeen == nil && mv.LastSynced == nil && !mv.Online
 		}
 		out = append(out, mv)
 	}
@@ -95,6 +91,17 @@ func (m *Manager) queryDeviceStats(ctx context.Context) (map[string]syncthing.De
 		m.deviceStats = stats
 	}
 	return stats, err
+}
+
+// lastStats is queryDeviceStats for a display: when Syncthing does not
+// answer, it is the last answer. The caller holds m.mu.
+func (m *Manager) lastStats(ctx context.Context) map[string]syncthing.DeviceStat {
+	stats, err := m.queryDeviceStats(ctx)
+	if err != nil {
+		m.d.Log.Debug("cannot query device statistics", "err", err)
+		return m.deviceStats
+	}
+	return stats
 }
 
 // seenAt turns Syncthing's lastSeen into a pointer, nil for "never".

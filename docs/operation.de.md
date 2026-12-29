@@ -221,7 +221,7 @@ Runde machst. So sieht ein Versionsunterschied aus:
 | Situation | Was du siehst |
 |---|---|
 | ein Client ist neuer als der Hub | Funktionen, die der alte Hub nicht kennt, antworten "the hub runs an older blackup without this feature; update blackup on the hub" (Code `hub_unsupported`), zum Beispiel beim Ändern der Backup-Einstellungen des Hubs von einem Client aus |
-| die GUI ist neuer als der Daemon auf demselben Gerät | die GUI meldet "The daemon is too old for this GUI"; `install.sh` aktualisiert beide zusammen, das passiert also nur nach einem unvollständigen Update |
+| die GUI ist neuer als der Daemon auf demselben Gerät | die GUI meldet "blackup ist älter als dieses Fenster"; `install.sh` aktualisiert beide zusammen, das passiert also nur nach einem unvollständigen Update |
 
 ### 2.3 Von v0.3 auf v0.4
 
@@ -353,7 +353,7 @@ zuerst den alten stoppen:
 pkill -u "$(id -u)" -f "^$HOME/.local/bin/blackup daemon"
 ```
 
-Die GUI kann ihn ebenfalls starten ("Start daemon"); sie schreibt in dasselbe
+Die GUI kann ihn ebenfalls starten ("blackup starten"); sie schreibt in dasselbe
 `~/.local/state/blackup/daemon.log`.
 
 **Start bei der Anmeldung.** Jeder Hook, der einmal pro Sitzung läuft,
@@ -560,7 +560,7 @@ blackup setzt sie nie von sich aus.
 
 ### 5.7 GUI
 
-Tray-Symbol unter GNOME, "The daemon is too old", ein AppImage, das nicht
+Tray-Symbol unter GNOME, "blackup ist älter als dieses Fenster", ein AppImage, das nicht
 startet: [gui.de.md, Fehlersuche](gui.de.md#fehlersuche). Ein graues
 Tray-Symbol, obwohl der Daemon läuft, heisst: Die GUI sucht den Socket
 anderswo ([3.3](#33-umgebungsvariablen)).

@@ -95,6 +95,26 @@ func mustStatus(t *testing.T, c *api.Client) model.StatusView {
 	return sv
 }
 
+// A pause ran out while the daemon was off, and the daemon dies before it has
+// written the exclusions: the next start must still find the pause, or
+// Syncthing's first scan goes by the old list.
+func TestRunEndedPauseIsKeptUntilSyncthingStarts(t *testing.T) {
+	bin := buildFakeSyncthingServer(t)
+	t.Setenv("FAKE_DEVICE_ID", "SAME-ID")
+	paths := runTestPaths(t, bin)
+	const ended = `{"since":"2026-12-28T12:00:00Z","until":"2026-12-28T13:00:00Z"}`
+	writePause(t, paths, ended)
+	if err := os.WriteFile(paths.StateFile, []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), paths, quiet()); err == nil {
+		t.Fatal("started with a broken state file")
+	}
+	if b, err := os.ReadFile(paths.PauseFile()); err != nil || string(b) != ended {
+		t.Fatalf("%q %v", b, err)
+	}
+}
+
 func TestRunStartsPausedAndResumes(t *testing.T) {
 	bin := buildFakeSyncthingServer(t)
 	t.Setenv("FAKE_DEVICE_ID", "SAME-ID")

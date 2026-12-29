@@ -1,74 +1,69 @@
 <script lang="ts">
-  import { route, href } from './lib/router.svelte';
-  import { t } from './lib/i18n/index.svelte';
+  import { route } from './lib/router.svelte';
   import DaemonBanner from './views/parts/DaemonBanner.svelte';
   import NotesBar from './views/parts/NotesBar.svelte';
+  import Sidebar from './views/parts/Sidebar.svelte';
   import Overview from './views/Overview.svelte';
+  import AddPool from './views/AddPool.svelte';
   import PoolDetail from './views/PoolDetail.svelte';
-  import CreatePool from './views/CreatePool.svelte';
-  import JoinPool from './views/JoinPool.svelte';
   import Invite from './views/Invite.svelte';
-  import PoolSettings from './views/PoolSettings.svelte';
-  import Versions from './views/Versions.svelte';
-  import PoolActivity from './views/PoolActivity.svelte';
-  import Traffic from './views/Traffic.svelte';
-  import Backup from './views/Backup.svelte';
+  import HubBackup from './views/HubBackup.svelte';
   import Notifications from './views/Notifications.svelte';
-  import Device from './views/Device.svelte';
-  import GuiSettings from './views/GuiSettings.svelte';
-  import { summary } from './lib/stores/connection.svelte';
+  import Settings from './views/Settings.svelte';
   import NotFound from './views/NotFound.svelte';
+
+  let main: HTMLElement;
+  let first = true;
+
+  // A new page starts at its top, and the next Tab leads into it. Not when the
+  // focus is still on something in the page, for example on one of its tabs.
+  $effect(() => {
+    void route.current;
+    if (first) {
+      first = false;
+      return;
+    }
+    const at = document.activeElement;
+    if (at !== main && main.contains(at)) return;
+    main.focus({ preventScroll: true });
+    document.documentElement.scrollTop = 0;
+  });
 </script>
 
-<header>
-  <nav>
-    <a href={href('/')} data-testid="nav-overview">{t('nav.overview')}</a>
-    <a href={href('/create')} data-testid="nav-create">{t('nav.create')}</a>
-    <a href={href('/join')} data-testid="nav-join">{t('nav.join')}</a>
-    <a href={href('/traffic')} data-testid="nav-traffic">{t('nav.traffic')}</a>
-    <a href={href('/backup')} data-testid="nav-backup">{t('nav.backup')}</a>
-    <a href={href('/notifications')} data-testid="nav-notifications">{t('nav.notifications')}{#if (summary.value?.alarms_unacked ?? 0) > 0} <span class="badge" data-testid="nav-notifications-badge">{summary.value?.alarms_unacked}</span>{/if}</a>
-    <a href={href('/device')} data-testid="nav-device">{t('nav.device')}</a>
-    <a href={href('/settings')} data-testid="nav-settings">{t('nav.settings')}</a>
-  </nav>
-</header>
-<DaemonBanner />
-<NotesBar />
-<main>
-  {#if route.current.name === 'overview'}
-    <Overview />
-  {:else if route.current.name === 'pool'}
-    {#key route.current.ref}<PoolDetail ref={route.current.ref} />{/key}
-  {:else if route.current.name === 'create'}
-    <CreatePool />
-  {:else if route.current.name === 'join'}
-    <JoinPool />
-  {:else if route.current.name === 'invite'}
-    {#key route.current.ref}<Invite ref={route.current.ref} />{/key}
-  {:else if route.current.name === 'pool-settings'}
-    {#key route.current.ref}<PoolSettings id={route.current.ref} />{/key}
-  {:else if route.current.name === 'pool-activity'}
-    {#key route.current.ref}<PoolActivity id={route.current.ref} />{/key}
-  {:else if route.current.name === 'pool-versions'}
-    {#key route.current.ref}<Versions id={route.current.ref} />{/key}
-  {:else if route.current.name === 'traffic'}
-    <Traffic />
-  {:else if route.current.name === 'backup'}
-    <Backup />
-  {:else if route.current.name === 'notifications'}
-    <Notifications />
-  {:else if route.current.name === 'device'}
-    <Device />
-  {:else if route.current.name === 'settings'}
-    <GuiSettings />
-  {:else}
-    <NotFound />
-  {/if}
-</main>
+<div class="app">
+  <Sidebar />
+  <div class="content">
+    {#if route.current.name !== 'overview'}<DaemonBanner />{/if}
+    <NotesBar />
+    <main bind:this={main} tabindex="-1">
+      {#if route.current.name === 'overview'}
+        <Overview />
+      {:else if route.current.name === 'add'}
+        <AddPool way={route.current.way} />
+      {:else if route.current.name === 'pool'}
+        {@const { ref, tab, part } = route.current}
+        <!-- one page for all tabs: the focus stays on them -->
+        {#key ref}<PoolDetail {ref} {tab} {part} />{/key}
+      {:else if route.current.name === 'invite'}
+        {#key route.current.ref}<Invite ref={route.current.ref} />{/key}
+      {:else if route.current.name === 'hub'}
+        <HubBackup />
+      {:else if route.current.name === 'messages'}
+        <!-- one page for all tabs: what is typed under "Where messages go" stays -->
+        <Notifications tab={route.current.tab} />
+      {:else if route.current.name === 'settings'}
+        <Settings section={route.current.section} />
+      {:else}
+        <NotFound />
+      {/if}
+    </main>
+  </div>
+</div>
 
 <style>
-  header { border-bottom: 1px solid var(--line); padding: 0.5rem 1rem; }
-  nav { display: flex; gap: 1rem; }
-  .badge { background: var(--problem); color: #fff; border-radius: 999px; padding: 0 0.4em; font-size: 0.8em; }
-  main { padding: 1rem; max-width: 60rem; }
+  .app { display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: start; }
+  .content { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 992px; margin: 0 auto; padding: 28px clamp(16px, 3.5vw, 36px); }
+  main { min-width: 0; }
+  /* it only takes the focus so that Tab goes on from here */
+  main:focus { outline: none; }
 </style>

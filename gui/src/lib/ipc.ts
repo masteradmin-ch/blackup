@@ -5,9 +5,10 @@ import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import type { WatchEvent } from './gen/model';
+import type { PauseChoice } from './pause';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
-export type TrayState = 'ok' | 'syncing' | 'problem' | 'down';
+export type TrayState = 'ok' | 'syncing' | 'problem' | 'down' | 'paused';
 /**
  * Why the watch stream is down (Rust watch::DownReason, same order; the Rust
  * test down_reasons_match_the_ui_list reads this line). The banner translates it.
@@ -19,15 +20,23 @@ export type WatchMsg =
   | { type: 'event'; event: WatchEvent }
   // reason: the shell's technical detail (English); only code is shown
   | { type: 'down'; code: DownReason; reason: string };
-export type TrayEvent = { kind: 'open' } | { kind: 'pool'; id: string } | { kind: 'start-daemon' };
+export type TrayEvent = { kind: 'open' } | { kind: 'pool'; id: string } | { kind: 'start-daemon' }
+  | { kind: 'pause'; choice: PauseChoice } | { kind: 'resume' };
 
-export interface TrayTexts { open: string; pools: string; start_daemon: string; quit: string }
+export interface TrayTexts {
+  open: string; pools: string; start_daemon: string; quit: string;
+  pause: string; pause_hour: string; pause_morning: string; pause_open: string; resume: string;
+}
+export type Theme = 'system' | 'light' | 'dark';
+export type DeviceIcon = 'laptop' | 'desktop' | 'server';
 export interface GuiSettings {
   blackup_path: string;
   autostart: boolean;
   notify_alarms: boolean;
   notify_conflicts: boolean;
   language: string; // 'system' or a language code
+  theme: Theme;
+  device_icons: Record<string, DeviceIcon>; // by device ID, only what the user picked
 }
 export interface GuiState { notified_alarms: string[]; notified_conflicts: string[]; notified_update?: string }
 /** One line of `blackup update --json`. "done" or "failed" is always the last. */
@@ -40,7 +49,8 @@ export interface ApiResponse { status: number; body: unknown; notes: string[] }
 export interface Ipc {
   api(method: Method, path: string, body?: unknown): Promise<ApiResponse>;
   watch(onMsg: (m: WatchMsg) => void): Promise<void>;
-  setTray(state: TrayState, tooltip: string, texts: TrayTexts, pools: { id: string; label: string }[]): Promise<void>;
+  /** canPause: the menu has "Pause" or, while paused, "Resume". */
+  setTray(state: TrayState, tooltip: string, texts: TrayTexts, pools: { id: string; label: string }[], canPause: boolean): Promise<void>;
   notify(title: string, body: string): Promise<void>;
   startDaemon(): Promise<'systemd' | 'spawn'>;
   /** False if an update runs already; the steps come through onUpdate. */
@@ -52,6 +62,8 @@ export interface Ipc {
   getState(): Promise<GuiState>;
   setState(s: GuiState): Promise<void>;
   appInfo(): Promise<AppInfo>;
+  /** Of this device itself, not of a mouse. */
+  hasBattery(): Promise<boolean>;
   pickFolder(): Promise<string | null>;
   writeClipboard(text: string): Promise<void>;
   readClipboard(): Promise<string>;
@@ -65,7 +77,7 @@ const real: Ipc = {
     ch.onmessage = onMsg;
     await invoke('watch_subscribe', { onEvent: ch });
   },
-  setTray: (state, tooltip, texts, pools) => invoke('set_tray', { state, tooltip, texts, pools }),
+  setTray: (state, tooltip, texts, pools, canPause) => invoke('set_tray', { state, tooltip, texts, pools, canPause }),
   notify: (title, body) => invoke('notify', { title, body }),
   startDaemon: () => invoke<'systemd' | 'spawn'>('start_daemon'),
   runUpdate: () => invoke<boolean>('run_update'),
@@ -76,6 +88,7 @@ const real: Ipc = {
   getState: () => invoke<GuiState>('get_state'),
   setState: (s) => invoke('set_state', { s }),
   appInfo: () => invoke<AppInfo>('app_info'),
+  hasBattery: () => invoke<boolean>('has_battery'),
   pickFolder: async () => {
     const picked = await open({ directory: true, multiple: false });
     return typeof picked === 'string' ? picked : null;
@@ -87,6 +100,8 @@ const real: Ipc = {
       listen('tray://open', () => cb({ kind: 'open' })),
       listen<string>('tray://pool', (e) => cb({ kind: 'pool', id: e.payload })),
       listen('tray://start-daemon', () => cb({ kind: 'start-daemon' })),
+      listen<PauseChoice>('tray://pause', (e) => cb({ kind: 'pause', choice: e.payload })),
+      listen('tray://resume', () => cb({ kind: 'resume' })),
     ]);
     return () => offs.forEach((off) => off());
   },

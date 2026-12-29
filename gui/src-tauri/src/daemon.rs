@@ -1,4 +1,4 @@
-//! "Start daemon" (spec 5.1): the systemd user unit where there is one,
+//! "Start blackup" (spec 5.1): the systemd user unit where there is one,
 //! else `blackup daemon` detached in its own session. Where a systemd user
 //! manager answers, that daemon runs in a transient scope of its own, so
 //! quitting the GUI or stopping the GUI's own unit (KDE starts autostart

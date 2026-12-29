@@ -15,6 +15,7 @@
     "allow-get-state",
     "allow-set-state",
     "allow-app-info",
+    "allow-has-battery",
     "allow-run-update",
     "allow-restart-window",
     "dialog:allow-open",

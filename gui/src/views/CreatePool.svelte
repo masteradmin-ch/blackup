@@ -9,6 +9,8 @@
   import Button from '../lib/ui/Button.svelte';
   import ErrorText from './parts/ErrorText.svelte';
 
+  let { labelledby }: { labelledby?: string } = $props();
+
   let name = $state('');
   let folder = $state('');
   let busy = $state(false);
@@ -37,12 +39,11 @@
   }
 </script>
 
-<h1>{t('create.title')}</h1>
-<form onsubmit={submit} novalidate>
-  <ErrorText error={errors.form ?? null} />
+<form aria-labelledby={labelledby} onsubmit={submit} novalidate>
   <Field id="create-name" label={t('create.name')} bind:value={name} error={errors.name} testid="create-name" />
   <Field id="create-folder" label={t('create.folder')} bind:value={folder} error={errors.folder} hint={t('create.hint')} mono testid="create-folder">
     <Button variant="secondary" onclick={choose} testid="create-choose">{t('common.choose')}</Button>
   </Field>
   <Button type="submit" {busy} disabled={!canAct()} testid="create-submit">{t('create.submit')}</Button>
+  <ErrorText error={errors.form ?? null} reveal />
 </form>

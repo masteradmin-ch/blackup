@@ -56,35 +56,36 @@ def _tray_has(d, label_re):
 
 def test_01_start_window_and_tray(cluster):
     d = cluster.gui
-    t = gui.wait_tray(d, "Everything in sync", 60)
+    t = gui.wait_tray(d, "Everything is fine", 60)
     labels = [i["label"] for i in t["items"]]
     assert "Open blackup" in labels and "Quit" in labels, labels
     gui.open_window(d)
-    gui.wait_text(d, r"No pools yet\. Create one or join with an invite code\.")
+    gui.wait_heading(d, r"No pools yet\.")
+    gui.wait_text(d, r"Create one or join with a code\.")
 
 
 def test_02_daemon_stopped_from_cli(cluster):
     d = cluster.gui
     d.cli_text("pool", "create", "solo", "--path", f"{POOLS}/solo")
-    gui.wait_tray(d, "Everything in sync", 60)
+    gui.wait_tray(d, "Everything is fine", 60)
     poll.until(lambda: _tray_has(d, "solo – .+"), 30, "pool solo in the tray", retry_on=gui.RETRY)  # known before
     d.stop_daemon()
-    t = gui.wait_tray(d, "Daemon not running", 3)                              # G5: within 3 s
+    t = gui.wait_tray(d, "Not running", 3)                                     # G5: within 3 s
     assert "solo – Unknown" in [i["label"] for i in t["items"]], t               # G3: stale state in the tray
-    assert next(i for i in t["items"] if i["label"] == "Start daemon")["enabled"], t
+    assert next(i for i in t["items"] if i["label"] == "Start blackup")["enabled"], t
     gui.open_window(d)
-    gui.wait_text(d, "The blackup daemon is not running")
+    gui.wait_heading(d, "blackup is not running")
     gui.wait_text(d, reason_re("en"))                                            # translated reason
-    gui.wait_text(d, "State unknown while the daemon is down")
-    gui.wait_text(d, "Unknown")                                                  # the pool row's state
+    gui.wait_text(d, r"The state of the pools is unknown while blackup is not running\.")
+    gui.wait_row(d, r"\bsolo\b.*\bUnknown\b", role="table row")                 # the pool row's state
 
 
 def test_03_start_daemon_from_tray_survives_gui_quit(cluster):
     d = cluster.gui
     try:
-        d.desk("tray-click", "Start daemon")                                     # direct spawn, no systemd (G4)
-        gui.wait_tray(d, "Everything in sync", 30)
-        gui.wait_gone(d, "The blackup daemon is not running", anchor="In sync")  # solo's row, connected view only
+        d.desk("tray-click", "Start blackup")                                    # direct spawn, no systemd (G4)
+        gui.wait_tray(d, "Everything is fine", 30)
+        gui.wait_gone(d, "blackup is not running", anchor="Up to date")          # solo's row, connected view only
         gui.quit_gui(d)
         assert d.daemon_running(), "the GUI-started daemon died with the GUI (G4)"
         assert d.cli("status")["device_name"] == "desk-gui"
@@ -108,7 +109,8 @@ def _clipboard_is(d, want, code):
 def test_04_create_pool_in_gui_and_copy_code(cluster):
     d = cluster.gui
     gui.open_window(d)
-    gui.nav(d, "Create pool")
+    gui.nav(d, "Add pool")
+    gui.nav(d, "Create a new pool")
     gui.fill(d, "Name", SHARED)
     gui.fill(d, "Folder", f"{POOLS}/{SHARED}")
     gui.click(d, "Create pool", role="button")
@@ -131,16 +133,17 @@ def test_05_join_in_gui_b_while_already_connected(cluster):
     a, b = cluster.gui, cluster.peer
     cluster.pair("pre")                                                          # A and B already connected (G6 path)
     gui.open_window(b)
-    gui.nav(b, "Join pool")
+    gui.nav(b, "Add pool")
+    gui.nav(b, "Join with a code")
     gui.fill(b, "Invite code", STATE["code"])
     gui.click(b, "Join pool", role="button")
     for d in (a, b):
         poll.until(lambda d=d: _members(d, SHARED, 2), 120, f"two members of shared on {d.role}",
                    retry_on=(LookupError, eng.EngineError))
     gui.open_pool(a, SHARED)
-    gui.wait_text(a, "desk-peer", 30)                                            # G6: name in A's member table
+    gui.wait_row(a, r"^desk-peer\b", 30)                                         # G6: name in A's member list
     gui.open_pool(b, SHARED)
-    gui.wait_text(b, "desk-gui", 30)
+    gui.wait_row(b, r"^desk-gui\b", 30)
 
 
 def _hidden(d):
@@ -156,13 +159,15 @@ def test_06_close_window_keeps_process_and_tray(cluster):
     assert d.gui_running()
     assert "Open blackup" in gui.tray_labels(d)
     gui.open_window(d)
-    gui.wait_text(d, "Everything in sync · 3 pools")                            # "Open blackup" opens the Overview
+    gui.wait_heading(d, "Everything is fine")                                    # "Open blackup" opens the Overview
+    for pool in ("solo", SHARED, "pre"):                                         # ... with a row for each of the 3 pools
+        gui.wait_row(d, rf"\b{pool}\b.*\bUp to date\b", role="table row")
+    assert len(gui.rows(d, "table row")) == 4, gui.rows(d, "table row")          # the devices' names are the first
 
 
 def test_07_language_and_german_daemon_down(cluster):
     d = cluster.gui
     gui.open_window(d)
-    gui.nav(d, "Overview")                       # leave the pool view: its own "Settings" link is gone
     gui.nav(d, "Settings")
     ok = False
     try:
@@ -170,9 +175,9 @@ def test_07_language_and_german_daemon_down(cluster):
         gui.wait_text(d, "Übersicht", 10)
         poll.until(lambda: _tray_has(d, "blackup öffnen"), 10, "German tray menu", retry_on=gui.RETRY)
         d.stop_daemon()
-        t = gui.wait_tray(d, "Daemon läuft nicht", 5)
+        t = gui.wait_tray(d, "Läuft nicht", 5)
         assert "solo – Unbekannt" in [i["label"] for i in t["items"]], t       # G5 in the second language
-        gui.wait_text(d, "Der blackup-Daemon läuft nicht")
+        gui.wait_text(d, "blackup läuft nicht")
         gui.wait_text(d, reason_re("de"))
         ok = True
     finally:
@@ -216,14 +221,14 @@ def test_09_resolve_conflict_turns_tray_green(cluster):
         poll.until(lambda d=d: _copies_on(d, SHARED, True), 180, f"conflict copy on {d.role}",
                    retry_on=(LookupError, eng.EngineError))
     copy = _conflict_copies(a, SHARED)[0]
-    gui.wait_tray(a, "Needs attention", 120)                                     # counted at most once a minute
+    gui.wait_tray(a, "One thing needs you", 120)                                 # counted at most once a minute
     gui.open_window(a)
     gui.nav(a, "Overview")
-    gui.open_pool(a, SHARED)
-    gui.wait_text(a, r"both\.txt", 60)                                           # the file's entry in the list
+    gui.open_conflicts(a, SHARED)
+    gui.wait_row(a, r"^both\.txt\b", 60)                                         # the file's entry in the list
     gui.click(a, "Keep the one in use for all", role="button")
     gui.click(a, "Yes, do it", role="button")                                    # the confirm dialog
-    gui.wait_tray(a, "Everything in sync", 15)                                   # Refresh, not the 60 s throttle
+    gui.wait_tray(a, "Everything is fine", 15)                                   # Refresh, not the 60 s throttle
     gui.wait_text(a, r"Done for 1 file\.", 10, contains=True)
     poll.until(lambda: _copies_on(b, SHARED, False), 120, "conflict copy gone on B",
                retry_on=(LookupError, eng.EngineError))

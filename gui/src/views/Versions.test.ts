@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import Versions from './Versions.svelte';
 import { setIpc } from '../lib/ipc';
 import { makeFakeIpc, settle } from '../test/fakeIpc';
-import { t } from '../lib/i18n/index.svelte';
+import { expectReadableBanners } from '../test/banner';
+import { formatDate, t } from '../lib/i18n/index.svelte';
 import { connection } from '../lib/stores/connection.svelte';
 
 beforeEach(() => {
@@ -74,35 +75,9 @@ describe('Versions', () => {
     await showVersions('notes/plan.md');
     await fireEvent.click(screen.getByLabelText(t('versions.target.inPlace')));
     await fireEvent.click((await screen.findAllByRole('button', { name: t('versions.restore') }))[0]!);
-    expect(await screen.findByText(t('versions.inPlaceCopyText', { name: copy }))).toBeTruthy();
+    expect(await screen.findByRole('dialog')).toHaveTextContent(t('versions.inPlaceCopyText', { name: copy }));
     expect(screen.queryByText(t('versions.inPlaceText'))).toBeNull();
-  });
-
-  // G8: the heading names the pool, not its ID
-  it('names the pool in the heading', async () => {
-    const fake = setup();
-    fake.on('GET', '/v1/pools/p1', { id: 'p1', name: 'projects', member_list: [] });
-    render(Versions, { props: { id: 'p1' } });
-    expect(await screen.findByRole('heading', { level: 1, name: t('versions.title', { pool: 'projects' }) })).toBeTruthy();
-  });
-
-  it('shows a plain heading while the name loads, never the ID', async () => {
-    const fake = setup();
-    let answer!: (v: unknown) => void;
-    fake.on('GET', '/v1/pools/p1', () => new Promise((r) => (answer = r)));
-    render(Versions, { props: { id: 'p1' } });
-    await settle();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(t('pooldetail.versions'));
-    answer({ id: 'p1', name: 'projects', member_list: [] });
-    await settle();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(t('versions.title', { pool: 'projects' }));
-  });
-
-  it('falls back to the pool ID in the heading when the lookup fails', async () => {
-    setup(); // no pool route: the lookup fails
-    render(Versions, { props: { id: 'p1' } });
-    await settle();
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(t('versions.title', { pool: 'p1' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(t('versions.inPlaceCopyFrom', { path: 'notes/plan.md', date: formatDate('2026-10-09T18:00:00Z') }));
   });
 
   it('offers paths from the history, including deleted files', async () => {
@@ -118,6 +93,7 @@ describe('Versions', () => {
     expect(fake.calls.find((c) => c.path === '/v1/versions')?.body).toEqual({ pool: 'p1', path: 'notes/plan.md' });
     expect(await screen.findAllByRole('button', { name: t('versions.restore') })).toHaveLength(2);
     expect(screen.getByText('hub not reachable: timeout')).toBeTruthy();
+    expectReadableBanners();
     expect(screen.getByText(t('versions.source.backup'))).toBeTruthy();
     expect(screen.getByText(t('versions.archives', { count: 3 }))).toBeTruthy();
   });
@@ -130,6 +106,22 @@ describe('Versions', () => {
     await waitFor(() => expect(fake.calls.find((c) => c.path === '/v1/restore')?.body).toEqual({
       pool: 'p1', paths: ['notes/plan.md'], version: 'local:notes/plan~20261009-180000.md' }));
     expect(await screen.findByText('/home/u/blackup-restore/projects-x')).toBeTruthy();
+  });
+
+  it('says what came of it in the row of the version, as the list may be long', async () => {
+    let fail = true;
+    setup(() => { if (fail) throw { kind: 'internal', message: 'disk full' }; return summary; });
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    const backup = (await screen.findByText('backup')).closest('li')!;
+    await fireEvent.click(within(backup).getByRole('button', { name: t('versions.restore') }));
+    await settle();
+    expect(within(backup).getByRole('alert')).toHaveTextContent('disk full');
+    fail = false;
+    await fireEvent.click(within(backup).getByRole('button', { name: t('versions.restore') }));
+    await settle();
+    expect(within(backup).getByRole('status')).toHaveTextContent('/home/u/blackup-restore/projects-x');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('restores into a chosen folder', async () => {
@@ -286,5 +278,132 @@ describe('Versions', () => {
     await waitFor(() => expect(fake.calls.filter((c) => c.path === '/v1/restore')).toHaveLength(2));
     expect(await screen.findByText('/home/u/blackup-restore/projects-x')).toBeTruthy();
     expect(screen.queryByText('disk full')).toBeNull();
+  });
+});
+
+describe('Versions: what is restored', () => {
+  const BACKUP = 'backup:projects-2026-10-08';
+  const other = { ...fileView, notes: [], files: [
+    { id: 'current', source: 'current', mtime: '2026-10-10T10:00:00Z', size: 5 },
+    { id: BACKUP, source: 'backup', mtime: '2026-10-07T12:00:00Z', size: 5, archives: 1 },
+  ] };
+  const byPath = (b: unknown) => {
+    const { path } = b as { path: string };
+    return path === 'notes/plan.md' ? fileView : { ...other, path };
+  };
+  const restoreButtons = () => screen.findAllByRole('button', { name: t('versions.restore') });
+  const outcome = () => screen.getByTestId('restore-outcome');
+
+  // the same archive holds both files, so the version's ID is the same
+  async function restoreAThenListB() {
+    let end!: { yes: (v: unknown) => void; no: (e: unknown) => void };
+    setup(() => new Promise((yes, no) => { end = { yes, no }; }), byPath);
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    await fireEvent.click((await restoreButtons())[1]!);
+    expect(outcome().closest('li')).not.toBeNull();
+    await showVersions('b.txt');
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Versions of b.txt' })).toBeInTheDocument();
+    return end;
+  }
+  function expectAboveTheList() {
+    expect(screen.getAllByTestId('restore-outcome')).toHaveLength(1);
+    expect(outcome().closest('li')).toBeNull();
+    expect(outcome()).toHaveTextContent('notes/plan.md');
+    expect(outcome().compareDocumentPosition(screen.getByRole('list')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+
+  it('a restore that fails after another file was listed says so, with its path', async () => {
+    const end = await restoreAThenListB();
+    expectAboveTheList();
+    expect(outcome()).toHaveTextContent(t('versions.restoring'));
+    end.no({ kind: 'internal', message: 'disk full' });
+    await settle();
+    expectAboveTheList();
+    expect(outcome()).toHaveTextContent('disk full');
+  });
+
+  it('a restore that ends after another file was listed says where the file is', async () => {
+    const end = await restoreAThenListB();
+    end.yes(summary);
+    await settle();
+    expectAboveTheList();
+    expect(outcome()).toHaveTextContent('/home/u/blackup-restore/projects-x');
+  });
+
+  it('the outcome stays also when the other list cannot be had', async () => {
+    let fail = false;
+    let end!: (e: unknown) => void;
+    setup(() => new Promise((_, no) => { end = no; }), (b) => { if (fail) throw { kind: 'internal', message: 'boom' }; return byPath(b); });
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    await fireEvent.click((await restoreButtons())[0]!);
+    fail = true;
+    await showVersions('b.txt');
+    end({ kind: 'internal', message: 'disk full' });
+    await settle();
+    expect(screen.getByText('boom')).toBeInTheDocument();
+    expect(outcome()).toHaveTextContent('notes/plan.md');
+    expect(outcome()).toHaveTextContent('disk full');
+  });
+
+  it('a new list takes back the outcome of a restore that has ended', async () => {
+    setup(undefined, byPath);
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    await fireEvent.click((await restoreButtons())[0]!);
+    await screen.findByText(summary.target);
+    await showVersions('b.txt');
+    await settle();
+    expect(screen.queryByTestId('restore-outcome')).toBeNull();
+  });
+
+  it('the list says whose versions it shows, whatever the field holds now', async () => {
+    setup(undefined, byPath);
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    await restoreButtons();
+    await fireEvent.input(screen.getByLabelText(t('versions.path')), { target: { value: 'b.txt' } });
+    expect(screen.getByRole('heading', { name: 'Versions of notes/plan.md' })).toBeInTheDocument();
+  });
+
+  it('the in-place dialog names the listed file and the date of the version', async () => {
+    const fake = setup(undefined, byPath);
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    await fireEvent.click(screen.getByLabelText(t('versions.target.inPlace')));
+    await fireEvent.input(screen.getByLabelText(t('versions.path')), { target: { value: 'b.txt' } });
+    await fireEvent.click((await restoreButtons())[0]!);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(`notes/plan.md goes back to the version from ${formatDate('2026-10-09T18:00:00Z')}.`);
+    expect(dialog).toHaveTextContent(t('versions.inPlaceText'));
+    expect(dialog).not.toHaveTextContent('b.txt');
+    // a list that comes in under the dialog changes neither what it says nor what it does
+    await fireEvent.click(screen.getByRole('button', { name: t('versions.show') }));
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Versions of b.txt' })).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('notes/plan.md goes back');
+    await fireEvent.click(screen.getByTestId('confirm-ok'));
+    await settle();
+    expect(fake.calls.find((c) => c.path === '/v1/restore')?.body).toMatchObject(
+      { paths: ['notes/plan.md'], version: 'local:notes/plan~20261009-180000.md', in_place: true });
+  });
+
+  it.each([
+    ['', 'Versions of the whole pool projects', 'All files of the pool projects go back'],
+    ['notes', 'Versions of notes', 'The files in notes go back'],
+  ])('names the folder "%s" or the whole pool', async (path, heading, text) => {
+    setup(undefined, () => ({ pool: 'projects', pool_id: 'p1', path, kind: 'dir', files: [], notes: [],
+      points: [{ id: BACKUP, source: 'backup', time: '2026-10-08T12:00:00Z', files: 3937, bytes: 1_000_000 }] }));
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions(path);
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+    // a right-to-left name must not reorder the sentence
+    expect(screen.getByRole('heading', { name: heading }).querySelector('bdi')).toHaveTextContent(path || 'projects');
+    await fireEvent.click(screen.getByLabelText(t('versions.target.inPlace')));
+    await fireEvent.click((await restoreButtons())[0]!);
+    expect(screen.getByRole('dialog').querySelector('bdi')).toHaveTextContent(path || 'projects');
+    expect(screen.getByRole('dialog')).toHaveTextContent(`${text} to their state of ${formatDate('2026-10-08T12:00:00Z')}. Files that did not exist then stay.`);
   });
 });

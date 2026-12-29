@@ -535,7 +535,7 @@ account password. `remote_path` on the box (`borg-1.4`) fits all 1.4.x.
 By default only the hub changes its own backup settings. The admin can allow
 the members of a pool to change that pool's backup settings (timing,
 retention, shrink guard) from their own devices, within limits, in the GUI
-backup view or with `blackup backup set <pool> --via-hub …`. The switch is
+("Hub & backup") or with `blackup backup set <pool> --via-hub …`. The switch is
 **off** (`deny`) by default and exists only in an SSH shell on the hub; no
 client and no `remote-serve` operation can reach it.
 

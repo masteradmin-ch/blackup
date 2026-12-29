@@ -6,14 +6,14 @@ import match
 def layout():
     # GetLayout shape: (id, props, children); root 0
     return (0, {}, [
-        (1, {"label": "blackup – Everything in sync", "enabled": False}, []),
+        (1, {"label": "blackup – Everything is fine", "enabled": False}, []),
         (2, {"type": "separator"}, []),
         (3, {"label": "_Open blackup"}, []),
         (4, {"label": "Pools", "children-display": "submenu"}, [
-            (5, {"label": "projects – In sync"}, []),
+            (5, {"label": "projects – Up to date"}, []),
             (6, {"label": "gui__e2e – Unknown"}, []),  # dbusmenu escapes a literal "_" as "__"
         ]),
-        (7, {"label": "Start daemon", "enabled": False}, []),
+        (7, {"label": "Start blackup", "enabled": False}, []),
         (8, {"label": "Quit"}, []),
     ])
 
@@ -22,8 +22,8 @@ class Flatten(unittest.TestCase):
     def test_order_depth_header_and_separators(self):
         items = match.flatten(layout())
         self.assertEqual([i["label"] for i in items],
-                         ["blackup – Everything in sync", "Open blackup", "Pools", "projects – In sync",
-                          "gui_e2e – Unknown", "Start daemon", "Quit"])
+                         ["blackup – Everything is fine", "Open blackup", "Pools", "projects – Up to date",
+                          "gui_e2e – Unknown", "Start blackup", "Quit"])
         self.assertEqual([i["depth"] for i in items], [1, 1, 1, 2, 2, 1, 1])
         self.assertTrue(items[0]["header"])
         self.assertFalse(any(i["header"] for i in items[1:]))

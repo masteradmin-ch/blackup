@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -177,10 +176,8 @@ func (a *App) backupSetCmd() *cobra.Command {
 					return err
 				}
 				return a.out(v, func(w io.Writer) {
-					for _, p := range v.Pools {
-						if hubPoolMatches(p, req.Pool) {
-							printBackupSettings(w, p.Settings)
-						}
+					for _, p := range hubPools(v.Pools, req.Pool) {
+						printBackupSettings(w, p.Settings)
 					}
 				})
 			}
@@ -236,7 +233,7 @@ func (a *App) backupStatusCmd() *cobra.Command {
 					return err
 				}
 				if ref != "" {
-					v.Pools = slices.DeleteFunc(v.Pools, func(p model.HubBackupPool) bool { return !hubPoolMatches(p, ref) })
+					v.Pools = hubPools(v.Pools, ref)
 					if len(v.Pools) == 0 {
 						return usagef("the hub lists no pool %q of this device", ref)
 					}
@@ -254,10 +251,28 @@ func (a *App) backupStatusCmd() *cobra.Command {
 	return cmd
 }
 
-// hubPoolMatches reports whether ref names p: its name, or an ID prefix of
-// at least 4 characters.
-func hubPoolMatches(p model.HubBackupPool, ref string) bool {
-	return p.Pool == ref || (len(ref) >= 4 && strings.HasPrefix(p.PoolID, ref))
+// hubPools returns the pools ref names: by exact ID, else by name, else by an
+// ID prefix of at least 4 characters. The order is that of store.Resolve: a
+// name that looks like the ID of another pool must not take its place.
+func hubPools(pools []model.HubBackupPool, ref string) []model.HubBackupPool {
+	for _, names := range []func(model.HubBackupPool) bool{
+		func(p model.HubBackupPool) bool { return p.PoolID == ref },
+		func(p model.HubBackupPool) bool { return p.Pool == ref },
+		func(p model.HubBackupPool) bool {
+			return len(ref) >= 4 && strings.HasPrefix(p.PoolID, strings.ToLower(ref))
+		},
+	} {
+		var hits []model.HubBackupPool
+		for _, p := range pools {
+			if names(p) {
+				hits = append(hits, p)
+			}
+		}
+		if len(hits) > 0 {
+			return hits
+		}
+	}
+	return nil
 }
 
 // printHubBackup shows the hub's backups of this device's pools, their

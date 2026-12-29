@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -242,5 +243,70 @@ func TestWatchStatusTopicFollowsNewVersion(t *testing.T) {
 	u.Latest = "v0.6.1"
 	if first == none || print() == first {
 		t.Fatal("a new version is not in the status fingerprint")
+	}
+}
+
+// Settings changed by another device or on the command line reach an open
+// window.
+func TestPoolsFingerprintSettings(t *testing.T) {
+	print := func(ignores []string, keep int) string {
+		p := model.PoolSummary{ID: "p1", Name: "a", Status: "member", Ignores: ignores, KeepVersionsS: keep}
+		s, err := watchSource(watchDeps{Status: statusWith(p), Conflicts: func() (map[string]model.ConflictCount, bool) { return nil, true }, Alarms: noAlarms})(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Fingerprints[model.TopicPools]
+	}
+	base := print([]string{"*.tmp"}, 86400)
+	if print([]string{"*.tmp"}, 86400) != base {
+		t.Error("the fingerprint changes by itself")
+	}
+	if print([]string{"*.tmp", "build"}, 86400) == base || print([]string{"*.tmp"}, 3600) == base {
+		t.Error("a changed setting is not in the pools fingerprint")
+	}
+}
+
+// The pools topic follows what the device board shows of another device, not
+// the values that move all the time (spec §5.3).
+func TestPoolsFingerprint(t *testing.T) {
+	at := time.Date(2026, 9, 28, 12, 0, 0, 0, time.UTC)
+	pct := 64.2
+	other := model.MemberView{Device: "B", Name: "laptop", Online: true, LastSeen: &at, LastSynced: &at, Completion: &pct, NeedFiles: 3, NeedBytes: 100}
+	print := func(change func(*model.MemberView)) string {
+		m := other
+		change(&m)
+		p := model.PoolSummary{ID: "p1", Name: "a", Status: "member", State: "idle", Completion: 100, MemberList: []model.MemberView{m}}
+		src := watchSource(watchDeps{Status: statusWith(p), Conflicts: func() (map[string]model.ConflictCount, bool) { return nil, true }, Alarms: noAlarms})
+		s, err := src(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(p.MemberList[0], m) {
+			t.Fatal("the evaluation changed the status it was given")
+		}
+		return s.Fingerprints[model.TopicPools]
+	}
+	base := print(func(*model.MemberView) {})
+	later := at.Add(time.Minute)
+	for name, change := range map[string]func(*model.MemberView){
+		"last_seen":   func(m *model.MemberView) { m.LastSeen = &later },
+		"last_synced": func(m *model.MemberView) { m.LastSynced = &later },
+		"never_seen":  func(m *model.MemberView) { m.NeverSeen = true },
+		"need_bytes":  func(m *model.MemberView) { m.NeedBytes = 99 },
+		"fraction":    func(m *model.MemberView) { v := 64.9; m.Completion = &v },
+	} {
+		if print(change) != base {
+			t.Errorf("%s changed the pools fingerprint", name)
+		}
+	}
+	for name, change := range map[string]func(*model.MemberView){
+		"offline":       func(m *model.MemberView) { m.Online = false },
+		"whole percent": func(m *model.MemberView) { v := 65.0; m.Completion = &v },
+		"unknown":       func(m *model.MemberView) { m.Completion = nil },
+		"missing files": func(m *model.MemberView) { m.NeedFiles = 2 },
+	} {
+		if print(change) == base {
+			t.Errorf("%s did not change the pools fingerprint", name)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import type { WatchEvent } from '../gen/model';
 import { canAct, connection, summary } from './connection.svelte';
 import { _resetTopicsForTests, topicStore } from './topics.svelte';
 import { DAEMON_STARTING } from '../api';
+import { requestPause } from '../pause';
 import { _resetWatchForTests, onWatchMsg, recheckDaemon, startWatch } from './watch.svelte';
 
 const sum = { overall: 'ok', pools: 1, syncing_pools: 0, conflicts: 0, conflict_files: 0, alarms_unacked: 0, problems: [] };
@@ -57,6 +58,77 @@ describe('watch', () => {
     expect(alarms).toHaveBeenCalledTimes(1);
     expect(fake.count('GET', '/v1/status')).toBe(statusCalls + 1);
     expect(connection.boot).toBe('b2');
+  });
+
+  it('a wish of before is sent again once the pause has changed, also while its answer is out', async () => {
+    fake.on('POST', '/v1/pause', () => new Promise(() => {}));
+    const paused = (yes: boolean): WatchEvent => ({ ...ev('b1', yes ? 2 : 3, []), summary: { ...sum, overall: yes ? 'paused' : 'ok', paused: yes } });
+    await onWatchMsg({ type: 'event', event: ev('b1', 1, []) });
+    void requestPause('open');
+    await onWatchMsg({ type: 'event', event: ev('b1', 1, ['pools']) }); // says nothing about the pause
+    void requestPause('open');
+    expect(fake.count('POST', '/v1/pause')).toBe(1);
+    await onWatchMsg({ type: 'event', event: paused(true) });
+    await onWatchMsg({ type: 'event', event: paused(false) }); // resumed on the command line
+    void requestPause('open');
+    expect(fake.count('POST', '/v1/pause')).toBe(2);
+  });
+
+  it('a second event during the first status check does not swallow the full reload', async () => {
+    const [pools, alarms] = [vi.fn().mockResolvedValue([]), vi.fn().mockResolvedValue([])];
+    topicStore('pools', pools);
+    topicStore('alarms', alarms);
+    let release!: () => void;
+    fake.on('GET', '/v1/status', () => new Promise((r) => { release = () => r({ api_level: 2, pools: [] }); }));
+    const first = onWatchMsg({ type: 'event', event: ev('b1', 1, ['status']) });
+    await settle();
+    fake.on('GET', '/v1/status', { api_level: 2, pools: [] });
+    await onWatchMsg({ type: 'event', event: ev('b1', 2, ['conflicts']) });
+    release();
+    await first;
+    expect(pools).toHaveBeenCalledTimes(1);
+    expect(alarms).toHaveBeenCalledTimes(1);
+    // done: later events reload only their own topics again
+    await onWatchMsg({ type: 'event', event: ev('b1', 3, ['pools']) });
+    expect(pools).toHaveBeenCalledTimes(2);
+    expect(alarms).toHaveBeenCalledTimes(1);
+  });
+
+  it('nor do the topics of an event get lost that waits for the level', async () => {
+    fake.fail('GET', '/v1/status', { kind: 'timeout', message: 'slow', code: null });
+    await onWatchMsg({ type: 'event', event: ev('b1', 1, ['status']) });
+    const [pools, alarms] = [vi.fn().mockResolvedValue([]), vi.fn().mockResolvedValue([])];
+    topicStore('pools', pools);
+    topicStore('alarms', alarms);
+    await settle();
+    pools.mockClear();
+    alarms.mockClear();
+    fake.on('GET', '/v1/status', { api_level: 2, pools: [] });
+    await Promise.all([
+      onWatchMsg({ type: 'event', event: ev('b1', 2, ['pools']) }), onWatchMsg({ type: 'event', event: ev('b1', 3, ['alarms']) }),
+    ]);
+    expect(pools).toHaveBeenCalledTimes(1);
+    expect(alarms).toHaveBeenCalledTimes(1);
+  });
+
+  it('a too-old daemon is asked for everything once it is up', async () => {
+    const pools = vi.fn().mockResolvedValue([]);
+    topicStore('pools', pools);
+    fake.on('GET', '/v1/status', { pools: [] });
+    await onWatchMsg({ type: 'down', code: 'error', reason: 'not_found: 404' });
+    expect(pools).toHaveBeenCalledTimes(1);
+    await onWatchMsg({ type: 'down', code: 'error', reason: 'not_found: 404' });
+    expect(pools).toHaveBeenCalledTimes(1);
+  });
+
+  it('also when it was still starting', async () => {
+    const pools = vi.fn().mockResolvedValue([]);
+    topicStore('pools', pools);
+    await onWatchMsg({ type: 'down', code: 'error', reason: DAEMON_STARTING });
+    fake.on('GET', '/v1/status', { pools: [] });
+    await recheckDaemon();
+    expect(connection.state).toBe('up');
+    expect(pools).toHaveBeenCalledTimes(1);
   });
 
   it('shows down and stays down while reconnect attempts run', async () => {

@@ -36,7 +36,7 @@ class Envelope(unittest.TestCase):
 
     def test_error_kinds(self):
         for exc, kind in ((poll.Timeout("timed out after 3s waiting for x; last: None"), "timeout"),
-                          (desk.Disabled("Start daemon"), "disabled"),
+                          (desk.Disabled("Start blackup"), "disabled"),
                           (desk.NoAction("text"), "no_action"),
                           (LookupError("blackup tray icon not registered"), "not_found"),
                           (RuntimeError("boom"), "internal")):
@@ -98,6 +98,56 @@ class Joined(unittest.TestCase):
         # a list item whose own text holds object chars for its span and button
         self.assertEqual(desk.joined(["14.10.2026 10:00 · ￼ · 2 B ￼", "on the hub", "Restore"]),
                          "14.10.2026 10:00 · · 2 B on the hub Restore")
+
+
+class Node:
+    def __init__(self, role, showing, *children):
+        self.role, self.showing, self.children = role, showing, children
+
+    def get_role_name(self):
+        return self.role
+
+    def get_child_count(self):
+        return len(self.children)
+
+    def get_child_at_index(self, i):
+        return self.children[i]
+
+
+class Walk(unittest.TestCase):
+    def walked(self, root):
+        with mock.patch.object(desk, "_state", lambda x, _name: x.showing):
+            return [x.role for x in desk.walk(root)]
+
+    def test_a_page_scrolled_far_down_is_still_read(self):
+        page = Node("document web", False, Node("button", True), Node("heading", False, Node("static", True)))
+        self.assertEqual(self.walked(Node("frame", True, page)), ["frame", "document web", "button"])
+
+    def test_nothing_of_a_hidden_window_is_read(self):
+        page = Node("document web", True, Node("button", True))
+        self.assertEqual(self.walked(Node("application", True, Node("frame", False, page))), ["application"])
+
+    def test_click_in_goes_past_a_showing_row_to_the_scrolled_out_one(self):
+        def row(name, showing):
+            return Node("list item", showing, Node("static " + name, showing), Node("button", showing))
+        sidebar, target = row("hn", True), row("backup", False)
+        clicked = []
+        with mock.patch.object(desk, "_state", lambda x, _name: x.showing), \
+                mock.patch.object(desk, "app", lambda: Node("frame", True, sidebar, target)), \
+                mock.patch.object(desk, "text_of", lambda x: x.role), \
+                mock.patch.object(desk, "label", lambda x: x.role), \
+                mock.patch.object(desk, "_activate", clicked.append):
+            text = desk.cmd_click_in(desk.parse(["click-in", "list item", "backup", "button", "button", "--timeout", "0"]))
+        self.assertEqual(text, "list item static backup button")
+        self.assertEqual(clicked, [target.children[1]])
+
+    def test_items_have_the_scrolled_out_rows_too(self):
+        # the sidebar's list items always show, so "only if none is showing" would never look further
+        root = Node("frame", True, Node("list item", True), Node("list item", False, Node("static", False)))
+        with mock.patch.object(desk, "_state", lambda x, _name: x.showing), \
+                mock.patch.object(desk, "app", lambda: root), \
+                mock.patch.object(desk, "text_of", lambda x: x.role):
+            self.assertEqual(desk.cmd_items(desk.parse(["items", "list item"])), ["list item", "list item static"])
 
 
 class FakeGLibError(Exception):

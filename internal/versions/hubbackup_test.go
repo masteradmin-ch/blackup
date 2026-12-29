@@ -36,6 +36,37 @@ func TestHubBackupInfoAsksTheHub(t *testing.T) {
 	}
 }
 
+type poolList []model.BackupPool
+
+func (p poolList) BackupPools(context.Context) ([]model.BackupPool, error) { return p, nil }
+
+func TestPoolExactIDWinsOverName(t *testing.T) {
+	const other = "bcdefgh234567777"
+	s := NewService(Deps{Pools: poolList{{ID: other, Name: pid, Member: true}, {ID: pid, Name: "docs", Member: true}}, RemoteDir: t.TempDir()})
+	if p, err := s.pool(context.Background(), pid); err != nil || p.Name != "docs" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
+// The hub's answer is not trusted: a pool without a usable ID, or listed
+// twice, is left out (the window keys its rows by it).
+func TestHubBackupDropsOddAndRepeatedPools(t *testing.T) {
+	const other = "bcdefgh234567777"
+	s, _ := hubBackupEnv(t, func(_ model.RemoteRequest, w io.Writer) error {
+		return json.NewEncoder(w).Encode(model.HubBackupView{Pools: []model.HubBackupPool{
+			{PoolID: pid, Pool: "projects"}, {PoolID: "", Pool: "none"}, {PoolID: "../x", Pool: "odd"}, {PoolID: pid, Pool: "again"}, {PoolID: other, Pool: "docs"}}})
+	})
+	check := func(v model.HubBackupView, err error) {
+		t.Helper()
+		if err != nil || len(v.Pools) != 2 || v.Pools[0].Pool != "projects" || v.Pools[1].PoolID != other {
+			t.Fatalf("%+v %v", v, err)
+		}
+	}
+	check(s.HubBackupInfo(context.Background()))
+	n := 14
+	check(s.HubBackupSet(context.Background(), model.HubBackupSetRequest{PoolID: pid, Patch: model.BackupSettingsPatch{KeepDaily: &n}}))
+}
+
 func TestHubBackupSetResolvesThePoolAndSendsThePatch(t *testing.T) {
 	s, calls := hubBackupEnv(t, func(_ model.RemoteRequest, w io.Writer) error {
 		return json.NewEncoder(w).Encode(model.HubBackupView{Pools: []model.HubBackupPool{}})

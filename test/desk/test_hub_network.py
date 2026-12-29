@@ -11,6 +11,7 @@ from marks import fedora_only
 
 POOL = "hn"
 DOC = f"{POOLS}/{POOL}/doc.txt"
+HUB_PAGE = "Hub & backup"
 
 
 def _wait_doc(d, text):
@@ -62,7 +63,7 @@ def test_00_hub_fixture(cluster, hub):
 def test_01_restore_key_line(cluster, hub):
     a, h = cluster.gui, cluster.hub
     gui.open_window(a)
-    gui.nav(a, "Device")
+    gui.nav(a, HUB_PAGE)
     gui.fill(a, r"SSH target of the hub \(host, user@host or ssh alias\)", "bk@hub")
     gui.click(a, "Set up", role="button")
     gui.wait_text(a, r"Asks the hub bk@hub\.")
@@ -71,7 +72,7 @@ def test_01_restore_key_line(cluster, hub):
         v = a.cli("backup", "remote", "show")
         return expect(v.get("authorized_keys_line"), v.get("authorized_keys_line"), f"remote show {v!r}")
     want = poll.until(key_line, 30, "authorized_keys line on A", retry_on=(LookupError, eng.EngineError))
-    gui.click(a, "Copy line", role="button")
+    gui.click(a, "Copy line", role="button")                                     # open until the hub knows the key
 
     def copied():
         c = a.clipboard().strip()
@@ -96,8 +97,8 @@ BACKUP_SOURCE = r"(?<![\w./-])backup(?![\w./-])"
 def test_02_versions_and_dialog_restore(cluster, hub):
     a = cluster.gui
     gui.open_pool(a, POOL)
-    gui.click(a, "Versions", role="link")
-    gui.wait_text(a, f"Versions in {POOL}")                                      # G8: the name
+    gui.tab(a, "Earlier versions")
+    gui.wait_heading(a, POOL)                                                    # G8: the name
     gui.fill(a, r"File or folder in the pool \(empty = whole pool\)", "doc.txt")
     gui.click(a, "Show versions", role="button")
     for src in (r"\bon this device\b", r"\bon the hub\b", BACKUP_SOURCE):
@@ -107,9 +108,9 @@ def test_02_versions_and_dialog_restore(cluster, hub):
     gui.click(a, "a folder I choose", role="radio button")
     gui.click(a, "Choose folder…", role="button")
     assert a.desk("file-dialog", HOME + "/chosen/")["closed"]                    # GTK completes a folder with "/"
-    # the chosen folder replaces "No folder chosen." in the target fieldset, whose
-    # section holds all of its text as one node: a whole-word search in it
-    gui.wait_text(a, r"(?:^|\s)" + re.escape(HOME + "/chosen") + r"(?:\s|$)", contains=True)
+    # the chosen folder replaces "No folder chosen." in the fieldset "Restore to". It is part of
+    # the fieldset's own text, which its name hides from texts: a whole-word search in the group
+    gui.wait_row(a, r"(?:^|\s)" + re.escape(HOME + "/chosen") + r"(?:\s|$)", role="panel")
     a.desk("click-in", "list item", source, "button", "Restore")                # the row button restores at once
     gui.wait_text(a, "Restored to", 300, contains=True)
 
@@ -123,7 +124,7 @@ def test_02_versions_and_dialog_restore(cluster, hub):
 def test_03_statistics_bars_have_text(cluster, hub):
     a = cluster.gui
     gui.open_pool(a, POOL)
-    gui.click(a, "Activity", role="link")
+    gui.tab(a, "Activity")
     gui.tab(a, "Statistics")
     day = r".+: \d+ here, \d+ from others"
 
@@ -135,6 +136,14 @@ def test_03_statistics_bars_have_text(cluster, hub):
 
 ONLY_ON_HUB = re.escape("These settings can only be changed on the hub (blackup backup remote-settings allow).")
 SAVE = "Save backup settings"
+
+
+def _open_settings(a):
+    """The hub's settings of the pool, folded on a freshly opened page."""
+    gui.nav(a, "Overview")
+    gui.nav(a, HUB_PAGE)
+    poll.until(lambda: gui.click(a, f"Backup settings of {POOL}", role="button"), 120,
+               "the hub's row of the pool", retry_on=gui.RETRY)                  # there once the hub has answered
 
 
 def _save_button(d, timeout=10):
@@ -163,8 +172,8 @@ def test_04_remote_settings_deny_is_read_only(cluster, hub):
     a, h = cluster.gui, cluster.hub
     h.cli_text("backup", "remote-settings", "deny")
     gui.open_window(a)
-    gui.nav(a, "Backup")
-    gui.wait_text(a, ONLY_ON_HUB, 120)
+    _open_settings(a)
+    gui.wait_text(a, ONLY_ON_HUB)
     f = a.desk("find", "entry", "Daily backups to keep")
     assert not f["editable"] or f["read_only"], f
     assert _no_save_button(a)
@@ -176,9 +185,8 @@ def test_05_remote_settings_allow_one_save(cluster, hub):
     try:
         h.cli_text("backup", "remote-settings", "allow", "--min-keep-daily", "7")
         before = len(settings_entries(h))
-        gui.nav(a, "Overview")
-        gui.nav(a, "Backup")                                                     # fresh view: loads "allowed"
-        poll.until(lambda: _save_button(a), 120, "the save button of the hub form", retry_on=gui.RETRY)
+        _open_settings(a)                                                        # fresh view: loads "allowed"
+        poll.until(lambda: _save_button(a), 30, "the save button of the hub form", retry_on=gui.RETRY)
         gui.fill(a, "Daily backups to keep", "9")
         gui.click(a, SAVE, role="button")                                         # scrolls it into view
         gui.wait_text(a, r"Saved on the hub\.", 120)
@@ -208,10 +216,11 @@ def _hub_alarm(h, alarm_id):
 
 
 def _alarm_line(a):
-    gui.nav(a, r"Notifications( \d+)?")                                          # the link carries a badge count
-    gui.tab(a, "Active alarms")
+    gui.nav(a, r"Messages( \d+)?")                                               # the link carries a badge count
+    gui.tab(a, "Now")
     row = gui.wait_row(a, r"(?s)" + re.escape(ALARM_TITLE) + r".*\bProblem since\b", 60)
-    line = re.search(r"Problem since .+?(?=\s+(?:Acknowledge|acknowledged)\b|$)", row, re.S)   # the line of THIS row
+    line = re.search(r"Problem since .+?(?=\s+(?:" + re.escape(ALARM_TITLE) + r"|Go to|Acknowledge|acknowledged)\b|$)",
+                     row, re.S)                                                  # the line of THIS row, once
     assert line, row
     return line.group(0).strip()
 
@@ -219,6 +228,7 @@ def _alarm_line(a):
 @fedora_only
 def test_06_hub_alarm_one_line_seen_once_ack(cluster, hub):
     a, h = cluster.gui, cluster.hub
+    gui.wait_tray(a, "Everything is fine", 60)                                   # so the alarm is what turns it below
     try:
         h.sh("chmod 000 ~/borg")                                                 # bk is not root: borg is locked out
         h.run(["blackup", "backup", "run", POOL], check=False, timeout=300)
@@ -239,12 +249,25 @@ def test_06_hub_alarm_one_line_seen_once_ack(cluster, hub):
         poll.until(listed_once, 60, "gui-state.json lists the hub alarm once")
         gui.quit_gui(a)
         gui.restart_gui(a)
+        gui.wait_tray(a, "One thing needs you", 60)                              # without any page asking the hub
+        assert f"{POOL} – Needs you" in gui.tray_labels(a), gui.tray_labels(a)
         gui.open_window(a)
+        gui.wait_heading(a, "One thing needs you")                               # in view, unlike the row below
+        on_overview = "^" + re.escape("On the hub: " + ALARM_TITLE) + r"\b"
+        gui.wait_row(a, on_overview + r".*\bProblem since\b", 60)                # "What needs you"
+        a.desk("click-in", "list item", on_overview, "link", "View")
+        gui.wait_heading(a, "Messages")
         _alarm_line(a)                                                           # the restarted GUI has loaded it
         ks = a.gui_state()["notified_alarms"]
         assert ks.count(key) == 1, ks                                            # ... and did not list it again
+        a.desk("click-in", "list item", re.escape(alarm["title"]), "link", "Go to Hub & backup")
+        gui.wait_heading(a, HUB_PAGE)                                            # where the cause is
+        _alarm_line(a)
         a.desk("click-in", "list item", re.escape(alarm["title"]), "button", "Acknowledge")
         gui.wait_row(a, re.escape(alarm["title"]) + r".*\backnowledged\b", 60)
+        gui.wait_tray(a, "Everything is fine", 30)                               # it no longer needs anybody
+        gui.nav(a, "Overview")
+        gui.wait_heading(a, "Everything is fine")
 
         def acked_on_hub():
             x = _hub_alarm(h, alarm["id"])
@@ -271,11 +294,11 @@ def conflict_notes(d):
     return [n for n in d.notifications() if n["summary"] == f"blackup: conflict in {POOL}"]
 
 
-# B's row in A's member table (cells: name, online/offline, sync state, last
-# seen; MemberList.svelte): B "offline", or still "online" with the
+# B's row in A's member list (name, "Online" or when it was last seen, sync
+# state; MemberList.svelte): B "Offline", or still "Online" with the
 # member.behind text, whichever the GUI shows first (R9: Syncthing keeps a
 # disconnected peer online for 43 to 417 s)
-PEER_GONE = r"^desk-peer\s+(?:offline\b|online\s+.*: \d+ files \(.+?\) missing\b)"
+PEER_GONE = r"^desk-peer\s+(?:Last seen .+? Offline\b|Online\s+\S+: \d+ files \(.+?\) missing\b)"
 
 
 @fedora_only
@@ -292,7 +315,7 @@ def test_07_peer_offline_while_running(cluster, hub):
         a.write(f"{base}/both.txt", "from a")
         b.write(f"{base}/both.txt", "from b")
         gui.open_pool(a, POOL)
-        gui.wait_row(a, PEER_GONE, 450, role="table row")
+        gui.wait_row(a, PEER_GONE, 450)
         # the outage was real while the row was seen: A's name stops resolving on B (spec §3;
         # not under the drop mode, where names still resolve), B's file is not on A
         if eng.NET_MODE != "drop":
@@ -308,8 +331,8 @@ def test_07_peer_offline_while_running(cluster, hub):
         cs = conflict_files(a)
         return expect(cs, cs, f"files {a.sh(f'ls {base}').split()!r}")
     poll.until(conflicts, 180, "conflict copy on A", retry_on=(LookupError, eng.EngineError))
-    gui.open_pool(a, POOL)
-    gui.wait_text(a, r"both\.txt", 60)                                           # the file's entry in the conflict list
+    gui.open_conflicts(a, POOL)
+    gui.wait_row(a, r"^both\.txt\b", 60)                                         # the file's entry in the conflict list
 
     def one_note():
         ns = conflict_notes(a)
@@ -318,8 +341,8 @@ def test_07_peer_offline_while_running(cluster, hub):
     assert re.fullmatch(r"both\.txt was changed on two devices at the same time\. .*", note["body"]), note
     for c in conflict_files(a):
         a.sh(f"rm -f {base}/{c}")
-    gui.wait_tray(a, "Everything in sync", 180)
-    gui.wait_tray(b, "Everything in sync", 180)
+    gui.wait_tray(a, "Everything is fine", 180)
+    gui.wait_tray(b, "Everything is fine", 180)
 
     def converged():
         ca, cb = a.read(f"{base}/both.txt"), b.read(f"{base}/both.txt")
@@ -328,14 +351,14 @@ def test_07_peer_offline_while_running(cluster, hub):
     assert len(conflict_notes(a)) == before + 1, conflict_notes(a)               # exactly one
 
 
-# The Backup view shows a hub that ssh cannot reach (model.ErrHubUnreachable,
-# KindConflict with code hub_unreachable) under ErrorText's heading for "conflict".
-HUB_ERROR = "Not possible right now"
+# "Hub & backup" has a box of its own for a hub that ssh cannot reach
+# (model.ErrHubUnreachable, code hub_unreachable).
+HUB_ERROR = "The hub cannot be reached"
 
 
 def _hub_row(d, timeout):
     """The "on the hub" version row, also when scrolled out of view (find
-    falls back to scrolled-out elements; texts and items list showing ones)."""
+    falls back to scrolled-out elements)."""
     return d.desk("find", "list item", r".*\bon the hub\b.*", "--timeout", timeout)
 
 
@@ -355,19 +378,19 @@ def test_08_hub_silent_outage(cluster, hub):
     h.drop()
     try:
         gui.open_pool(a, POOL)
-        gui.click(a, "Versions", role="link")
+        gui.tab(a, "Earlier versions")
         gui.fill(a, r"File or folder in the pool \(empty = whole pool\)", "doc.txt")
         gui.click(a, "Show versions", role="button")
         gui.wait_text(a, r"\bhub not reachable\b", 90, contains=True)           # the listing's note, no hang
         gui.wait_row(a, r"\bon this device\b", 30)
         assert _no_hub_row(a)
-        gui.nav(a, "Backup")
-        gui.wait_text(a, HUB_ERROR, 90, contains=True)                          # translated error heading
+        gui.nav(a, HUB_PAGE)
+        gui.wait_text(a, HUB_ERROR, 90)                                         # translated error heading
         gui.wait_text(a, r"\bhub not reachable\b", 30, contains=True)
     finally:
         h.undrop()
     gui.open_pool(a, POOL)
-    gui.click(a, "Versions", role="link")
+    gui.tab(a, "Earlier versions")
     gui.fill(a, r"File or folder in the pool \(empty = whole pool\)", "doc.txt")
 
     def hub_listed():                      # ssh and Syncthing need a moment after the outage: list again

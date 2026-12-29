@@ -1,18 +1,26 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { t, hasKey, formatDate, formatBytes, type Key } from '../lib/i18n/index.svelte';
+  import { t, hasKey, formatDate, formatBytes } from '../lib/i18n/index.svelte';
   import { ApiError, history, pending, poolStats, poolEvents, showPool, type HistoryFilter } from '../lib/api';
   import type { HistoryEntry, PendingView, PoolStatsView, PoolEvent, MemberView } from '../lib/gen/model';
+  import { pausePhase } from '../lib/pause';
+  import { href, PARTS, type Part } from '../lib/router.svelte';
+  import { connection } from '../lib/stores/connection.svelte';
   import Button from '../lib/ui/Button.svelte';
   import Field from '../lib/ui/Field.svelte';
+  import Panel from '../lib/ui/Panel.svelte';
+  import Phrase from '../lib/ui/Phrase.svelte';
+  import Tabs from '../lib/ui/Tabs.svelte';
   import ErrorText from './parts/ErrorText.svelte';
 
-  const tabs = ['changes', 'pending', 'stats', 'events'] as const;
-  type Tab = (typeof tabs)[number];
-  let { id, tab = 'changes' }: { id: string; tab?: Tab } = $props();
+  let { id, part = 'changes' }: { id: string; part?: Part } = $props();
 
   const LIMIT = 200;
-  let current = $state<Tab>(untrack(() => tab));
+  const uid = $props.id();
+  const panel = `${uid}-panel`;
+  const tabs = $derived(PARTS.map((p) => ({
+    id: p, label: t(`activity.tab.${p}`), href: href(`/pool/${encodeURIComponent(id)}/activity${p === 'changes' ? '' : `/${p}`}`),
+  })));
   let error = $state<ApiError | null>(null);
   let loading = $state(true);
   let entries = $state<HistoryEntry[]>([]);
@@ -28,7 +36,7 @@
   let applied: HistoryFilter = { limit: LIMIT };
   let seq = 0; // newest request wins
 
-  async function load(which: Tab) {
+  async function load(which: Part) {
     const mine = ++seq;
     loading = true;
     try {
@@ -59,21 +67,44 @@
       if (mine === seq) loading = false;
     }
   }
-  // only the tab and the pool trigger a load; the filter/device state is read untracked
+  // only the part and the pool trigger a load; the filter/device state is read untracked
   $effect(() => {
-    const w = current;
+    const w = part;
     void id;
     untrack(() => load(w));
   });
 
   // members for the pending selector, loaded after the load effect
-  $effect(() => {
-    const i = id;
-    if (current !== 'pending') return;
-    showPool(i).then(
-      (p) => (members = p.member_list.filter((m) => !m.self)),
+  function loadMembers() {
+    if (part !== 'pending') return;
+    showPool(id).then(
+      (p) => (members = (p.member_list ?? []).filter((m) => !m.self)),
       () => {}, // the selector is optional; the list itself reports errors
     );
+  }
+  $effect(loadMembers);
+
+  function reload() {
+    void load(part);
+    loadMembers();
+  }
+  // nothing here follows the watch, but what is from before the connection was lost is asked for again
+  let lost = false;
+  $effect(() => {
+    if (connection.state !== 'up') lost = true;
+    else if (lost) {
+      lost = false;
+      untrack(reload);
+    }
+  });
+
+  // What is waiting is not known during a pause, nor until Syncthing is back after it; "nothing" would stay.
+  let phase = pausePhase();
+  $effect(() => {
+    const now = pausePhase();
+    if (now === phase) return;
+    phase = now;
+    if (untrack(() => part) === 'pending') untrack(reload);
   });
 
   function applyFilter() {
@@ -86,101 +117,131 @@
     return hasKey(key) ? t(key) : a;
   }
 
+  /** The device chosen in "Waiting", '' for this one. */
+  const waitingFor = $derived(pendDevice && (members.find((m) => m.device === pendDevice)?.name || pend?.device_name || pendDevice));
+
   const maxDay = $derived(st ? Math.max(1, ...st.days.map((d) => d.local + d.remote)) : 1);
 </script>
 
-<div role="tablist">
-  {#each tabs as k (k)}
-    <button role="tab" aria-selected={current === k} onclick={() => (current = k)}>{t(`activity.tab.${k}` as Key)}</button>
-  {/each}
+<!-- that there is nothing is known only while connected -->
+{#snippet none(text: string)}<p class="muted">{connection.state === 'up' ? text : t('board.unknown')}</p>{/snippet}
+
+{#snippet who(name: string | undefined)}{#if name}<span class="dev">{name}</span>,{' '}{/if}{/snippet}
+
+<div class="activity">
+  <Tabs {tabs} current={part} label={t('pooldetail.activity')} {panel} />
+
+  <div id={panel} role="tabpanel" aria-labelledby="{panel}-tab-{part}">
+    {#if part === 'changes'}
+      <form onsubmit={(e) => { e.preventDefault(); applyFilter(); }}>
+        <Field id="fpath" label={t('history.filterPath')} bind:value={filterPath} />
+        <Field id="fdev" label={t('history.filterDevice')} bind:value={filterDevice} />
+        <Button variant="secondary" type="submit" disabled={loading}>{t('history.apply')}</Button>
+      </form>
+    {:else if part === 'pending'}
+      <div class="field member">
+        <label for="pdev">{t('pending.device')}</label>
+        <select id="pdev" bind:value={pendDevice} onchange={() => load('pending')}>
+          <option value="">{t('pending.thisDevice')}</option>
+          {#each members as m (m.device)}<option value={m.device}>{m.name || m.device}</option>{/each}
+        </select>
+      </div>
+    {/if}
+
+    {#if error}
+      <ErrorText {error} />
+      <div><Button variant="secondary" onclick={reload} busy={loading}>{t('common.retry')}</Button></div>
+    {/if}
+
+    {#if part === 'changes'}
+      {#if entries.length > 0}
+        <ul class="list" role="list">
+          {#each entries as e, i (i)}
+            <li>
+              <span class="main"><strong class="path">{e.action === 'gap' ? e.note : e.path}</strong> {actionText(e.action)}</span>
+              <span class="muted">{@render who(e.origin === 'local' ? t('history.origin.local') : e.device_name || e.device)}{formatDate(e.at)}</span>
+            </li>
+          {/each}
+        </ul>
+      {:else if !loading && !error}
+        {@render none(t('history.empty'))}
+      {/if}
+    {:else if part === 'pending'}
+      {#if !pend}
+        <!-- nothing to list (still loading or the load failed) -->
+      {:else if pend.total_items === 0}
+        <!-- while it loads this may be the answer for another device or from before the connection was lost -->
+        {#if loading}
+          <!-- said below -->
+        {:else if waitingFor && connection.state === 'up'}
+          <p class="muted"><Phrase text={(mark) => t('pending.noneFor', { device: mark(waitingFor) })} /></p>
+        {:else}
+          {@render none(t('pending.none'))}
+        {/if}
+      {:else}
+        <p>{t('pending.totals', { items: pend.total_items, bytes: formatBytes(pend.total_bytes) })}</p>
+        <ul class="list" role="list">
+          {#each pend.files as f (f.path)}
+            <li><strong class="main path">{f.path}</strong> <span class="muted">{formatBytes(f.size)}{f.group ? ` · ${f.group}` : ''}</span></li>
+          {/each}
+        </ul>
+        {#if pend.truncated}<p class="muted">{t('pending.truncated', { shown: pend.files.length, total: pend.total_items })}</p>{/if}
+      {/if}
+    {:else if part === 'stats' && st}
+      <Panel title={t('stats.days')}>
+        <div>
+          <div class="days">
+            {#each st.days as d (d.day)}
+              {@const label = t('stats.dayLabel', { day: d.day, local: d.local, remote: d.remote })}
+              <!-- one image per day for assistive technology: the bars alone carry no text (G7) -->
+              <div data-testid="day" class="day" role="img" aria-label={label} title={label}>
+                <div class="bars">
+                  <div class="bar local" style={`height:${(d.local / maxDay) * 100}%`}></div>
+                  <div class="bar remote" style={`height:${(d.remote / maxDay) * 100}%`}></div>
+                </div>
+                <span>{d.day.slice(5)}</span>
+              </div>
+            {/each}
+          </div>
+          <p class="legend"><span class="sw local"></span>{t('stats.local')} <span class="sw remote"></span>{t('stats.remote')}</p>
+        </div>
+      </Panel>
+    {:else if part === 'events'}
+      {#if events.length > 0}
+        <ol class="list">
+          {#each events as ev (ev.lamport + ev.device)}
+            <li>
+              <span class="main path">{ev.text}{#if !ev.applied}{' '}<em>{t('events.notApplied', { reason: ev.reason ?? '' })}</em>{/if}</span>
+              <span class="muted">{@render who(ev.device_name || ev.device)}{formatDate(ev.at)}</span>
+            </li>
+          {/each}
+        </ol>
+      {:else if !loading && !error}
+        {@render none(t('events.empty'))}
+      {/if}
+    {/if}
+    {#if loading && !error}<p class="muted">{t('activity.loading')}</p>{/if}
+  </div>
 </div>
 
-<ErrorText {error} />
-
-{#if current === 'changes'}
-  <form onsubmit={(e) => { e.preventDefault(); applyFilter(); }}>
-    <Field id="fpath" label={t('history.filterPath')} bind:value={filterPath} />
-    <Field id="fdev" label={t('history.filterDevice')} bind:value={filterDevice} />
-    <Button type="submit" disabled={loading}>{t('history.apply')}</Button>
-  </form>
-  {#if !loading && !error && entries.length === 0}
-    <p>{t('history.empty')}</p>
-  {:else}
-    <table>
-      <tbody>
-        {#each entries as e, i (i)}
-          <tr class={e.action}>
-            <td>{formatDate(e.at)}</td>
-            <td>{actionText(e.action)}</td>
-            <td class="path">{e.action === 'gap' ? e.note : e.path}</td>
-            <td class="dev">{e.origin === 'local' ? t('history.origin.local') : (e.device_name || e.device || '')}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  {/if}
-{:else if current === 'pending'}
-  <label>{t('pending.device')}
-    <select bind:value={pendDevice} onchange={() => load('pending')}>
-      <option value="">{t('pending.thisDevice')}</option>
-      {#each members as m (m.device)}<option value={m.device}>{m.name || m.device}</option>{/each}
-    </select>
-  </label>
-  {#if !pend}
-    <!-- nothing to list (still loading or the load failed) -->
-  {:else if pend.total_items === 0}
-    <p>{t('pending.none')}</p>
-  {:else}
-    <p>{t('pending.totals', { items: pend.total_items, bytes: formatBytes(pend.total_bytes) })}</p>
-    <ul>
-      {#each pend.files as f (f.path)}
-        <li><span class="path">{f.path}</span> · {formatBytes(f.size)}{f.group ? ` · ${f.group}` : ''}</li>
-      {/each}
-    </ul>
-    {#if pend.truncated}<p>{t('pending.truncated', { shown: pend.files.length, total: pend.total_items })}</p>{/if}
-  {/if}
-{:else if current === 'stats' && st}
-  <h2>{t('stats.days')}</h2>
-  <div class="days">
-    {#each st.days as d (d.day)}
-      {@const label = t('stats.dayLabel', { day: d.day, local: d.local, remote: d.remote })}
-      <!-- one image per day for assistive technology: the bars alone carry no text (G7) -->
-      <div data-testid="day" class="day" role="img" aria-label={label} title={label}>
-        <div class="bars">
-          <div class="bar local" style={`height:${(d.local / maxDay) * 100}%`}></div>
-          <div class="bar remote" style={`height:${(d.remote / maxDay) * 100}%`}></div>
-        </div>
-        <span>{d.day.slice(5)}</span>
-      </div>
-    {/each}
-  </div>
-  <p class="legend"><span class="sw local"></span>{t('stats.local')} <span class="sw remote"></span>{t('stats.remote')}</p>
-{:else if current === 'events'}
-  {#if !loading && !error && events.length === 0}
-    <p>{t('events.empty')}</p>
-  {:else}
-    <ol>
-      {#each events as ev (ev.lamport + ev.device)}
-        <li class:inactive={!ev.applied}>
-          {formatDate(ev.at)} · <span class="dev">{ev.device_name || ev.device}</span> · <span>{ev.text}</span>
-          {#if !ev.applied}<em>{t('events.notApplied', { reason: ev.reason ?? '' })}</em>{/if}
-        </li>
-      {/each}
-    </ol>
-  {/if}
-{/if}
-{#if loading && !error}<p class="muted">{t('activity.loading')}</p>{/if}
-
 <style>
-  .days { display: flex; gap: 0.5rem; align-items: flex-end; height: 8rem; }
+  .activity, [role='tabpanel'] { display: flex; flex-direction: column; gap: 14px; }
+  p, .activity :global(.field), .activity :global(.error-text) { margin: 0; }
+  form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 16px; }
+  form :global(.field) { flex: 1 1 200px; }
+  .member { align-self: flex-start; min-width: min(320px, 100%); max-width: 100%; }
+  li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
+  .main { flex: 1 1 260px; min-width: 0; }
+  em { color: var(--mut); }
+  .days { display: flex; gap: 0.5rem; align-items: flex-end; height: 10rem; }
   .day { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; flex: 1; }
   .bars { display: flex; align-items: flex-end; gap: 2px; flex: 1; width: 100%; justify-content: center; }
   .bar { width: 1rem; min-height: 1px; }
-  .bar.local, .sw.local { background: var(--accent); }
-  .bar.remote, .sw.remote { background: var(--muted); }
+  .bar.local, .sw.local { background: var(--acc); }
+  .bar.remote, .sw.remote { background: var(--mut); }
   .sw { display: inline-block; width: 0.7rem; height: 0.7rem; margin-right: 0.25rem; }
+  .sw.remote { margin-left: 12px; }
   .legend { margin-top: 0.5rem; }
-  .inactive { opacity: 0.6; }
   .path, .dev { overflow-wrap: anywhere; unicode-bidi: isolate; }
-  .muted { color: var(--muted); }
+  .muted { color: var(--mut); min-width: 0; }
 </style>

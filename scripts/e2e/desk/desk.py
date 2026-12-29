@@ -16,7 +16,8 @@ import poll  # noqa: E402
 
 APP = "blackup-gui"
 CHOOSER_TITLE = "Select Folder"
-TRANSPARENT = {"filler", "scroll pane", "section", "panel"}  # WebKit wrappers often without SHOWING
+# WebKit wrappers often without SHOWING; the page itself loses it when scrolled by more than the window's height
+TRANSPARENT = {"filler", "scroll pane", "section", "panel", "document web"}
 EDIT_ROLES = "entry|spin button|text|password text|combo box"  # combo box: harmless, see _entry
 BUTTON_ROLES = "push button|button"  # HTML buttons are `button`, GTK ones may be `push button`
 
@@ -196,7 +197,7 @@ def walk(root=None, only_showing=True):
 
 
 def subtree_text(x):
-    return joined([text_of(y) or y.get_name() or "" for y in walk(x)])
+    return joined([text_of(y) or y.get_name() or "" for y in walk(x, only_showing=False)])
 
 
 def elements(role_re, name_re=None, root=None, contains=False):
@@ -215,6 +216,19 @@ def elements(role_re, name_re=None, root=None, contains=False):
         if hits:
             return hits
     return []
+
+
+def containers(role_re):
+    """All rows, groups ... of a role in the page's order, scrolled-out ones too:
+    a list in the sidebar shows whatever else is scrolled out."""
+    hits = []
+    for x in walk(only_showing=False):
+        try:
+            if re.fullmatch(role_re, x.get_role_name()):
+                hits.append(x)
+        except Exception:  # noqa: BLE001
+            continue
+    return hits
 
 
 def _activate(x):
@@ -263,12 +277,12 @@ def cmd_click_in(a):
     crole, ctext, role, name = a.rest
 
     def find():
-        containers = elements(crole)
-        i = first_match([subtree_text(c) for c in containers], ctext)
+        rows = containers(crole)
+        i = first_match([subtree_text(c) for c in rows], ctext)
         if i is None:
             return None
-        inner = elements(role, name, root=containers[i])  # only the first container, never a later one
-        return (subtree_text(containers[i]), inner[0]) if inner else None
+        inner = elements(role, name, root=rows[i])  # only the first container, never a later one
+        return (subtree_text(rows[i]), inner[0]) if inner else None
     text, x = _wait(find, a.timeout, f"{role} {name!r} in {crole} containing {ctext!r}",
                     name, lambda: _labels(role))
     _activate(x)  # the click may remove the row: its text was read before
@@ -349,7 +363,7 @@ def cmd_texts(a):
 
 
 def cmd_items(a):
-    return [subtree_text(x) for x in elements(a.rest[0])]
+    return [subtree_text(x) for x in containers(a.rest[0])]
 
 
 def cmd_find(a):

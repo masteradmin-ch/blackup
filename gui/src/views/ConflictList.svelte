@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import * as api from '../lib/api';
   import type { ConflictItem, ResolveItemResult } from '../lib/gen/model';
+  import { focusPage } from '../lib/focus';
   import { t, hasKey, formatDuration } from '../lib/i18n/index.svelte';
   import { canAct } from '../lib/stores/connection.svelte';
   import { reloadTopics } from '../lib/stores/topics.svelte';
@@ -25,8 +26,9 @@
     | { file: ConflictFileGroup; other: ConflictItem | null }
     | { keep: Keep; files: ConflictFileGroup[]; git: number; several: number };
 
-  let { ref, view, apiLevel, versionsHref }: {
-    ref: string; view: api.Conflicts | null; apiLevel: number | null; versionsHref: string;
+  /** current: view is the present state, so an empty one means that there are none. */
+  let { ref, view, apiLevel, versionsHref, current = true }: {
+    ref: string; view: api.Conflicts | null; apiLevel: number | null; versionsHref: string; current?: boolean;
   } = $props();
 
   const uid = $props.id();
@@ -143,7 +145,7 @@
       choice = null;
       busy = false;
       // the watch also sends the conflicts topic; reload now so the list follows right away
-      void reloadTopics(['conflicts']);
+      void reloadTopics(['conflicts']).then(tick).then(focusPage); // the button that opened the dialog went with its file
     }
   }
 </script>
@@ -160,49 +162,51 @@
   <ErrorText {error} />
 {/snippet}
 
-{#if items.length === 0}
-  {@render outcome()}
-  <p class="empty" data-testid="conflicts-empty">{t('detail.noConflicts')}</p>
-{:else if !canResolve}
-  {#if apiLevel !== null}<p class="muted" data-testid="conflicts-old-daemon">{t('conflicts.oldDaemon')}</p>{/if}
-  <ul class="list" data-testid="conflicts">
-    {#each items as i (i.path)}<li class="mono">{i.path}</li>{/each}
-  </ul>
-{:else}
-  <p data-testid="conflicts-intro"><strong>{t('conflicts.intro', { count: files.length })}</strong> {t('conflicts.introHint')}</p>
-  {#if apiLevel !== null && apiLevel >= GIT_LEVEL && files.some((f) => f.git)}<ConflictGitHint />{/if}
-  <div class="controls" data-testid="conflicts-controls">
-    <label class="all">
-      <input type="checkbox" checked={allShown} disabled={shown.length === 0} onchange={toggleAll} data-testid="conflicts-select-all" />
-      {t('conflicts.selectAll')}
-    </label>
-    <Field id="{uid}-filter" label={t('conflicts.filter')} bind:value={filter} mono testid="conflicts-filter" />
-    <div class="actions">
-      <Button variant="secondary" disabled={locked || bulkPlan(shown, 'current').files.length === 0} onclick={() => ask('current', shown)}
-              testid="conflicts-keep-all">{t('conflicts.keepAll')}</Button>
-      {#if chosen.length > 0}
-        <Button variant="secondary" disabled={locked || bulkPlan(chosen, 'current').files.length === 0} onclick={() => ask('current', chosen)}
-                testid="conflicts-keep-selected">{t('conflicts.keepSelected')}</Button>
-        <Button variant="secondary" disabled={locked || bulkPlan(chosen, 'copy').files.length === 0} onclick={() => ask('copy', chosen)}
-                testid="conflicts-take-selected">{t('conflicts.takeSelected')}</Button>
-      {/if}
-    </div>
-  </div>
-  {@render outcome()}
-
-  {#if shown.length === 0}
-    <p class="empty" data-testid="conflicts-no-match">{t('conflicts.noMatch')}</p>
-  {:else}
-    <ul class="list" data-testid="conflicts">
-      {#each shown as f (f.path)}
-        <ConflictFile {ref} file={f} disabled={locked} reason={reasons.get(f.path)} selected={selected.has(f.path)}
-                      onselect={() => toggle(f.path)} onkeep={() => { choice = { file: f, other: null }; }}
-                      ontake={(other) => { choice = { file: f, other }; }} />
-      {/each}
+<div class="conflicts">
+  {#if items.length === 0}
+    {@render outcome()}
+    {#if current}<p class="empty" data-testid="conflicts-empty"><span>{t('detail.noConflicts')}</span> {t('detail.noConflictsHint')}</p>{/if}
+  {:else if !canResolve}
+    {#if apiLevel !== null}<p class="muted" data-testid="conflicts-old-daemon">{t('conflicts.oldDaemon')}</p>{/if}
+    <ul class="list" role="list" data-testid="conflicts">
+      {#each items as i (i.path)}<li class="mono">{i.path}</li>{/each}
     </ul>
+  {:else}
+    <p data-testid="conflicts-intro"><strong>{t('conflicts.intro', { count: files.length })}</strong> {t('conflicts.introHint')}</p>
+    {#if apiLevel !== null && apiLevel >= GIT_LEVEL && files.some((f) => f.git)}<ConflictGitHint />{/if}
+    <div class="controls" data-testid="conflicts-controls">
+      <label class="all">
+        <input type="checkbox" checked={allShown} disabled={shown.length === 0} onchange={toggleAll} data-testid="conflicts-select-all" />
+        {t('conflicts.selectAll')}
+      </label>
+      <Field id="{uid}-filter" label={t('conflicts.filter')} bind:value={filter} mono testid="conflicts-filter" />
+      <div class="actions">
+        <Button variant="secondary" disabled={locked || bulkPlan(shown, 'current').files.length === 0} onclick={() => ask('current', shown)}
+                testid="conflicts-keep-all">{t('conflicts.keepAll')}</Button>
+        {#if chosen.length > 0}
+          <Button variant="secondary" disabled={locked || bulkPlan(chosen, 'current').files.length === 0} onclick={() => ask('current', chosen)}
+                  testid="conflicts-keep-selected">{t('conflicts.keepSelected')}</Button>
+          <Button variant="secondary" disabled={locked || bulkPlan(chosen, 'copy').files.length === 0} onclick={() => ask('copy', chosen)}
+                  testid="conflicts-take-selected">{t('conflicts.takeSelected')}</Button>
+        {/if}
+      </div>
+    </div>
+    {@render outcome()}
+
+    {#if shown.length === 0}
+      <p class="empty" data-testid="conflicts-no-match">{t('conflicts.noMatch')}</p>
+    {:else}
+      <ul class="list" role="list" data-testid="conflicts">
+        {#each shown as f (f.path)}
+          <ConflictFile {ref} file={f} disabled={locked} reason={reasons.get(f.path)} selected={selected.has(f.path)}
+                        onselect={() => toggle(f.path)} onkeep={() => { choice = { file: f, other: null }; }}
+                        ontake={(other) => { choice = { file: f, other }; }} />
+        {/each}
+      </ul>
+    {/if}
+    {#if retention}<p class="muted" data-testid="conflicts-retention">{retention}</p>{/if}
   {/if}
-  {#if retention}<p class="muted" data-testid="conflicts-retention">{retention}</p>{/if}
-{/if}
+</div>
 
 <ConfirmDialog open={choice !== null} title={t('conflicts.confirmTitle')} confirmLabel={t('conflicts.confirmOk')} {busy}
                onconfirm={confirm} oncancel={cancel}>
@@ -218,10 +222,12 @@
 </ConfirmDialog>
 
 <style>
-  .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 1rem; margin-bottom: 0.5rem; }
-  .controls .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .all { display: inline-flex; align-items: baseline; gap: 0.4rem; }
-  .list { list-style: none; padding: 0; margin: 0; }
+  .conflicts { display: flex; flex-direction: column; gap: 14px; }
+  .conflicts p, .conflicts :global(.error-text), .conflicts :global(.field) { margin: 0; }
+  .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 16px; }
+  .controls :global(.field) { flex: 1 1 220px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .all { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
   .mono { unicode-bidi: isolate; overflow-wrap: anywhere; }
-  .muted { color: var(--muted); }
+  .muted { color: var(--mut); }
 </style>

@@ -42,7 +42,7 @@ describe('DaemonBanner', () => {
     await fireEvent.click(screen.getByTestId('start-daemon'));
     await settle();
     expect(fake.startCalls).toBe(1);
-    expect(screen.getByTestId('daemon-down')).toHaveTextContent('Start requested (spawn)');
+    expect(screen.getByTestId('daemon-down')).toHaveTextContent('blackup is being started. This can take a moment.');
   });
 
   // G5: the reason is a code translated in the UI, never English text from the shell
@@ -56,7 +56,7 @@ describe('DaemonBanner', () => {
     connection.reason = 'closed';
     render(DaemonBanner);
     await settle();
-    expect(screen.getByTestId('daemon-down')).toHaveTextContent('Grund: Der Daemon hat die Verbindung beendet.');
+    expect(screen.getByTestId('daemon-down')).toHaveTextContent('Grund: blackup hat die Verbindung beendet.');
   });
 
   it('shows the generic error text for a code it does not know', async () => {
@@ -88,13 +88,13 @@ describe('DaemonBanner', () => {
     expect(fake.settings.blackup_path).toBe('/opt/blackup');
   });
 
-  it('reports a too old daemon with both versions and levels', async () => {
+  it('reports a too old daemon with both versions', async () => {
     connection.apiLevel = 1;
     connection.daemonVersion = '0.3.0';
     render(DaemonBanner);
     await settle();
     expect(screen.getByTestId('daemon-too-old')).toHaveTextContent(
-      'The daemon 0.3.0 has API level 1, but this GUI 0.4.0-test needs level 2.',
+      'blackup 0.3.0 is too old for this window 0.4.0-test. Please update it.',
     );
   });
 

@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy } from 'svelte';
   import * as api from '../lib/api';
   import { t } from '../lib/i18n/index.svelte';
+  import { href } from '../lib/router.svelte';
   import { canAct } from '../lib/stores/connection.svelte';
+  import { topicStore } from '../lib/stores/topics.svelte';
   import { copySecret, CLEAR_AFTER_MS } from '../lib/clipboard';
   import Field from '../lib/ui/Field.svelte';
   import Button from '../lib/ui/Button.svelte';
@@ -10,30 +12,24 @@
 
   let { ref }: { ref: string } = $props();
 
-  let pool = $state('');
-  const label = $derived(pool || ref);
-  let code = $state('');
+  const pool = topicStore('pools', () => api.showPool(ref), { retry: true });
+  // a pool that is opened, here or elsewhere, has a code
+  const code = topicStore('pools', () => api.invite(ref), { retry: true });
+  const label = $derived(pool.value?.name ?? (pool.error ? ref : ''));
   let copied = $state(false);
-  let error = $state<api.ApiError | null>(null);
-
-  onMount(async () => {
-    try {
-      const [d, c] = await Promise.all([api.showPool(ref), api.invite(ref)]);
-      pool = d.name;
-      code = c;
-    } catch (e) {
-      error = api.toApiError(e);
-    }
-  });
 
   let copyError = $state<api.ApiError | null>(null);
   let hintTimer: ReturnType<typeof setTimeout> | null = null;
-  onDestroy(() => { if (hintTimer) clearTimeout(hintTimer); });
+  onDestroy(() => {
+    if (hintTimer) clearTimeout(hintTimer);
+    pool.dispose();
+    code.dispose();
+  });
 
   async function copy() {
     if (hintTimer) clearTimeout(hintTimer);
     try {
-      await copySecret(code);
+      await copySecret(code.value ?? '');
     } catch (e) {
       copied = false;
       copyError = api.toApiError(e);
@@ -46,13 +42,26 @@
   }
 </script>
 
-<h1 class="ellipsis" title={label}>{t('invite.title', { pool: label })}</h1>
-{#if error}
-  <ErrorText {error} />
+<h1 class="ellipsis" title={label}>{label ? t('invite.title', { pool: label }) : t('detail.invite')}</h1>
+<p class="muted">{t('invite.text')}</p>
+{#if code.error}
+  <ErrorText error={code.error} />
 {:else}
-  <p>{t('invite.text')}</p>
-  <Field id="invite-code" label={t('join.code')} value={code} readonly multiline mono testid="invite-code" />
-  <Button onclick={copy} disabled={!code || !canAct()} testid="invite-copy">{t('invite.copy')}</Button>
-  <ErrorText error={copyError} />
-  {#if copied}<p data-testid="invite-copied">{t('invite.copied')}</p>{/if}
+  <div class="panel">
+    <div>
+      <Field id="invite-code" label={t('join.code')} value={code.value ?? ''} readonly multiline mono testid="invite-code" />
+      <div class="row">
+        <Button onclick={copy} disabled={!code.value || !canAct()} testid="invite-copy">{t('invite.copy')}</Button>
+        {#if copied}<p role="status" data-testid="invite-copied">{t('invite.copied')}</p>{/if}
+      </div>
+      <ErrorText error={copyError} />
+    </div>
+  </div>
 {/if}
+<p><a href={href(`/pool/${encodeURIComponent(ref)}`)}>{t('common.back')}</a></p>
+
+<style>
+  .muted { color: var(--mut); }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  .row p { margin: 0; }
+</style>

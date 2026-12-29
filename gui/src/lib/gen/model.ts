@@ -302,6 +302,17 @@ export interface PoolSummary {
   members_synced: number /* int */;
   other_members: number /* int */;
   error?: string;
+  /**
+   * MemberList are the pool's members (API level 5; before that only
+   * PoolDetail had it).
+   */
+  member_list: MemberView[] | undefined;
+  /**
+   * The settings (API level 5; before that only PoolDetail had them).
+   * Ignores is nil, and left out, if the pool log cannot be read.
+   */
+  ignores?: string[];
+  keep_versions_s: number | undefined;
 }
 /**
  * MemberView is one member of a pool as shown to the user. The sync fields
@@ -314,9 +325,15 @@ export interface MemberView {
   self: boolean;
   online: boolean;
   /**
-   * LastSeen is nil if the member was never seen.
+   * LastSeen is nil if the member was never seen, or if that is not known
+   * (see NeverSeen).
    */
   last_seen?: string /* RFC 3339 */;
+  /**
+   * NeverSeen says that Syncthing was asked and has never seen the member
+   * (since API level 5).
+   */
+  never_seen?: boolean;
   /**
    * Completion (0..100) is nil if unknown: pool not member or query failed.
    */
@@ -355,8 +372,6 @@ export interface PoolSettings {
  * PoolDetail is the full view of a pool.
  */
 export interface PoolDetail extends PoolSummary {
-  member_list: MemberView[];
-  ignores: string[];
   conflicts: number /* int */; // conflict copies
   /**
    * ConflictFiles is the number of files they belong to (API level 4).
@@ -366,7 +381,6 @@ export interface PoolDetail extends PoolSummary {
    * ConflictsError is set when the pool folder could not be scanned; Conflicts is then unknown.
    */
   conflicts_error?: string;
-  keep_versions_s: number /* int */;
 }
 /**
  * LeaveResult is returned by leaving a pool. Note is set when the pool was

@@ -112,15 +112,14 @@ func (f *fake) ShowPool(_ context.Context, ref string) (model.PoolDetail, error)
 		return model.PoolDetail{PoolSummary: model.PoolSummary{Name: ref, Status: "joining"}}, f.rec("ShowPool:" + ref)
 	}
 	return model.PoolDetail{
-		PoolSummary: model.PoolSummary{ID: "abcd", Name: ref, Path: "/p", Status: "member", State: "idle", Completion: 100, Open: true, Members: 2, Online: 1},
-		MemberList: []model.MemberView{
+		PoolSummary: model.PoolSummary{ID: "abcd", Name: ref, Path: "/p", Status: "member", State: "idle", Completion: 100, Open: true, Members: 2, Online: 1, MemberList: []model.MemberView{
 			{Device: "AAAAAAA-XYZ", Name: "desktop", Self: true},
 			{Device: "BBBBBBB-XYZ", Name: "lap", Online: true, Completion: ptr(100.0), LastSynced: ptr(time.Date(2026, 9, 28, 13, 1, 0, 0, time.Local))},
 			{Device: "CCCCCCC-XYZ", Name: "hub", LastSeen: ptr(time.Date(2026, 9, 28, 14, 2, 0, 0, time.Local)),
 				Completion: ptr(97.5), NeedFiles: 3, NeedBytes: 12000, Addresses: []string{"tcp://hub:1"}},
 			{Device: "DDDDDDD-XYZ", Name: "old"},
-		},
-		Ignores: []string{"a"}, Conflicts: 1,
+		}, Ignores: []string{"a"}},
+		Conflicts: 1,
 	}, f.rec("ShowPool:" + ref)
 }
 func ptr[T any](v T) *T { return &v }
@@ -719,8 +718,8 @@ func (f *ctlFake) ListPools(context.Context) ([]model.PoolSummary, error) {
 
 func (f *ctlFake) ShowPool(_ context.Context, ref string) (model.PoolDetail, error) {
 	return model.PoolDetail{
-		PoolSummary: model.PoolSummary{Name: ref, Path: "/p", Status: "member", State: "idle", Error: "boom\x1bevil"},
-		MemberList:  []model.MemberView{{Device: "AAAAAAA-XYZ", Name: "lap\x07top", Online: true}},
+		PoolSummary: model.PoolSummary{Name: ref, Path: "/p", Status: "member", State: "idle", Error: "boom\x1bevil",
+			MemberList: []model.MemberView{{Device: "AAAAAAA-XYZ", Name: "lap\x07top", Online: true}}},
 	}, nil
 }
 
@@ -936,10 +935,10 @@ func TestPendingNothingMissingAndJSON(t *testing.T) {
 // gets no "missing 0 files" hint.
 func TestShowHintOnlyForMissingFiles(t *testing.T) {
 	var b bytes.Buffer
-	printDetail(&b, model.PoolDetail{PoolSummary: model.PoolSummary{Name: "p"}, MemberList: []model.MemberView{
+	printDetail(&b, model.PoolDetail{PoolSummary: model.PoolSummary{Name: "p", MemberList: []model.MemberView{
 		{Device: "EEEEEEE-XYZ", Name: "gone", Completion: ptr(99.0), NeedFiles: 0},
 		{Device: "FFFFFFF-XYZ", Name: "lag", Completion: ptr(90.0), NeedFiles: 4},
-	}})
+	}}})
 	out := b.String()
 	if strings.Contains(out, "gone is missing") || !strings.Contains(out, "lag is missing 4 files – see: blackup pool pending p --device FFFFFFF") {
 		t.Fatalf("output:\n%s", out)

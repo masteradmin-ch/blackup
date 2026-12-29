@@ -16,13 +16,15 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
-// resolveIn finds ref, the exact pool name or a unique ID prefix of at
-// least 4 characters. A name wins over an ID prefix; a name that several
-// pools carry is ambiguous.
+// resolveIn finds ref, a pool ID, the exact pool name or a unique ID prefix
+// of at least 4 characters. An ID wins over a name, a name over an ID
+// prefix; a name that several pools carry is ambiguous.
 func resolveIn(pools []model.BackupPool, ref string) (model.BackupPool, error) {
 	var named, hits []model.BackupPool
 	for _, p := range pools {
 		switch {
+		case p.ID == ref:
+			return p, nil
 		case p.Name == ref:
 			named = append(named, p)
 		case len(ref) >= 4 && strings.HasPrefix(p.ID, ref):

@@ -16,6 +16,12 @@ describe('placeError', () => {
     const u = new ApiError('usage', 'something odd');
     expect(placeError(u, fields)).toEqual({ form: u });
   });
+  it('a refusal because of the pause belongs to no field, whatever its reason names', () => {
+    for (const code of ['paused', 'syncthing_not_ready']) {
+      const e = new ApiError('conflict', 'Syncthing does not start: no such directory', code);
+      expect(placeError(e, fields)).toEqual({ form: e });
+    }
+  });
   it('treats regex characters in the field words literally', () => {
     const e = new ApiError('usage', 'bad value in item');
     expect(placeError(e, { f: ['.*', 'it(em'] })).toEqual({ form: e });

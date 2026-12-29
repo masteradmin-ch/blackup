@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"math"
 	"slices"
 	"time"
 
@@ -76,13 +77,32 @@ func watchSource(d watchDeps) watch.Source {
 			Summary: sum,
 			Fingerprints: map[string]string{
 				model.TopicStatus:    watch.Fingerprint(status),
-				model.TopicPools:     watch.Fingerprint(pools),
+				model.TopicPools:     watch.Fingerprint(stablePools(pools)),
 				model.TopicConflicts: conflictsPrint,
 				model.TopicAlarms:    watch.Fingerprint(alarms),
 				model.TopicBackup:    watch.Fingerprint(bk),
 			},
 		}, nil
 	}
+}
+
+// stablePools drops of each member what moves all the time (when it was seen
+// or in sync, bytes, fractions of a percent), so that an idle connected pool
+// causes no events. A new whole percent or missing file count stays one.
+func stablePools(pools []model.PoolSummary) []model.PoolSummary {
+	out := slices.Clone(pools)
+	for i := range out {
+		out[i].MemberList = slices.Clone(out[i].MemberList)
+		for j := range out[i].MemberList {
+			mv := &out[i].MemberList[j]
+			mv.LastSeen, mv.NeverSeen, mv.LastSynced, mv.NeedBytes = nil, false, nil, 0
+			if mv.Completion != nil {
+				pct := math.Floor(*mv.Completion)
+				mv.Completion = &pct
+			}
+		}
+	}
+	return out
 }
 
 // stableBackup drops Next where it is not after now: a due or running backup

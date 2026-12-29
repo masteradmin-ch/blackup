@@ -1,5 +1,7 @@
 import * as api from '../api';
 import { ipc, type DownReason, type WatchMsg } from '../ipc';
+import { knowOutdated } from '../needs.svelte';
+import { forgetWish, pausePhase } from '../pause';
 import { connection, MIN_API_LEVEL, summary } from './connection.svelte';
 import { reloadTopics } from './topics.svelte';
 
@@ -19,6 +21,34 @@ const STARTING_RECHECK_MS = 3000;
 let startingTimer: ReturnType<typeof setInterval> | null = null;
 // Bumped per down/event message (connecting must not invalidate a pending down): continuations of older messages are discarded.
 let generation = 0;
+
+/** What the events so far asked to reload. An event that is overtaken while it waits leaves its share to the newer one. */
+let due: Set<string> | 'all' = new Set();
+
+/** Called as soon as it is due, not only when the reload starts: the status may have to be asked in between. */
+function markAlarms(): void {
+  if (due === 'all' || due.has('alarms')) knowOutdated(true);
+}
+
+function reloadDue(): Promise<void> {
+  markAlarms(); // again: an older request may have been answered meanwhile
+  const topics = due === 'all' ? due : [...due];
+  due = new Set();
+  return reloadTopics(topics);
+}
+
+function levelTooOld(): boolean {
+  return connection.apiLevel !== null && connection.apiLevel < MIN_API_LEVEL;
+}
+
+/** A too-old daemon sends no events, so everything is asked for when it is found. */
+async function setUpTooOld(): Promise<void> {
+  stopStartingTimer();
+  connection.state = 'up';
+  connection.reason = '';
+  due = 'all';
+  await reloadDue();
+}
 
 function stopStartingTimer(): void {
   if (startingTimer !== null) clearInterval(startingTimer);
@@ -62,15 +92,14 @@ export async function onWatchMsg(m: WatchMsg): Promise<void> {
       }
       // Decide only after the status check, so "not running" never flashes.
       // An old daemon has no /v1/watch: it answers status, so say "too old".
+      const known = connection.state === 'up' && levelTooOld();
       const r = await refreshStatus();
       if (mine !== generation) return;
       if (r instanceof api.ApiError) {
         if (r.kind === 'starting') setStarting();
         else setDown(m.code);
       } else if (r.level < MIN_API_LEVEL) {
-        stopStartingTimer();
-        connection.state = 'up';
-        connection.reason = '';
+        if (!known) await setUpTooOld();
       } else {
         setDown(m.code);
       }
@@ -81,20 +110,22 @@ export async function onWatchMsg(m: WatchMsg): Promise<void> {
       const ev = m.event;
       const wasUp = connection.state === 'up';
       stopStartingTimer();
+      const phase = pausePhase();
       summary.value = ev.summary;
+      if (pausePhase() !== phase) forgetWish();
       connection.state = 'up';
       connection.reason = '';
       if (!wasUp || ev.boot !== connection.boot) {
         connection.boot = ev.boot;
-        await refreshStatus();
-        if (mine !== generation) return;
-        await reloadTopics('all');
-      } else {
-        // the level is unknown or too low (a new daemon may have replaced an old one): re-read it
-        if (connection.apiLevel === null || connection.apiLevel < MIN_API_LEVEL) await refreshStatus();
-        if (mine !== generation) return;
-        await reloadTopics(ev.topics);
+        due = 'all';
+      } else if (due !== 'all') {
+        for (const topic of ev.topics) due.add(topic);
       }
+      markAlarms();
+      // the level is also re-read while unknown or too low: a new daemon may have replaced an old one
+      if (due === 'all' || connection.apiLevel === null || levelTooOld()) await refreshStatus();
+      if (mine !== generation) return;
+      await reloadDue();
     }
   }
 }
@@ -107,7 +138,7 @@ export async function onWatchMsg(m: WatchMsg): Promise<void> {
  * "starting", show "down".
  */
 export async function recheckDaemon(opts: { tick?: boolean } = {}): Promise<void> {
-  const tooOld = connection.state === 'up' && connection.apiLevel !== null && connection.apiLevel < MIN_API_LEVEL;
+  const tooOld = connection.state === 'up' && levelTooOld();
   // The 5-min tick also checks 'connecting' without a timer: the starting timer stopped, the daemon may have died since.
   const stuck = opts.tick === true && connection.state === 'connecting';
   if (!tooOld && startingTimer === null && !stuck) return;
@@ -119,7 +150,7 @@ export async function recheckDaemon(opts: { tick?: boolean } = {}): Promise<void
   } else if (connection.state === 'connecting') {
     // status answers: the watch reconnects by itself, so stop polling
     stopStartingTimer();
-    if (r.level < MIN_API_LEVEL) connection.state = 'up';
+    if (r.level < MIN_API_LEVEL) await setUpTooOld();
   }
 }
 
@@ -130,6 +161,7 @@ export async function startWatch(): Promise<void> {
 export function _resetWatchForTests(): void {
   stopStartingTimer();
   generation = 0;
+  due = new Set();
   connection.state = 'connecting';
   connection.reason = '';
   connection.boot = '';

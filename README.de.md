@@ -132,6 +132,14 @@ Shell-History: `blackup pool join - --path ~/projects`.
 
 ## Befehle
 
+`<pool>` ist der Name, die ID oder der Anfang der ID (mindestens 4 Zeichen). Passt mehreres,
+gewinnt die genaue ID, dann der Name. Neue Pools (`create`, `join`) können deshalb keinen
+Namen haben, der wie eine Pool-ID aussieht: 16 Zeichen, nur a bis z und 2 bis 7. Hat der
+Pool, dem du beitrittst, einen solchen Namen, wähle mit `--name` einen anderen. Ein Pool, der
+schon so heisst, behält seinen Namen und geht wie bisher; nur wenn sein Name die ID eines
+anderen Pools auf diesem Gerät ist, meint der Name diesen anderen. Nimm dann seine eigene ID
+(`blackup pool list --json` oder die Seite des Pools im Fenster).
+
 | Befehl | Wirkung |
 |---|---|
 | `blackup status` | Dienst, Syncthing und alle Pools |

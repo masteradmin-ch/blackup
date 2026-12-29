@@ -125,14 +125,16 @@ flattern und drosseln kann, ohne root-Rechte.
 | `remotesettings_test.go` | **R1–R2**: Remote-Einstellungen für die Sicherung abgelehnt bzw. innerhalb der Grenzen erlaubt |
 
 **GUI-WebDriver-Tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
-`stage3-conflicts.e2e.ts`)
+`stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`)
 starten zwei Test-Daemons auf freien Loopback-Ports (nie 22000) unter einem
 gemeinsamen Temp-Ordner, der am Ende gelöscht wird, und steuern die Debug-App
 über `tauri-driver`: Übersicht, Pool erstellen und beitreten mit
-Push-Aktualisierung, "Daemon läuft nicht" und "Daemon starten",
-Ausschlussliste, eine Version wiederherstellen, Sprache wechseln, bei drei
-Dateien auf einmal die gültige Version behalten und bei einer nach einem
-Blick auf die Unterschiede die andere verwenden.
+Push-Aktualisierung, "blackup läuft nicht" und "blackup starten",
+Ausschlussliste, eine Version wiederherstellen, ändern, wann etwas gemeldet wird, ein
+Hub, der nicht erreichbar ist, Links älterer Versionen, die jetzt zu einem Abschnitt der
+Einstellungen führen, Sprache und Farbschema wechseln, bei drei
+Dateien auf einmal die gültige Version behalten, bei einer nach einem
+Blick auf die Unterschiede die andere verwenden, pausieren und fortsetzen.
 
 ## Desktop-Ende-zu-Ende-Suite
 
@@ -200,24 +202,28 @@ beiden.
 
 | Test | Prüft |
 |---|---|
-| `test_stage1.py::test_01` | die GUI startet, das Tray zeigt "Everything in sync", das Fenster die leere Übersicht |
-| `test_stage1.py::test_02` | Daemon über die CLI gestoppt: Tray "Daemon not running" innerhalb von 3 s, zuletzt bekannte Pools als "Unknown", Banner mit übersetztem Grund |
-| `test_stage1.py::test_03` | "Start daemon" aus dem Tray (Direktstart, ohne systemd); der Daemon überlebt das Beenden der GUI |
+| `test_stage1.py::test_01` | die GUI startet, das Tray zeigt "Everything is fine", das Fenster die leere Übersicht |
+| `test_stage1.py::test_02` | Daemon über die CLI gestoppt: Tray "Not running" innerhalb von 3 s, zuletzt bekannte Pools als "Unknown", die Übersicht mit übersetztem Grund |
+| `test_stage1.py::test_03` | "Start blackup" aus dem Tray (Direktstart, ohne systemd); der Daemon überlebt das Beenden der GUI |
 | `test_stage1.py::test_04` | Pool im Fenster erstellen, Einladungscode kopieren |
 | `test_stage1.py::test_05` | Beitritt in der GUI auf `peer`, während beide Geräte schon verbunden sind; jedes zeigt den Namen des anderen |
 | `test_stage1.py::test_06` | Fenster schliessen lässt Prozess und Tray weiterlaufen; "Open blackup" öffnet die Übersicht |
-| `test_stage1.py::test_07` | auf Deutsch umstellen, Tray und Banner "Daemon läuft nicht" auf Deutsch, zurück zur Systemsprache |
+| `test_stage1.py::test_07` | auf Deutsch umstellen, Tray und "blackup läuft nicht" auf Deutsch, zurück zur Systemsprache |
 | `test_stage1.py::test_08` | die Zwischenablage wird 60 s nach dem Kopieren des Codes geleert |
-| `test_stage1.py::test_09` | eine Konfliktkopie aus gleichzeitigen Änderungen (Daemon auf `peer` solange gestoppt) stellt das Tray auf "Needs attention"; "Keep the one in use for all" und Bestätigen im Fenster stellen es innerhalb von 15 s zurück auf "Everything in sync", und die Kopie ist auch auf `peer` weg |
+| `test_stage1.py::test_09` | eine Konfliktkopie aus gleichzeitigen Änderungen (Daemon auf `peer` solange gestoppt) stellt das Tray auf "One thing needs you"; "Keep the one in use for all" und Bestätigen im Fenster stellen es innerhalb von 15 s zurück auf "Everything is fine", und die Kopie ist auch auf `peer` weg |
 | `test_hub_network.py::test_00` | Fixture: Pool auf `gui`, `peer` und `hub`, Hub-Sicherung mit einem Archiv, eine lokale Version auf `gui` |
-| `test_hub_network.py::test_01` | Hub in der Ansicht "Device" einrichten, die `authorized_keys`-Zeile kopieren; Hub-Versionen werden sichtbar |
+| `test_hub_network.py::test_01` | Hub auf der Seite "Hub & backup" einrichten, die `authorized_keys`-Zeile kopieren; Hub-Versionen werden sichtbar |
 | `test_hub_network.py::test_02` | Versionen von diesem Gerät, vom Hub und aus der Sicherung; Wiederherstellen in einen im GTK-Dateidialog gewählten Ordner |
 | `test_hub_network.py::test_03` (Fedora) | die sieben Statistikbalken tragen einen zugänglichen Text |
 | `test_hub_network.py::test_04` (Fedora) | Remote-Einstellungen mit `deny`: das Hub-Formular ist nur lesbar |
 | `test_hub_network.py::test_05` (Fedora) | Remote-Einstellungen mit `allow`: ein Speichern wird auf dem Hub angewendet und einmal in seinem Backup-Log festgehalten |
-| `test_hub_network.py::test_06` (Fedora) | ein Hub-Alarm erscheint als eine kurze Zeile, wird einmal gemeldet, lässt sich quittieren und löst sich, sobald die Hub-Sicherung wieder läuft |
-| `test_hub_network.py::test_07` (Fedora) | `peer` geht offline, während beide Dateien ändern: die Mitgliedertabelle zeigt es, danach gleichen sich die Dateien mit einer Konfliktkopie und einer Benachrichtigung an |
-| `test_hub_network.py::test_08` (Fedora) | stiller Hub-Ausfall (Pakete verworfen): Versionen und Sicherungsansicht melden "hub not reachable", statt zu hängen, und erholen sich |
+| `test_hub_network.py::test_06` (Fedora) | ein fehlgeschlagenes Hub-Backup steht nach einem Neustart der GUI in der Übersicht und stellt das Tray auf "One thing needs you"; sein Alarm erscheint als eine kurze Zeile, wird einmal gemeldet, führt zu "Hub & backup", lässt sich quittieren und löst sich, sobald die Hub-Sicherung wieder läuft |
+| `test_hub_network.py::test_07` (Fedora) | `peer` geht offline, während beide Dateien ändern: die Mitgliederliste zeigt es, danach gleichen sich die Dateien mit einer Konfliktkopie und einer Benachrichtigung an |
+| `test_hub_network.py::test_08` (Fedora) | stiller Hub-Ausfall (Pakete verworfen): "Earlier versions" und "Hub & backup" melden "hub not reachable", statt zu hängen, und erholen sich |
+| `test_pause.py::test_01` | Fixture: Dateien gehen zwischen `gui` und `peer` in beide Richtungen; das Tray bietet die drei Pausen an |
+| `test_pause.py::test_02` | "Until I resume" aus dem Tray: "Paused until you resume" in Tray und Fenster, und 15 s lang geht eine neue Datei in keine Richtung |
+| `test_pause.py::test_03` | Pool erstellen während der Pause wird mit einem Satz und "Resume" abgelehnt |
+| `test_pause.py::test_04` | "Resume" aus dem Tray: die Dateien kommen an, "Everything is fine", keine Konfliktkopie |
 
 **Ergebnisse und Artefakte** liegen in `out/desk-e2e/<run>/<n>/<distro>/`,
 wobei `<run>` die Startzeit in UTC und `<n>` die Wiederholung ist. Jeder

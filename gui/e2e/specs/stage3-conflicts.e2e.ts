@@ -13,12 +13,13 @@ async function go(hash: string): Promise<void> {
   await browser.execute((h) => { location.hash = h; }, hash);
 }
 
-// The pool view loads the conflict list when it mounts; a detour remounts it.
-async function openPool(): Promise<void> {
+// The pool page loads the conflict list when it mounts; a detour remounts it.
+async function openConflicts(): Promise<void> {
   await go('#/');
   await $('[data-testid="overview"]').waitForDisplayed({ timeout: 30_000 });
   await go(`#/pool/${POOL}`);
   await $('[data-testid="pool-detail"]').waitForDisplayed({ timeout: 30_000 });
+  await $('[data-testid="pool-conflicts"]').click();
 }
 
 const file = (path: string) => $(`[data-testid="conflict-file-${path}"]`);
@@ -35,9 +36,10 @@ describe('conflicts', () => {
       writeFileSync(join(DIR, `${n}.txt`), `current ${n}\n`);
       writeFileSync(join(DIR, copyOf(n, i)), `copy ${n}\n`);
     });
-    await openPool();
+    await openConflicts();
     for (const n of ['a', 'b', 'c']) await file(`${n}.txt`).waitForDisplayed({ timeout: 30_000 });
     await expect($$('[data-testid^="conflict-file-"]')).toBeElementsArrayOfSize(3);
+    await expect($('[data-testid="pool-conflicts"]')).toHaveText('Conflicts (3)');
 
     await $('[data-testid="conflicts-keep-all"]').click();
     await $('[data-testid="confirm-ok"]').click();
@@ -59,7 +61,7 @@ describe('conflicts', () => {
     writeFileSync(join(DIR, 'd.txt'), 'same\nmine\n');
     const copy = copyOf('d', 3);
     writeFileSync(join(DIR, copy), 'same\ntheirs\n');
-    await openPool();
+    await openConflicts();
     await file('d.txt').waitForDisplayed({ timeout: 30_000 });
 
     await $(`[data-testid="conflict-diff-toggle-${copy}"]`).click();
@@ -82,7 +84,7 @@ describe('conflicts', () => {
     const [one, two] = [copyOf('e', 4), copyOf('e', 5)];
     writeFileSync(join(DIR, one), 'one\n');
     writeFileSync(join(DIR, two), 'two\n');
-    await openPool();
+    await openConflicts();
     await file('e.txt').waitForDisplayed({ timeout: 30_000 });
     await expect($$('[data-testid^="conflict-file-"]')).toBeElementsArrayOfSize(1);
 

@@ -459,6 +459,35 @@ func TestNotifyStatusAndAckReachTheHub(t *testing.T) {
 	}
 }
 
+// The hub's answer is not trusted: alarms without a usable ID, or listed
+// twice, are left out of the list and of the history.
+func TestNotifyDropsOddAndRepeatedHubAlarms(t *testing.T) {
+	as := []model.AlarmView{{ID: "hub00001", Title: "a"}, {ID: "", Title: "none"}, {ID: "hub00001", Title: "again"},
+		{ID: "x y\n", Title: "odd"}, {ID: strings.Repeat("a", 65), Title: "long"}, {ID: "hub00002", Title: "b"}}
+	s, _ := hubService(t, func(req model.RemoteRequest, w io.Writer) (bool, error) {
+		if req.Op == "alarms" {
+			return true, json.NewEncoder(w).Encode(model.NotifyStatusView{Alarms: as})
+		}
+		return true, json.NewEncoder(w).Encode(as)
+	})
+	check := func(got []model.AlarmView) {
+		t.Helper()
+		if len(got) != 2 || got[0].Title != "a" || got[1].Title != "b" {
+			t.Fatalf("%+v", got)
+		}
+	}
+	st, err := s.NotifyStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(st.Alarms)
+	h, err := s.NotifyHistory(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(h)
+}
+
 func TestNotifyHubDown(t *testing.T) {
 	s, _ := hubService(t, func(model.RemoteRequest, io.Writer) (bool, error) {
 		return true, errors.New("hub not reachable: ssh: connect to host docker: timed out")

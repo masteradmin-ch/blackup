@@ -5,7 +5,6 @@ import Button from './Button.svelte';
 import Field from './Field.svelte';
 import Banner from './Banner.svelte';
 import StatusDot from './StatusDot.svelte';
-import List from './List.svelte';
 import Dialog from './Dialog.svelte';
 import ConfirmDialog from './ConfirmDialog.svelte';
 import { connection } from '../stores/connection.svelte';
@@ -49,11 +48,6 @@ describe('ui', () => {
   it('StatusDot carries an accessible label', () => {
     render(StatusDot, { props: { state: 'problem', label: 'Needs attention' } });
     expect(screen.getByLabelText('Needs attention')).toHaveClass('problem');
-  });
-
-  it('List shows the empty text', () => {
-    render(List, { props: { items: [], empty: 'Nothing', row: text('never') } });
-    expect(screen.getByText('Nothing')).toBeInTheDocument();
   });
 
   it('Dialog closes on Escape', async () => {

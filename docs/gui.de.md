@@ -46,13 +46,13 @@ sie bei der ersten Installation (ein Update lässt eine von dir deaktivierte
 Unit deaktiviert) und startet den Daemon neu (schlägt das fehl, verweist es auf
 `journalctl --user -u blackup`). Ohne eine solche Session (zum Beispiel in
 einem Container) gibt es einen Befehl aus, mit dem du den Daemon von Hand neu
-startest; "Start daemon" in der GUI macht dasselbe.
+startest; "blackup starten" in der GUI macht dasselbe.
 
 **Aktualisieren** heisst, das Skript erneut auszuführen. Es ersetzt jede
 Datei atomar (ein laufender Daemon behält das alte Binary bis zu seinem
 Neustart), schreibt die Unit neu und startet den Daemon neu. Geräte dürfen
 eine Weile unterschiedliche Versionen betreiben. Eine GUI, die neuer ist als
-ihr Daemon, meldet "The daemon is too old for this GUI", statt zu scheitern.
+ihr Daemon, meldet "blackup ist älter als dieses Fenster", statt zu scheitern.
 Die Reihenfolge (zuerst der Hub, dann die Clients), der Betrieb ohne systemd
 und das Deinstallieren stehen in [operation.de.md](operation.de.md).
 
@@ -62,72 +62,104 @@ Start in einen temporären Ordner, was einige Sekunden dauert.
 
 ## Tray
 
-Das Tray-Symbol hat vier Zustände:
+Das Tray-Symbol ist das b des Logos; die Farbe seines Cursors zeigt den Zustand:
 
 | Symbol | Bedeutung |
 |---|---|
-| grün | alles synchron |
-| blau | mindestens ein Pool überträgt gerade |
-| orange | braucht Aufmerksamkeit: ein nicht quittierter Alarm, eine auf zwei Geräten geänderte Datei, ein Ordnerfehler oder ein Pool, der dieses Gerät nicht aufgenommen hat |
-| grau | der Daemon läuft nicht |
+| grün | alles in Ordnung |
+| blau | mindestens ein Pool überträgt, oder die Synchronisation läuft nach einer Pause wieder an |
+| orange | etwas braucht dich: ein nicht quittierter Alarm dieses Geräts oder des Hubs, eine auf zwei Geräten geänderte Datei, ein Ordnerfehler, ein Pool, der dieses Gerät nicht aufgenommen oder vielleicht entfernt hat, oder eine Synchronisation, die nach einer Pause nicht wieder angelaufen ist |
+| grau | pausiert, blackup läuft nicht, oder sein Zustand ist noch nicht bekannt |
 
-Der Tooltip listet die Probleme. Das Menü öffnet das Fenster, springt zu
-einem Pool, startet den Daemon (wenn er aus ist) und beendet die GUI. Das
-Schliessen des Fensters versteckt es nur.
+Der Tooltip listet die Probleme. Das Menü sagt in der ersten Zeile, wie es steht:
+"Läuft nicht", wenn blackup nicht läuft, sonst dieselben Worte wie die Übersicht.
+Ausserdem öffnet es das Fenster, springt zu einem Pool, pausiert und setzt fort,
+startet blackup (wenn es nicht läuft) und beendet die GUI. Das Schliessen des Fensters versteckt es nur.
 
 Neue Alarme und neue Konflikte (pro Datei) erscheinen als Desktop-Benachrichtigungen,
 jeweils einmal. Einladungscodes erscheinen nie in Benachrichtigungen.
 
 ## Fenster
 
-- **Übersicht:** Gesamtzustand, Probleme, alle Pools mit Zustand und
-  Mitgliedern.
-- **Pool:** Ordner, Mitglieder mit ihrem Sync-Stand ("Up to date" oder wie
-  viel fehlt), zuletzt gesehen, Konflikte, "Invite a device".
-- **Pool erstellen:** Name und Ordner; danach wird der Einladungscode
-  angezeigt.
-- **Pool beitreten:** den Einladungscode einfügen; Zielordner und lokaler
+Links ist die Seitenleiste: die Seiten, neben "Meldungen" eine Zahl, solange du etwas
+noch nicht quittiert hast, deine Pools mit ihrem Zustand und ganz unten
+"Pausieren". Der Cursor des Logos
+blinkt, während etwas übertragen wird und nichts dich braucht.
+
+### Übersicht
+
+![Die Übersicht: eine Sache braucht dich, darunter die Tafel mit Pools und Geräten](screenshots/overview.png)
+
+- **Der Kasten oben** sagt in einem Satz, wie es steht: "Alles in Ordnung",
+  "Überträgt", "Pausiert bis …" oder wie viele Dinge dich brauchen.
+- **Was dich braucht**, steht darunter, je mit einem Knopf, der dorthin führt, wo es
+  gelöst wird: eine Datei mit zwei Versionen, ein Alarm, den niemand quittiert hat (auch
+  einer des Hubs), ein Ordner mit einem Fehler, ein Pool, der dieses Gerät nicht
+  aufgenommen oder vielleicht entfernt hat, mit dem wahrscheinlichen Grund und was zu tun ist.
+- **Die Tafel** hat eine Zeile pro Pool und eine Spalte pro Gerät, dieses zuerst:
+  "Aktuell", beim Empfangen den Prozentsatz, "Offline" (mit der Anzahl fehlender
+  Dateien, falls es welche gibt), "Pausiert" (dieses Gerät) oder "Unbekannt". Bei einem
+  anderen Gerät, das nicht aktuell ist, steht auch, wann es das zuletzt war oder wann es
+  zuletzt gesehen wurde, sofern das bekannt ist und dieses Gerät nicht pausiert ist. Ein Strich heisst, dass das Gerät nicht in diesem Pool ist.
+- **Die Symbole** der Geräte sind geraten. Mit einem Klick darauf wählst du Laptop,
+  Desktop oder Server; das merkt sich dieses Gerät nur für sich.
+
+### Pause
+
+![Die Übersicht während der Pause: dieses Gerät ist pausiert, die anderen sind unbekannt](screenshots/paused.png)
+
+"Pausieren" unten in der Seitenleiste oder im Tray-Menü hält die Synchronisation auf
+diesem Gerät an: alle Pools, beide Richtungen, zum Beispiel um unterwegs Akku zu sparen.
+Du wählst "Für 1 Stunde", "Bis morgen früh" (6 Uhr) oder "Bis ich fortsetze". Deine
+Dateien bleiben benutzbar; was sich inzwischen ändert, wird danach nachgeholt.
+"Fortsetzen" steht dann an der Stelle von "Pausieren" und beendet die Pause vorzeitig.
+
+- **Während der Pause** hört dieses Gerät niemanden: Es ist auf der Tafel "Pausiert", die
+  anderen sind "Unbekannt". Was dich braucht, bleibt aufgelistet. Gleich nach dem
+  Pausieren kann in der Übersicht noch stehen: "Übertragungen werden noch beendet."
+- **Was die anderen Geräte braucht, wird abgelehnt**, zum Beispiel einen Pool anlegen oder
+  ihm beitreten, einladen oder bei einem Konflikt eine Version wählen. Das Fenster sagt
+  "Die Synchronisation ist pausiert" und bietet daneben "Fortsetzen" an. Nachschauen,
+  Wiederherstellen und die meisten Einstellungen gehen weiterhin.
+- **Backups dieses Geräts warten**, bis du fortsetzt; die auf dem Hub gehen weiter.
+- **Nach dem Fortsetzen** steht kurz "Läuft wieder an". Kommt die Synchronisation nicht
+  zurück, sagt die Übersicht "Die Synchronisation ist nach der Pause nicht wieder
+  angelaufen", mit dem Grund und "Nochmals versuchen". blackup versucht es auch von selbst weiter.
+- **Vergessen?** Nach 24 Stunden erinnert dich ein Alarm.
+
+Den Knopf gibt es ab blackup 0.7 auf diesem Gerät. Was genau abgelehnt wird und was weiterläuft,
+und die Kommandozeile: [operation.de.md, Abschnitt 6](operation.de.md#6-pausieren).
+
+### Pool hinzufügen
+
+- **Neuen Pool anlegen:** Name und Ordner; danach wird der Einladungscode angezeigt.
+- **Mit einem Code beitreten:** den Einladungscode einfügen; Zielordner und lokaler
   Name sind optional.
-- **Einladen:** zeigt den Code. "Copy code" legt ihn in die Zwischenablage
-  und leert diese nach 60 Sekunden wieder, wenn sie noch den Code enthält.
 
-### Pool-Einstellungen
+Ein Name darf nicht wie eine Pool-ID aussehen (genau 16 Zeichen, nur die Buchstaben a bis
+z und die Ziffern 2 bis 7); das Fenster sagt es dann, und du wählst einen anderen. Hat der
+Pool, dem du beitrittst, einen solchen Namen, gib einen lokalen Namen ein. Ein Pool, der
+schon so heisst, behält seinen Namen, siehe [README](../README.de.md#befehle).
 
-Erreichbar von der Pool-Seite ("Settings").
+### Pool
 
-- **Ignorierte Dateien und Ordner:** ein Syncthing-Ignore-Muster pro Zeile
-  (zum Beispiel `node_modules` oder `*.tmp`). Ignorierte Dateien werden weder
-  gesendet noch empfangen.
-- **Lokale Versionen behalten:** wie viele Tage ersetzte und gelöschte
-  Dateien im lokalen Versionsspeicher bleiben.
-- **Neue Mitglieder:** den Pool öffnen oder schliessen. Ein geschlossener
-  Pool weist neue Geräte auch mit gültigem Einladungscode ab.
-- **Mitglieder:** ein anderes Mitglied entfernen (seine Dateien bleiben auf
-  diesem Gerät).
-- **Pool verlassen:** dieses Gerät hört auf, den Pool zu synchronisieren; der
-  Ordner und seine Dateien bleiben hier, und auf anderen Geräten wird nichts
-  gelöscht.
+![Die Seite eines Pools mit ihren Tabs und Geräten](screenshots/pool.png)
 
-### Aktivität
+Die Seite eines Pools zeigt seinen Ordner und Zustand und hat fünf Tabs. "Geräte" ist
+der erste: jedes Gerät mit seinem Stand ("Aktuell" oder wie viel fehlt) und, wenn es offline
+ist, wann es zuletzt gesehen wurde. "Nie gesehen" steht nur da, wenn das sicher ist. Die anderen Tabs sind unten beschrieben.
 
-Erreichbar von der Pool-Seite ("Activity"), mit vier Tabs.
-
-- **Änderungen:** der Verlauf des Pools, filterbar nach Pfadpräfix und Gerät.
-- **Wartend:** was ein Mitglied noch braucht (Einträge und Bytes), pro
-  Mitglied.
-- **Statistik:** Änderungen pro Tag der letzten 7 Tage, aufgeteilt in lokale
-  Änderungen und Änderungen von anderen.
-- **Pool-Ereignisse:** das Ereignisprotokoll des Pools, einschliesslich
-  Ereignissen, die keine Wirkung hatten, und warum.
+**Gerät einladen** (sobald dieses Gerät im Pool ist) zeigt den Code. "Code kopieren" legt ihn in die Zwischenablage und
+leert diese nach 60 Sekunden wieder, wenn sie noch den Code enthält.
 
 ### Konflikte
 
-Die Pool-Seite hat einen Eintrag pro Datei, die auf zwei Geräten gleichzeitig
-geändert wurde. Er zeigt die Version, die **jetzt gültig** ist (mit dem Gerät, von
-dem sie stammt, solange das sicher ist), und die **andere Version**, je mit Datum
-und Grösse. Eine Datei kann mehrere andere Versionen haben, etwa wenn drei Geräte
-sie geändert haben. Um eine Version zu wählen, braucht es blackup 0.5 oder neuer auf
-diesem Gerät.
+Der Tab "Konflikte" hat einen Eintrag pro Datei, die auf zwei Geräten gleichzeitig
+geändert wurde, und zeigt, wie viele es sind. Ein Eintrag hat die Version, die **jetzt
+gültig** ist (mit dem Gerät, von dem sie stammt, solange das sicher ist), und die
+**andere Version**, je mit Datum und Grösse. Eine Datei kann mehrere andere Versionen
+haben, etwa wenn drei Geräte sie geändert haben. Um eine Version zu wählen, braucht es
+blackup 0.5 oder neuer auf diesem Gerät.
 
 - **Die gültige behalten:** Die Datei bleibt, wie sie ist, die anderen Versionen
   werden weggelegt.
@@ -152,17 +184,29 @@ diesem Gerät.
   nicht ging, bleibt mit dem Grund in der Liste (zum Beispiel seit dem Auflisten
   geändert).
 - **Was du nicht verwendest, bleibt erhalten:** im Ordner `.stversions` des Pools,
-  solange der Pool Versionen behält (Standard 7 Tage). Unten unter "Versionen und
-  Wiederherstellen" steht es bei der Datei; eine dort abgelegte andere Version ist
+  solange der Pool Versionen behält (Standard 7 Tage). Im Tab "Frühere Versionen"
+  steht es bei der Datei; eine dort abgelegte andere Version ist
   mit "andere Version …" markiert und kommt neben der Datei zurück.
 - **Nicht aufgelistet:** Versionen von Syncthings eigenen Dateien (etwa
   `.stignore.sync-conflict-…`) und Dateien, die Syncthing noch herunterlädt.
 
-### Versionen und Wiederherstellen
+### Aktivität
 
-Listet frühere Versionen einer Datei oder eines Ordners (ein leerer Pfad
-bedeutet den ganzen Pool), von diesem Gerät und vom Hub. Wenn der Hub gefragt
-wird, kann das eine Weile dauern. "Restore" schreibt eine Version in einen
+Der Tab "Aktivität" hat vier Teile.
+
+- **Änderungen:** der Verlauf des Pools, filterbar nach Pfadpräfix und Gerät.
+- **Ausstehend:** was ein Gerät noch braucht (Einträge und Bytes), pro
+  Gerät.
+- **Statistik:** Änderungen pro Tag der letzten 7 Tage, aufgeteilt in lokale
+  Änderungen und Änderungen von anderen.
+- **Pool-Ereignisse:** das Ereignisprotokoll des Pools, einschliesslich
+  Ereignissen, die keine Wirkung hatten, und warum.
+
+### Frühere Versionen
+
+Der Tab "Frühere Versionen" listet die Versionen einer Datei oder eines Ordners
+(ein leerer Pfad bedeutet den ganzen Pool), von diesem Gerät und vom Hub. Wenn der Hub gefragt
+wird, kann das eine Weile dauern. "Wiederherstellen" schreibt eine Version in einen
 neuen Ordner (nichts wird überschrieben) oder, nach einer Bestätigung, an
 Ort und Stelle. An Ort und Stelle behält blackup zuerst den aktuellen Stand
 als frühere Version "auf diesem Gerät" (eine `local:`-Version im Ordner
@@ -170,51 +214,85 @@ als frühere Version "auf diesem Gerät" (eine `local:`-Version im Ordner
 lässt sich also wiederherstellen. Das Ergebnis zeigt die wiederhergestellten
 Dateien, Ordner und die Grösse sowie das, was übersprungen wurde.
 
-### Datenverkehr
+### Pool-Einstellungen
 
-Empfangene und gesendete Bytes pro Gerät: heute, die letzten 7 Tage und
-insgesamt.
+Der Tab "Einstellungen" hat:
 
-### Sicherung
+- **Ignorierte Dateien:** ein Syncthing-Ignore-Muster pro Zeile
+  (zum Beispiel `node_modules` oder `*.tmp`). Ignorierte Dateien werden weder
+  gesendet noch empfangen. Wurde die Liste anderswo geändert, während du
+  geschrieben hast, zeigt dir das Speichern zuerst die neue Liste und ändert
+  nichts: Übernimm sie mit "Diese Liste übernehmen", oder speichere noch einmal,
+  dann ersetzt dein Text sie.
+- **Frühere Versionen auf diesem Gerät:** wie viele Tage ersetzte und gelöschte
+  Dateien von diesem Gerät zurückgeholt werden können.
+- **Neue Geräte:** den Pool öffnen oder schliessen. Ein geschlossener
+  Pool weist neue Geräte auch mit gültigem Einladungscode ab.
+- **Gerät entfernen:** ein anderes Gerät entfernen (seine Dateien bleiben
+  dort).
+- **Pool verlassen:** dieses Gerät hört auf, den Pool zu synchronisieren; der
+  Ordner und seine Dateien bleiben hier, und auf anderen Geräten wird nichts
+  gelöscht.
 
-- **Sicherungen dieses Geräts:** Zustand, letzte Sicherung und Anzahl der
-  Archive. Diese werden auf dem Gerät mit `blackup backup` geändert.
-- **Sicherungen auf dem Hub:** dasselbe für die Borg-Sicherungen des Hubs.
-  Die Einstellungen des Hubs lassen sich hier innerhalb der Grenzen ändern,
+### Hub und Backup
+
+![Hub und Backup: die Backups der Pools und der Zugang zum Hub](screenshots/hub-backup.png)
+
+- **Backups deiner Pools:** die Borg-Backups des Hubs, mit Zustand, letztem Backup, Anzahl
+  der Archive und Grösse. "Backup-Einstellungen" ändert sie innerhalb der Grenzen,
   die der Hub erlaubt: Wartezeit nach der letzten Änderung, längstes
-  Intervall, wie viele tägliche, wöchentliche und monatliche Sicherungen
+  Intervall, wie viele tägliche, wöchentliche und monatliche Backups
   behalten werden, und der Schwund-Schutz. Jedes Feld zeigt das erlaubte
   Minimum oder Maximum, und Werte ausserhalb werden abgewiesen, bevor etwas
   gesendet wird. Die Grenzen selbst lassen sich nur auf dem Hub ändern
-  (`blackup backup remote-settings allow`). Ohne Hub-Zugang verweist die
-  Ansicht auf die Ansicht "Gerät".
-
-### Benachrichtigungen
-
-- **Aktive Alarme:** einen Alarm oder alle quittieren. Alarme des Hubs
-  werden ebenfalls aufgelistet, mit "hub" markiert.
-- **Verlauf:** gelöste und quittierte Alarme.
-- **Kanäle:** ntfy, E-Mail und der Kuma-Push-Monitor, jeweils mit ihren
-  Einstellungen und einem Knopf "Send test", dazu die allgemeinen
-  Einstellungen (wann ein Alarm ausgelöst wird, die Warnschwelle für den
-  Speicherplatz, das Erinnerungsintervall). Geheimnisse liegen in Dateien auf
-  der Platte. Felder, die ein Geheimnis halten, bleiben leer und behalten
-  ihren Wert, wenn sie leer gelassen werden.
-
-### Gerät
-
-- **Gerätename:** benennt dieses Gerät in allen Pools um. Solange der
-  Steuerordner eines Pools noch nicht synchronisiert ist, lehnt der Daemon
-  ab, und das Fenster zeigt dessen Text.
-- **Feste Adressen:** eine pro Zeile, für ein Gerät, das andere nicht von
-  selbst finden (zum Beispiel ein Server mit fester IP). Das Fenster zeigt
-  pro Pool, ob die Adressen schon bekannt gemacht sind.
-- **Hub-Zugang:** das SSH-Ziel des Hubs eingeben und "Set up" drücken. Das
+  (`blackup backup remote-settings allow`).
+- **"Der Hub ist nicht erreichbar"** heisst nicht, dass ein Backup fehlgeschlagen ist: Der
+  Hub macht sie von selbst. Die Liste zeigt dann, was der Hub zuletzt gesagt hat.
+- **Eigene Backups dieses Geräts:** dasselbe für Backups, die dieses Gerät macht, falls es
+  welche gibt. Diese werden auf dem Gerät mit `blackup backup` geändert.
+- **Zugang zum Hub:** das SSH-Ziel des Hubs eingeben und "Einrichten" drücken. Das
   Fenster zeigt dann den Wiederherstellungs-Schlüssel und die Zeile für die
   `authorized_keys` des Hubs, jeweils mit einem Kopierknopf. Die Zeile fügst
-  du auf dem Hub mit `scripts/hub/allow-restore.sh` hinzu (docs/hub.md,
-  Abschnitt 8.2). "Remove hub access" fragt nach einer Bestätigung und
+  du auf dem Hub mit `scripts/hub/allow-restore.sh` hinzu ([hub.de.md](hub.de.md)
+  Abschnitt 8.2). Sobald der Hub antwortet, sind beide zugeklappt; "Schlüssel für den Hub
+  anzeigen" holt sie zurück. Auch die Version des Hubs steht hier und wie ein
+  älterer Hub aktualisiert wird. "Hub-Zugang entfernen" fragt nach einer Bestätigung und
   verhindert nur, dass dieses Gerät den Hub fragt.
+
+### Meldungen
+
+- **Jetzt:** was dich braucht und noch nicht vorbei ist, von diesem Gerät und vom Hub. Ein
+  Knopf führt dorthin, wo die Ursache gelöst wird: "Zu Hub und Backup", "Zum Pool" oder
+  "Zur Übersicht"; er fehlt, wenn das in diesem Fenster nicht geht, etwa bei einer vollen
+  Platte. Du kannst eine Meldung oder alle quittieren: Sie bleibt, bis ihre Ursache weg ist, zählt
+  und erinnert aber nicht mehr. Hinweise ("lange nicht gesehen") stehen für sich.
+- **Früher:** was gelöst ist.
+- **Wohin Meldungen gehen:** E-Mail, Handy (ntfy) und Monitor (Uptime Kuma), je mit einem
+  Schalter, der sofort wirkt, "Ändern" für die Einstellungen und einem Knopf
+  "Test senden", darunter, wann etwas gemeldet wird (ab wann fehlschlagende Backups ein
+  Alarm sind, die Warnschwelle für den Speicherplatz, das Erinnerungsintervall).
+  Geheimnisse liegen in Dateien auf der Platte: den Pfad der Datei eingeben. Ein leer
+  gelassenes Feld behält seinen Wert.
+
+### Einstellungen
+
+- **Dieses Gerät:** der Gerätename, der dieses Gerät in allen Pools umbenennt (solange der
+  Steuerordner eines Pools noch nicht synchronisiert ist, lehnt blackup
+  ab, und das Fenster zeigt dessen Text), und feste Adressen, eine pro Zeile, für ein
+  Gerät, das andere nicht von selbst finden (zum Beispiel ein Server mit fester IP). Das
+  Fenster zeigt pro Pool, ob die Adressen schon bekannt gemacht sind.
+- **Darstellung:** Sprache ("Systemsprache" oder eine der mitgelieferten Sprachen) und
+  Farbschema (wie das System, hell oder dunkel). Beides wirkt sofort; die Sprache ändert
+  auch das Tray-Menü.
+- **Start und Benachrichtigungen:** "Beim Anmelden starten, ohne das Fenster zu öffnen" und
+  Desktop-Benachrichtigungen für neue Alarme und neue Konflikte. Jeder Schalter wird
+  sofort gespeichert.
+- **Updates:** siehe unten. Hier stehen auch die Versionen des Fensters und von blackup
+  und die API-Stufe (die letzten beiden als Strich, solange blackup nicht läuft).
+- **Datenverkehr:** empfangene und gesendete Bytes pro Gerät: heute, die letzten 7 Tage und
+  insgesamt.
+- **Erweitert:** absoluter Pfad des Programms `blackup`, das die GUI startet und mit dem
+  sie spricht.
 
 ### Updates
 
@@ -227,34 +305,25 @@ startet **Fenster neu starten** die neue GUI; von selbst startet sie nie neu.
 
 Unter "Einstellungen" stehen **Jetzt prüfen** und der Schalter für die tägliche Prüfung.
 Sie fragt GitHub nach dem neuesten Release und sendet nichts über das Gerät. Eine
-Installation, die anders gepflegt wird (der Hub), zeigt statt des Knopfs, wie. Ein Gerät
-mit Hub-Zugriff zeigt unter "Dieses Gerät" auch die Version des Hubs und wie ein
-älterer Hub aktualisiert wird. Details und Kommandozeile: [operation.de.md](operation.de.md) §2.1. Braucht blackup 0.6 auf
+Installation, die anders gepflegt wird (der Hub), zeigt statt des Knopfs, wie. Details und
+Kommandozeile: [operation.de.md](operation.de.md) §2.1. Braucht blackup 0.6 auf
 diesem Gerät.
 
-### GUI-Einstellungen und Sprache
+### Wenn blackup nicht läuft
 
-- **Sprache:** "System language" oder eine der mitgelieferten Sprachen. Die
-  Änderung wirkt sofort, wird in `gui.json` gespeichert und ändert auch das
-  Tray-Menü.
-- **blackup-Programm:** absoluter Pfad des `blackup`-Binaries, das die GUI
-  startet und mit dem sie spricht.
-- **Autostart und Benachrichtigungen:** mit dem Desktop starten (nur Tray),
-  und Desktop-Benachrichtigungen für neue Alarme und neue Konflikte. Sie
-  wirken, sobald gespeichert wird.
-- **Versionen:** die GUI, der Daemon und die API-Stufe (ein Strich, solange
-  der Daemon nicht läuft).
+Die Übersicht sagt dann "blackup läuft nicht" mit dem Grund und bietet "blackup starten"
+an; die anderen Seiten zeigen ein Banner mit demselben Knopf. Die Tafel behält die Pools,
+aber ihr Zustand ist "Unbekannt".
 
-Läuft der Daemon nicht, bietet ein Banner "Start daemon" an: Mit einer
-systemd-User-Unit führt die GUI `systemctl --user start blackup` aus,
+Mit einer systemd-User-Unit führt die GUI `systemctl --user start blackup` aus,
 andernfalls startet sie `blackup daemon` im Hintergrund (Log in
 `~/.local/state/blackup/daemon.log`). Wo ein systemd-User-Manager läuft,
 bekommt dieser Daemon einen eigenen Scope (`systemd-run --user --scope`) und
 läuft weiter, wenn die GUI beendet wird oder der Desktop den Dienst der GUI
 stoppt; ohne systemd (im Container) ist er ein abgelöster Prozess in einer
-eigenen Session. Der Programmpfad lässt sich im Banner ändern.
+eigenen Session. Der Programmpfad lässt sich gleich dort ändern.
 
-## Mit dem Desktop starten
+## Beim Anmelden starten
 
 Beim ersten Start legt die GUI `~/.config/autostart/blackup-gui.desktop` an,
 das sie bei der Anmeldung nur mit dem Tray-Symbol startet (`--hidden`).
@@ -269,7 +338,7 @@ englisch, wie in der CLI.
 
 | Datei | Inhalt |
 |---|---|
-| `~/.config/blackup/gui.json` | GUI-Einstellungen (Programmpfad, Autostart, Benachrichtigungen, Sprache) |
+| `~/.config/blackup/gui.json` | GUI-Einstellungen (Programmpfad, Autostart, Benachrichtigungen, Sprache, Darstellung, Gerätesymbole) |
 | `~/.local/state/blackup/gui-state.json` | welche Alarme und Konflikte schon gemeldet wurden |
 
 Ist `BLACKUP_HOME` gesetzt (Testinstanzen), liegen beide Dateien und der
@@ -287,7 +356,7 @@ Szenarien, Ergebnisse und Grenzen.
 
 - **Kein Tray-Symbol unter GNOME:** GNOME braucht die Erweiterung "AppIndicator and KStatusNotifierItem
   Support". KDE Plasma und XFCE zeigen es von Haus aus.
-- **"The daemon is too old":** den Daemon auf diesem Gerät mit
+- **"blackup ist älter als dieses Fenster":** blackup auf diesem Gerät mit
   `scripts/install.sh` aktualisieren.
 - **Das AppImage startet nicht:** in einem Terminal ausführen, um den Fehler
   zu sehen; in Containern `APPIMAGE_EXTRACT_AND_RUN=1 ~/.local/bin/blackup-gui` versuchen.

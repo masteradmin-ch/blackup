@@ -109,13 +109,19 @@ func (s *Service) pool(ctx context.Context, ref string) (model.BackupPool, error
 		return model.BackupPool{}, err
 	}
 	var hits []model.BackupPool
-	for _, p := range ps {
-		if p.Name == ref {
-			hits = []model.BackupPool{p}
-			break
+	is := func(match func(model.BackupPool) bool) bool {
+		i := slices.IndexFunc(ps, match)
+		if i >= 0 {
+			hits = []model.BackupPool{ps[i]}
 		}
-		if len(ref) >= 4 && strings.HasPrefix(p.ID, ref) {
-			hits = append(hits, p)
+		return i >= 0
+	}
+	// the ID wins over a name that looks like it, a name over a prefix
+	if !is(func(p model.BackupPool) bool { return p.ID == ref }) && !is(func(p model.BackupPool) bool { return p.Name == ref }) && len(ref) >= 4 {
+		for _, p := range ps {
+			if strings.HasPrefix(p.ID, ref) {
+				hits = append(hits, p)
+			}
 		}
 	}
 	switch {

@@ -41,6 +41,7 @@ func (a *App) createCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			res.Pool.MemberList = nonNilMembers(res.Pool.MemberList)
 			return a.out(res, func(w io.Writer) {
 				fmt.Fprintf(w, "Created pool %q at %s.\n\nInvite code (share it privately, e.g. via Signal):\n\n%s\n\n", res.Pool.Name, escapeControl(res.Pool.Path), res.Code)
 				fmt.Fprintf(w, "Anyone with this code can join while the pool is open.\nClose it when all devices joined: blackup pool close %s\n", res.Pool.Name)
@@ -72,6 +73,7 @@ func (a *App) joinCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sum.MemberList = nonNilMembers(sum.MemberList)
 			return a.out(sum, func(w io.Writer) {
 				fmt.Fprintf(w, "Joining pool %q into %s.\nExisting files there are kept; nothing is deleted.\n", sum.Name, escapeControl(sum.Path))
 				fmt.Fprintf(w, "Waiting for a member to come online - check with: blackup pool show %s\n", sum.Name)
@@ -93,7 +95,7 @@ func (a *App) listCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			pools = nonNil(pools)
+			pools = nonNilPools(pools)
 			return a.out(pools, func(w io.Writer) { poolTable(w, pools) })
 		}}
 }

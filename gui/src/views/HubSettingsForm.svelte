@@ -1,12 +1,12 @@
+<!-- The hub's backup settings of one pool: to change if the hub allows it, else to read. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { t, formatDate, type Key } from '../lib/i18n/index.svelte';
-  import { ApiError, hubBackupSet } from '../lib/api';
+  import { t, type Key } from '../lib/i18n/index.svelte';
+  import { type ApiError, hubBackupSet, toApiError } from '../lib/api';
   import { canAct } from '../lib/stores/connection.svelte';
   import { parseDuration, durationInput } from '../lib/duration';
   import type { HubBackupPool, RemoteSettingsLimits, BackupSettings, BackupSettingsPatch } from '../lib/gen/model';
   import Button from '../lib/ui/Button.svelte';
-  import Banner from '../lib/ui/Banner.svelte';
   import Field from '../lib/ui/Field.svelte';
   import ErrorText from './parts/ErrorText.svelte';
 
@@ -91,7 +91,7 @@
       onsaved();
       notice = t('backup.saved');
     } catch (e) {
-      const err = e as ApiError;
+      const err = toApiError(e);
       if (err.code === 'remote_settings_denied') ondenied();
       else error = err;
     } finally {
@@ -100,38 +100,36 @@
   }
 </script>
 
-<section class="hub-pool">
-  <h3 class="wrap">{pool.pool}</h3>
-  <p class="wrap">
-    {pool.enabled ? t('backup.enabled') : t('backup.disabled')}
-    {#if pool.status}
-      · {t('backup.state', { state: pool.status.state })}
-      · {pool.status.last_success ? t('backup.lastSuccess', { when: formatDate(pool.status.last_success) }) : t('backup.never')}
-      · {t('backup.archives', { count: pool.status.archives })}
-    {/if}
-  </p>
-  {#if pool.status?.last_error}<Banner kind="error"><span class="wrap">{pool.status.last_error}</span></Banner>{/if}
-  {#if pool.status?.suspicious}<Banner kind="warning"><span class="wrap">{pool.status.suspicious}</span></Banner>{/if}
-  {#if pool.status?.last_warning}<Banner kind="info"><span class="wrap">{pool.status.last_warning}</span></Banner>{/if}
-
-  {#if !allowed}<Banner kind="info">{t('backup.onlyOnHub')}</Banner>{/if}
-
-  {#each FIELDS as k (k)}
-    {#if allowed}
-      <Field id={`${pool.pool_id}-${k}`} label={t(`backup.field.${k}` as Key)} bind:value={values[k]}
-        hint={hint(k)} error={fieldErrors[k] ?? ''} />
-    {:else}
-      <Field id={`${pool.pool_id}-${k}`} label={t(`backup.field.${k}` as Key)} value={show(k, pool.settings.effective[k])} readonly />
-    {/if}
-  {/each}
-
+<form aria-label={t('backup.settingsOf', { pool: pool.pool })} onsubmit={(e) => { e.preventDefault(); void save(); }} novalidate>
+  {#if !allowed}<p class="muted">{t('backup.onlyOnHub')}</p>{/if}
+  <div class="fields">
+    {#each FIELDS as k (k)}
+      {#if allowed}
+        <Field id={`${pool.pool_id}-${k}`} label={t(`backup.field.${k}` as Key)} bind:value={values[k]}
+          hint={hint(k)} error={fieldErrors[k] ?? ''} />
+      {:else}
+        <Field id={`${pool.pool_id}-${k}`} label={t(`backup.field.${k}` as Key)} value={show(k, pool.settings.effective[k])} readonly />
+      {/if}
+    {/each}
+  </div>
   {#if allowed}
-    <ErrorText {error} />
-    {#if notice}<p role="status">{notice}</p>{/if}
-    <Button variant="primary" onclick={save} busy={saving} disabled={saving || stale || !canAct()}>{t('backup.save')}</Button>
+    <div class="save">
+      <Button type="submit" variant="secondary" busy={saving} disabled={saving || stale || !canAct()}>{t('backup.save')}</Button>
+      {#if notice}<p role="status">{notice}</p>{/if}
+    </div>
+    <ErrorText {error} reveal />
   {/if}
-</section>
+</form>
 
 <style>
-  .wrap { overflow-wrap: anywhere; }
+  form { display: flex; flex-direction: column; gap: 14px; }
+  p, form :global(.error-text) { margin: 0; }
+  form :global(.error-text) { color: var(--warn); overflow-wrap: anywhere; }
+  form :global(input:read-only) { border-color: var(--line); }
+  .muted { color: var(--mut); overflow-wrap: anywhere; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 4px 16px; }
+  /* label, input and hint of a row in three common lines, also when one label wraps */
+  .fields :global(.field) { display: grid; grid-row: span 3; grid-template-rows: subgrid; margin: 0 0 10px; }
+  .fields :global(label) { align-self: end; }
+  .save { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 </style>

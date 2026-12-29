@@ -91,4 +91,13 @@ describe('api', () => {
     await api.listPools();
     expect(api.notes.list).toEqual(['pool x: folder missing']);
   });
+
+  it('the history tells why the hub is missing; other notes go to the bar', async () => {
+    clearNotes();
+    fake.on('GET', '/v1/notify/history', null);
+    expect(await api.notifyHistory()).toEqual({ alarms: [], hubError: '' });
+    fake.notesFor.set('GET /v1/notify/history', ['alarms of the hub not listed: ssh: timeout', 'something else']);
+    expect(await api.notifyHistory()).toEqual({ alarms: [], hubError: 'ssh: timeout' });
+    expect(api.notes.list).toEqual(['something else']);
+  });
 });

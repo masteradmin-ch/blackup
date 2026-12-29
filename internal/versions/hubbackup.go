@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/capped"
+	"github.com/masteradmin-ch/blackup/internal/invite"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
@@ -26,10 +27,21 @@ func (s *Service) HubBackupInfo(ctx context.Context) (model.HubBackupView, error
 	if err := s.askHub(ctx, model.RemoteRequest{Op: "backup-info"}, &v); err != nil {
 		return model.HubBackupView{}, err
 	}
-	if v.Pools == nil {
-		v.Pools = []model.HubBackupPool{}
-	}
+	v.Pools = usablePools(v.Pools)
 	return v, nil
+}
+
+// usablePools leaves out what a hub must not answer: pools without a valid
+// ID, and an ID listed twice (the window keys its rows by it).
+func usablePools(ps []model.HubBackupPool) []model.HubBackupPool {
+	out, seen := []model.HubBackupPool{}, map[string]bool{}
+	for _, p := range ps {
+		if invite.ValidPoolID(p.PoolID) && !seen[p.PoolID] {
+			seen[p.PoolID] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // HubBackupSet changes the settings of one of this device's pools on the
@@ -47,9 +59,7 @@ func (s *Service) HubBackupSet(ctx context.Context, req model.HubBackupSetReques
 	if err := s.askHub(ctx, model.RemoteRequest{Op: "backup-set", Pool: p.ID, Patch: &patch}, &v); err != nil {
 		return model.HubBackupView{}, err
 	}
-	if v.Pools == nil {
-		v.Pools = []model.HubBackupPool{}
-	}
+	v.Pools = usablePools(v.Pools)
 	return v, nil
 }
 
