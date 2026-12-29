@@ -175,10 +175,7 @@ func Apply(ctx context.Context, api syncthing.API, p Plan, log *slog.Logger) err
 	var errs []error
 	failedIgnorePaths := map[string]bool{}
 	for _, path := range slices.Sorted(maps.Keys(p.WriteIgnoreFiles)) {
-		content := strings.Join(p.WriteIgnoreFiles[path], "\n")
-		if content != "" {
-			content += "\n"
-		}
+		content := ignoreFile(p.WriteIgnoreFiles[path])
 		file := filepath.Join(path, ".stignore")
 		bak, err := backupIgnoreFile(file, content, p.IgnoreBackups[path])
 		if err != nil {
@@ -238,11 +235,19 @@ func Apply(ctx context.Context, api syncthing.API, p Plan, log *slog.Logger) err
 	return errors.Join(errs...)
 }
 
+// ignoreFile is the content of a .stignore with lines.
+func ignoreFile(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
 // backupIgnoreFile copies an existing ignore file whose content differs
 // from content to the first free "<dest>[.N]" and returns that name ("" if
-// there was nothing to keep or dest is ""). The copy lives outside the data
-// folder, so it never syncs to the other members; copying (not renaming)
-// works across filesystems.
+// there was nothing to keep, an earlier copy has it or dest is ""). The copy
+// lives outside the data folder, so it never syncs to the other members;
+// copying (not renaming) works across filesystems.
 func backupIgnoreFile(file, content, dest string) (string, error) {
 	if dest == "" {
 		return "", nil
@@ -266,6 +271,9 @@ func backupIgnoreFile(file, content, dest string) (string, error) {
 			return bak, fsutil.WriteFileAtomic(bak, old, 0o600)
 		} else if err != nil {
 			return "", err
+		}
+		if have, err := os.ReadFile(bak); err == nil && string(have) == string(old) {
+			return "", nil
 		}
 	}
 }

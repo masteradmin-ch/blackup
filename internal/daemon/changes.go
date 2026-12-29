@@ -23,6 +23,8 @@ var ChangeEventTypes = []string{"LocalChangeDetected", "RemoteChangeDetected"}
 // events may have missed older ones.
 var gapBatchSize = 1000
 
+const lostGap = "Syncthing restarted unexpectedly; changes shortly before may be missing"
+
 // Recorder stores change events (implemented by pool.Manager).
 type Recorder interface {
 	RecordChanges(evs []syncthing.Event)
@@ -35,8 +37,8 @@ type Recorder interface {
 // unexpectedly (restarts, the supervisor's restart count, changed; event IDs
 // start over) and records that as a gap, since changes shortly before the
 // crash may be lost. The count at the start is the baseline: a normal start
-// is no gap. restarts may be nil.
-func WatchChanges(ctx context.Context, api syncthing.API, rec Recorder, restarts func() int, log *slog.Logger) {
+// is no gap. restarts may be nil. It returns the count it saw last.
+func WatchChanges(ctx context.Context, api syncthing.API, rec Recorder, restarts func() int, log *slog.Logger) int {
 	generation := func() int {
 		if restarts == nil {
 			return 0
@@ -51,17 +53,17 @@ func WatchChanges(ctx context.Context, api syncthing.API, rec Recorder, restarts
 			// new one from the start.
 			log.Info("syncthing restarted, change history may be incomplete")
 			gen, since = g, 0
-			rec.RecordGap("Syncthing restarted unexpectedly; changes shortly before may be missing")
+			rec.RecordGap(lostGap)
 			continue
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return
+				return gen
 			}
 			log.Debug("waiting for change events failed", "err", err)
 			select {
 			case <-ctx.Done():
-				return
+				return gen
 			case <-time.After(time.Second):
 			}
 			continue
@@ -75,4 +77,20 @@ func WatchChanges(ctx context.Context, api syncthing.API, rec Recorder, restarts
 		}
 		rec.RecordChanges(evs)
 	}
+	return gen
+}
+
+// watchHistory runs WatchChanges for every run of Syncthing (see perRun).
+// losses counts the crashes and kills of Syncthing, each of which may have
+// lost changes. One that happened while no WatchChanges could notice, just
+// before a pause or while Syncthing stopped or started, is a gap as well.
+func watchHistory(ctx context.Context, client *syncthing.Client, rec Recorder, losses func() int, log *slog.Logger) {
+	seen := losses()
+	perRun(ctx, client, func(ctx context.Context) {
+		if losses() != seen {
+			log.Info("syncthing crashed or was killed around a pause, change history may be incomplete")
+			rec.RecordGap(lostGap)
+		}
+		seen = WatchChanges(ctx, client, rec, losses, log)
+	})
 }

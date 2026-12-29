@@ -28,6 +28,8 @@ type Deps struct {
 	Dir        string                             // notify/: notify.json, alarms.jsonl (0700)
 	DeviceName string                             // this device, in alarm titles
 	Devices    Devices                            // nil: no "not seen" hints
+	Pause      func() model.PauseView             // nil: never paused
+	ResumedAt  func() time.Time                   // since when this device can hear the others again after a pause; nil: never paused
 	DiskPaths  func(ctx context.Context) []string // nil: no disk check
 	StatDisk   func(string) (Disk, error)         // nil: StatDisk
 	ReadSecret func(string) ([]byte, error)       // nil: ReadSecret
@@ -79,6 +81,8 @@ type Service struct {
 	problems  map[string]string
 	cfgErr    error                           // notify.json could not be loaded (fixed at start)
 	selfConds map[string]model.AlarmCondition // the service's own problems ("notify:" keys)
+
+	waiting time.Time // when Tick first saw Syncthing not back after a pause; zero: it is
 
 	statTimeout time.Duration
 	diskMu      sync.Mutex
@@ -221,6 +225,13 @@ func (s *Service) snapshot() Config {
 func (s *Service) Tick(ctx context.Context) {
 	cfg := s.snapshot()
 	s.center.Sync("notify:", s.selfConds)
+	// asked before ResumedAt below: a pause that ends in between is then
+	// still seen as one or the other
+	var pv model.PauseView
+	if s.d.Pause != nil {
+		pv = s.d.Pause()
+	}
+	s.syncPause(pv)
 	if s.d.DiskPaths != nil {
 		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 		paths := s.d.DiskPaths(cctx)
@@ -254,7 +265,9 @@ func (s *Service) Tick(ctx context.Context) {
 		}
 		s.center.Sync("disk:", conds)
 	}
-	if s.d.Devices != nil {
+	// While paused, until Syncthing is back and shortly after that, this device
+	// has not heard the others: the hints stay as they are.
+	if s.d.Devices != nil && !pv.Paused && pv.Change == "" && !s.justResumed() {
 		cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 		devs, err := s.d.Devices.DevicesSeen(cctx)
 		cancel()
@@ -268,6 +281,38 @@ func (s *Service) Tick(ctx context.Context) {
 	s.center.Tick()
 	s.out.Flush(ctx)
 	s.pushKuma(ctx, false)
+}
+
+// syncPause updates the alarms about the pause pv.
+func (s *Service) syncPause(pv model.PauseView) {
+	now := s.d.Now()
+	if pv.Paused || pv.Change == "" {
+		s.waiting = time.Time{}
+	} else if s.waiting.IsZero() {
+		s.waiting = now
+	}
+	resumed := s.waiting
+	if s.d.ResumedAt != nil {
+		// earlier than the first look, unless the clock was changed
+		if at := s.d.ResumedAt(); !at.IsZero() && at.Before(resumed) {
+			resumed = at
+		}
+	}
+	active := map[string]model.AlarmCondition{}
+	for _, a := range s.center.Active() {
+		active[a.Key] = a.Condition()
+	}
+	s.center.Sync("pause:", PauseConditions(s.d.DeviceName, pv, resumed, active, now))
+}
+
+func (s *Service) justResumed() bool {
+	if s.d.ResumedAt == nil {
+		return false
+	}
+	at := s.d.ResumedAt()
+	// in the future: the clock was set back, so it is not recent
+	ago := s.d.Now().Sub(at)
+	return !at.IsZero() && ago >= 0 && ago < staleGrace
 }
 
 type diskResult struct {

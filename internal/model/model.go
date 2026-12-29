@@ -56,7 +56,15 @@ const (
 	CodeRemoteSettingsDenied = "remote_settings_denied"
 	CodeHubUnsupported       = "hub_unsupported"
 	CodeHubUnreachable       = "hub_unreachable"
+	CodePaused               = "paused"              // refused while this device is paused
+	CodeSyncthingNotReady    = "syncthing_not_ready" // after a pause: still starting, or it does not start
 )
+
+// ErrPaused refuses what needs the other devices while this one is paused.
+var ErrPaused = ErrorWithCode(KindConflict, CodePaused, "syncing is paused on this device; resume it first")
+
+// ErrSyncthingStarting refuses the same until Syncthing is back after a pause.
+var ErrSyncthingStarting = ErrorWithCode(KindConflict, CodeSyncthingNotReady, "Syncthing is still starting, try again shortly")
 
 // ErrorWithCode is Errorf with a code.
 func ErrorWithCode(kind ErrorKind, code, format string, args ...any) error {
@@ -236,6 +244,7 @@ type HistoryEntry struct {
 
 // StatusView is the overall daemon status.
 type StatusView struct {
+	PauseView  `tstype:",extends"`
 	Version    string        `json:"version"`
 	APILevel   int           `json:"api_level" tstype:"number | undefined"` // old daemons omit it (counts as 1)
 	DeviceID   string        `json:"device_id"`

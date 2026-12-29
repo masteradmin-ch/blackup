@@ -62,6 +62,7 @@ Ausweichorte: `daemon.lock` verhindert schon einen zweiten Daemon.
 | `internal/conflict` | Konfliktkopien: auflisten, vergleichen, auflösen |
 | `internal/gitconf` | die zwei Git-Einstellungen lesen und setzen, die synchronisierte Repositorys brauchen |
 | `internal/update` | neue Releases suchen, installierte Dateien ersetzen, Daemon neu starten oder zurückgehen (§12) |
+| `internal/pause` | ob dieses Gerät pausiert ist und bis wann, gespeichert in `pause.json` (§13) |
 | `internal/fsutil` | Dateisystem-Helfer, darunter atomares Schreiben (Temp-Datei, fsync, rename) |
 | `internal/version` | Build-Version |
 | `internal/testnet` | nur für Tests: steuerbarer TCP-Proxy für Integrationstests |
@@ -724,8 +725,9 @@ trigger                      coalesce       evaluate                      distri
 Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the topics named) ─→ views, tray
 ```
 
-- **Zusammenfassung** (`model.WatchSummary`): `overall` ist `ok`, `syncing`
-  oder `problem` (`problem` schlägt `syncing` schlägt `ok`), dazu die Zähler
+- **Zusammenfassung** (`model.WatchSummary`): `overall` ist `ok`, `syncing`,
+  `problem` oder `paused` (`paused` schlägt `problem` schlägt `syncing` schlägt
+  `ok`, §13), dazu die Zähler
   `pools`, `syncing_pools`, `conflicts`, `alarms_unacked` und eine kurze Liste
   `problems`, sodass Tray-Tooltip und Benachrichtigungen keine weitere Anfrage
   brauchen. Nur nicht quittierte Alarme der Schwere `alarm` zählen; Hinweise
@@ -761,7 +763,7 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
 nicht, was als Stufe 1 gilt. Phase 4 setzt Stufe 2 (`/v1/watch`,
 Remote-Einstellungen, `model.APILevel`), v0.5 Stufe 3 (Konflikte auflösen),
 v0.6 Stufe 4 (Angaben pro Konfliktdatei, Git-Einstellungen, Updates,
-Hub-Version). Die GUI kennt die Mindeststufe, die
+Hub-Version), v0.7 Stufe 5 (Pause). Die GUI kennt die Mindeststufe, die
 sie braucht, und zeigt bei einem älteren Daemon "The daemon is too old for
 this GUI", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
 die GUI stützt, erhöht die Stufe; Endpunkte werden nie stillschweigend
@@ -889,6 +891,67 @@ Akzeptierte Grenzen: `SHA256SUMS` kommt vom selben Ort wie die Dateien, findet
 also beschädigte Downloads, aber kein übernommenes GitHub-Konto (Releases sind
 nicht signiert). Die tägliche Prüfung zeigt GitHub die IP-Adresse dieses
 Geräts; sie lässt sich abschalten.
+
+## 13. Pause
+
+Bedienung: [`operation.de.md`](operation.de.md) Abschnitt 6.
+
+**Zustand.** `pause.json` im State-Ordner (seit, bis, wann die letzte endete),
+eine eigene Datei, weil `config.json` unbekannte Schlüssel ablehnt und einen
+älteren Daemon anhalten würde. `POST /v1/pause` (Körper `{"until": …}`, leer:
+bis zum Fortsetzen) und `POST /v1/resume`; Status und Watch-Zusammenfassung
+tragen `paused`, `paused_since`, `paused_until`, und solange Syncthing noch nicht
+gefolgt ist, `pause_change` (`stopping`, `starting`, `failed`) mit `pause_error`.
+
+**Syncthing wird beendet, nicht angewiesen zu pausieren.** Alle Ordner und
+Geräte in einem laufenden Syncthing zu pausieren wurde zuerst gemessen, mit einem
+Prototyp: Es nahm 56 % der CPU-Zeit und 29 % der Weckvorgänge des Leerlaufs weg.
+Den Prozess zu beenden, wie umgesetzt, nimmt 98 % und 99 % weg: je 10 Minuten
+0,03 s CPU-Zeit statt 1,8 s, und 0,6 Weckvorgänge je Sekunde statt 59, Daemon und
+Syncthing zusammen, mit einem Pool von 20'000 kleinen Dateien.
+
+**Engine** (`internal/daemon/engine.go`). Eine Goroutine bringt Syncthing auf
+das, was die Pause jetzt sagt, sodass sich schnelle Pausen und Fortsetzungen
+nicht überschneiden. Zum Beenden sperrt sie zuerst den gemeinsamen Client (jede
+Anfrage, auch laufende, scheitert mit dem Code `syncthing_not_ready`), dann
+beendet der Supervisor den Kindprozess; beides zählt nicht als Neustart. Zum
+Starten setzt sie den Supervisor fort, wartet auf die API, prüft die Geräte-ID
+gegen das Zertifikat und setzt die Optionen mit einem eigenen Client, und erst
+dann gibt sie den gemeinsamen frei. Ein Start scheitert nach 90 s ohne Antwort,
+nach drei Abbrüchen des Prozesses oder bei falscher Geräte-ID (dieser Prozess
+wird beendet); er wird alle 30 s erneut versucht. Dieselbe Prüfung alle 30 s
+vergleicht die Wanduhr mit dem Ende, weil ein Timer stillsteht, während der
+Rechner schläft.
+
+**Wer damit umgeht.**
+
+- Ein pausiert startender Daemon nimmt seine Geräte-ID aus dem Zertifikat und
+  bedient die API ohne Syncthing.
+- `pool.Manager.Tick` tut nichts. Aktionen, die die anderen brauchen, werden
+  abgelehnt, bevor sie beginnen (`paused`, oder `syncthing_not_ready` während
+  des Starts). Eine mittendrin erwischte Anfrage ist kein Fehler.
+- Was aus dem Schweigen der anderen geschlossen wird (Beitrittsprüfung,
+  Austritt, Entfernungs-Hinweis, leerer neuer Pool), beginnt von vorn, wenn
+  Syncthing wieder läuft.
+- Währenddessen geänderte Ausschlüsse werden direkt in `.stignore` geschrieben,
+  und die aller Pools noch einmal, bevor Syncthing startet, weil es vor dem
+  ersten Tick scannt.
+- Die Konfliktkopien werden nicht neu gezählt (das geht über alle Dateien); ein
+  pausiert startender Daemon zählt sie einmal.
+- Die Ereignis-Leser enden und beginnen wieder mit Cursor 0 (der neue Prozess
+  zählt ab 1). Ein Absturz oder Abschuss rund um eine Pause ist eine Lücke im
+  Verlauf, ein geplantes Beenden nicht.
+- Der Backup-Planer startet keinen Lauf; der Benachrichtigungsdienst löst nach
+  24 h `pause:device` aus, `pause:syncthing`, wenn Syncthing 10 Minuten nach der
+  Pause nicht zurück ist, und lässt die "nicht gesehen"-Hinweise bis 10 Minuten,
+  nachdem Syncthing wieder läuft, in Ruhe. Beide Alarme bleiben, bis Syncthing
+  läuft, und nennen keinen Grund, weil sie das Gerät verlassen. Ein Hub gibt sie
+  mit eigenen Texten an die Clients weiter.
+- Eine Pause, die in der Zukunft begann (falsche Uhr), wird auf jetzt verschoben
+  und behält ihre Länge.
+
+Ältere Versionen ignorieren `pause.json` und synchronisieren; siehe
+[`operation.de.md`, 6.6](operation.de.md#66-zurück-zu-einer-version-ohne-pause).
 
 ## Diagramme
 

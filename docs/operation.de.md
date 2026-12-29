@@ -17,7 +17,8 @@ Inhalt:
 3. [Konfiguration](#3-konfiguration): Referenz zu `config.json`, Umgebungsvariablen
 4. [Betrieb ohne systemd](#4-betrieb-ohne-systemd)
 5. [Fehlersuche](#5-fehlersuche): Logs, Daemon-Start, Verbindungen, Beitritte, Pool-Fehler, Konflikte
-6. [Deinstallieren](#6-deinstallieren)
+6. [Pausieren](#6-pausieren): `pause` und `resume`, was anhält, zurück zu einer älteren Version
+7. [Deinstallieren](#7-deinstallieren)
 
 ## 1. Installieren
 
@@ -164,7 +165,8 @@ Daemon neu. Was vorher lief, läuft wieder; ein gestoppter Daemon bleibt
 gestoppt. Antwortet die neue Version nicht innert einer Minute, kommen die alten
 Dateien und `config.json` zurück, die alte Version läuft wieder, und der Befehl
 endet mit Status 1 und dem Grund. `Ctrl-C` bricht nur ab, solange noch keine
-Datei ersetzt ist.
+Datei ersetzt ist. Ein Update während einer [Pause](#6-pausieren) zeigt nicht, ob
+Syncthing startet; das zeigt sich beim Fortsetzen.
 
 Er verweigert und ändert nichts, wenn blackup nicht von `install.sh` installiert
 wurde (Build in einem Checkout, Paket, Hub), wenn der laufende Daemon ein anderes
@@ -173,6 +175,8 @@ Version führt er nie zurück. Fällt während des Updates der Strom aus,
 `blackup update` noch einmal ausführen: Es bringt das Update zu Ende oder geht
 zurück und startet den Daemon, falls er lief. Wurde `config.json` zurückgeholt, liegt die
 ersetzte unter `~/.local/state/blackup/update/config-replaced-<time>.json`.
+
+Von Hand zu einer älteren Version: [6.6](#66-zurück-zu-einer-version-ohne-pause).
 
 Um zu v0.6 selbst zu kommen, oder als anderer Weg: die Installation noch einmal
 ausführen; sie ersetzt die Dateien, schreibt die Unit neu und startet den
@@ -561,7 +565,151 @@ startet: [gui.de.md, Fehlersuche](gui.de.md#fehlersuche). Ein graues
 Tray-Symbol, obwohl der Daemon läuft, heisst: Die GUI sucht den Socket
 anderswo ([3.3](#33-umgebungsvariablen)).
 
-## 6. Deinstallieren
+## 6. Pausieren
+
+```bash
+blackup pause                  # bis du fortsetzt
+blackup pause --for 1h         # für eine Weile: 90m, 1h30m, 8h
+blackup pause --until 06:00    # bis zu dieser Ortszeit, der nächsten
+blackup resume
+```
+
+Eine Pause hält das Synchronisieren auf **diesem Gerät** an: alle Pools, beide
+Richtungen. blackup beendet sein Syncthing ganz und startet es beim Fortsetzen
+oder nach Ablauf der Zeit wieder. Die Dateien bleiben benutzbar; was sich
+dazwischen hier oder anderswo geändert hat, wird danach synchronisiert wie nach
+einer Zeit ohne Verbindung, und eine auf zwei Geräten geänderte Datei wird wie
+üblich zum [Konflikt](#56-konflikte).
+
+```
+$ blackup pause --for 1h
+Paused until 14:30.
+Resume with: blackup resume
+
+$ blackup status
+Paused until 14:30.
+Resume with: blackup resume
+
+Device:    desktop (…)
+Version:   blackup 0.7.0
+Syncthing: v2.2.0 stopped while paused
+
+NAME      STATUS  STATE   MEMBERS  ONLINE  SYNCED  UP-TO-DATE  PATH
+projects  member  paused  2        0       -       -           /home/me/projects
+```
+
+(Beispiel.) Während der Pause hört dieses Gerät niemanden: `ONLINE` ist 0,
+`SYNCED` und `UP-TO-DATE` sind `-`, und `pool show` zeigt beim Sync-Stand der
+anderen `?`. Mit `--json` stehen dort Nullen; `state` sagt, dass die Werte nicht
+bekannt sind. Konflikte werden erst nach dem Fortsetzen wieder gezählt.
+
+`--for` und `--until` schliessen sich aus. Ein zweites `pause` ersetzt das Ende,
+`resume` ohne Pause tut nichts, und `--json` gibt `paused`, `paused_since` und
+`paused_until` aus. Die Pause übersteht einen Neustart des Daemons oder des
+Rechners und ein Update. Ein Ende, das verstrich, während der Rechner aus war
+oder schlief, wirkt innert einer Minute nach dem nächsten Start oder Aufwachen.
+
+Die Pause ist zum Akkusparen gedacht, etwa unterwegs: Gemessen auf einem
+ruhenden Rechner mit einem synchronen Pool von 20'000 Dateien fallen bei blackup
+und Syncthing zusammen fast die ganze CPU-Zeit (98 %) und fast alle Weckvorgänge
+(99 %) weg. Die Akkulaufzeit selbst wurde nicht gemessen.
+
+### 6.1 Was während der Pause abgelehnt wird
+
+Alles, was die anderen Geräte braucht: `pool create`, `join`, `invite`, `open`,
+`close`, `leave`, `remove` und `pending`, die Wahl einer Konfliktversion
+(`pool conflicts … resolve`), `device name <name>` und `device addresses
+set|clear`, `notify stale` sowie `backup run`. Sie enden mit Status 2 und
+
+```
+error: syncing is paused on this device; resume it first
+```
+
+Lesen (`status`, `pool list`, `show`, `history`, `events`, `conflicts`,
+`stats`), `pool versions`, `pool restore`, `pool set`, die Ausschlussliste und
+die übrigen Einstellungen der Benachrichtigungen gehen weiter. Neue Ausschlüsse gelten,
+bevor Syncthing wieder scannt; war die `.stignore` im Pool-Ordner nicht die von
+blackup geschriebene Liste, wird sie vorher nach `ignore-backups/` im
+State-Ordner kopiert. Lässt sich die Liste dort nicht schreiben, sagt es der
+Befehl: Sie ist dann gespeichert, gilt aber noch nicht. Die Ursache vor dem
+Fortsetzen beheben.
+
+### 6.2 Was weiterläuft
+
+Alarme und Erinnerungen, die Prüfung des freien Platzes, der Kuma-Push, die
+Update-Prüfung und eine Borg-Sicherung, die schon läuft.
+
+- **Sicherungen warten.** Während der Pause beginnt keine neue Sicherung dieses
+  Geräts, weil blackup dann keine Änderungen sieht. `backup status` sagt
+  "syncing is paused"; fällige Sicherungen folgen nach dem Fortsetzen. Das Warten
+  löst keinen Alarm "backup is failing" aus; ein vorher ausgelöster bleibt.
+- **Vergessene Pause.** Nach 24 Stunden entsteht ein gewöhnlicher Alarm,
+  "Syncing on <device> has been paused for over 24 hours". Er geht über die auf
+  diesem Gerät eingerichteten Kanäle (Kuma meldet "down"), steht in
+  `blackup status` und löst sich auf, sobald Syncthing nach dem Fortsetzen
+  wieder läuft.
+- **"Nicht gesehen"-Hinweise**
+  ([backup.de.md, Abschnitt 5](backup.de.md#5-benachrichtigungen)) bleiben
+  während der Pause, bis Syncthing wieder läuft und 10 Minuten danach, wie sie
+  sind.
+
+Die anderen Geräte sehen dieses als offline; von der Pause erfahren sie nichts.
+Ein **Hub** wird nur auf seiner eigenen Kommandozeile pausiert
+([hub.de.md, Abschnitt 6](hub.de.md#den-hub-pausieren)).
+
+### 6.3 Fortsetzen
+
+`blackup resume` wartet bis zu 10 s auf Syncthing. Die Antwort ist `Resumed.`,
+oder `Resumed. Syncthing is still starting, see: blackup status`, oder
+
+```
+Resumed, but Syncthing did not start: syncthing keeps exiting (last error: exit status 1)
+blackup keeps trying, see: blackup status
+```
+
+(Ebenso hängt `pause` "Syncthing is still stopping." an, wenn es länger dauert.)
+
+### 6.4 Wenn Syncthing nicht wieder startet
+
+Der Daemon läuft weiter und versucht es alle 30 s erneut. `status` zeigt
+Syncthing als nicht laufend mit dem Grund, Pools zeigen `unknown`, und der
+Gesamtzustand in der GUI ist ein Problem. Die Aktionen aus 6.1 werden mit
+`Syncthing does not start: <Grund>` abgelehnt (solange es noch startet:
+`Syncthing is still starting, try again shortly`). Ins
+[Log](#51-wo-die-logs-liegen) schauen und die Ursache beheben; mehr ist nicht
+nötig. `blackup pause` beendet die Versuche.
+
+Nach 10 Minuten ohne Syncthing entsteht ein Alarm, "Syncing on <device> has not
+started again after a pause". Er geht dieselben Wege wie der für eine vergessene
+Pause, nennt keinen Grund und löst sich auf, wenn Syncthing läuft; erneutes
+Pausieren löst ihn nicht auf.
+
+### 6.5 Nach einem Neustart während der Pause
+
+Der Daemon startet ohne Syncthing und antwortet sofort. Syncthing wird erst
+gestartet, und seine Geräte-Identität geprüft, wenn die Pause endet.
+
+### 6.6 Zurück zu einer Version ohne Pause
+
+Versionen vor v0.7.0 wissen nichts von der Pause und synchronisieren einfach.
+Zwei Dinge blieben zurück, deshalb **zuerst fortsetzen**, solange die neuere
+Version noch installiert ist:
+
+```bash
+blackup resume                 # läuft der Daemon nicht, etwa nach einem Absturz: zuerst starten
+blackup notify status          # warten, bis die Pausen-Alarme weg sind (innert einer Minute)
+```
+
+- Die gespeicherte Pause (`pause.json` im State-Ordner) bleibt, und das nächste
+  Update auf v0.7.0 oder neuer würde das Gerät wieder pausieren.
+- Einen ausgelösten Alarm "paused for over 24 hours" oder "not started again after
+  a pause" löst die ältere Version nie auf; man kann ihn nur als gelesen
+  markieren.
+
+Schon zurückgegangen? `blackup notify ack <id>` für den Alarm, und
+`~/.local/state/blackup/pause.json` vor dem nächsten Update löschen.
+
+## 7. Deinstallieren
 
 **Zuerst die Pools verlassen**, damit die anderen Mitglieder nicht weiter auf
 dieses Gerät warten: `blackup pool leave <pool>` für jeden Pool, und den

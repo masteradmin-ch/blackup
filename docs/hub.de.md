@@ -296,6 +296,21 @@ die Firewall des Anbieters prüfen. Ohne erreichbaren Port arbeitet der Hub
 ohnehin über Relays, nur langsamer. Allgemeine Fehlersuche für den Daemon und
 das Synchronisieren steht in [`operation.de.md`](operation.de.md).
 
+### Den Hub pausieren
+
+Der Hub lässt sich wie jedes Gerät pausieren, aber nur auf seiner eigenen
+Kommandozeile (`ssh <hub>`, dann `blackup pause [--for 1h]` und
+`blackup resume`); kein Client kann das. Was das allgemein heisst:
+[`operation.de.md`, Abschnitt 6](operation.de.md#6-pausieren). Für einen Hub:
+
+- die Clients sehen ihn als offline, und über ihn wird nichts weitergereicht;
+- **es wird nicht gesichert**, bis er fortsetzt;
+- Versionen, Wiederherstellen und Alarme über den Hub gehen weiter;
+- nach 24 Stunden geht der Alarm an die Kanäle des Hubs, und Clients, die diesen
+  Hub fragen, zeigen ihn ebenfalls. Nur Fortsetzen auf dem Hub beendet ihn;
+- dasselbe gilt für den Alarm, wenn Syncthing 10 Minuten nach einer Pause nicht
+  zurück ist.
+
 ## 7. Abbau
 
 ```bash

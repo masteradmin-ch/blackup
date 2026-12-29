@@ -59,7 +59,7 @@ type Server struct {
 	// (nil or "": its short ID).
 	DeviceName func(device string) string
 	// HubKeys are the alarm keys about the hub itself that every client
-	// may see (its settings files, the disk of its state folder).
+	// may see (its settings files, its pause, the disk of its state folder).
 	HubKeys []string
 	Log     *slog.Logger
 	// MaxBusy bounds how many listings and exports run at once (0:
@@ -110,6 +110,13 @@ func (s *Server) visible(device string, as []model.AlarmView) []model.AlarmView 
 				// filesystem, which may be another pool's folder (old
 				// alarms also have it in the title)
 				a.Title, a.Text = "Low disk space on the hub", "the filesystem of the hub's state folder is almost full"
+			}
+			// a client must not look at or resume itself instead
+			switch a.Key {
+			case "pause:device":
+				a.Text = "Resume it on the hub with 'blackup resume'."
+			case "pause:syncthing":
+				a.Text = "Syncthing does not run on the hub, so nothing is synced through it. See 'blackup status' on the hub."
 			}
 			out = append(out, a)
 		}

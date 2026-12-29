@@ -69,3 +69,38 @@ func TestBackoff(t *testing.T) {
 		}
 	}
 }
+
+func TestDecideAfterResume(t *testing.T) {
+	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	in := Input{Now: now, Enabled: true, Member: true, LastChange: ago(5 * time.Minute), Settings: DefaultSettings, // max 6h
+		Status: Status{State: StateOK, LastSuccess: ago(30 * time.Hour), EnabledAt: ago(90 * time.Hour)}}
+	for _, tc := range []struct {
+		name    string
+		resumed time.Time
+		status  Status
+		want    Action
+		next    time.Time
+	}{
+		{"never paused", time.Time{}, in.Status, ActRun, time.Time{}},
+		{"resumed in the future (clock set back)", now.Add(24 * time.Hour), in.Status, ActRun, time.Time{}},
+		{"just resumed, still catching up", ago(time.Minute), in.Status, ActWait, now.Add(6*time.Hour - time.Minute)},
+		{"resumed long ago", ago(6 * time.Hour), in.Status, ActRun, time.Time{}},
+		{"success after the resume", ago(8 * time.Hour), Status{State: StateOK, LastSuccess: ago(time.Hour)}, ActWait, ago(time.Hour).Add(6 * time.Hour)},
+		{"never succeeded", ago(time.Minute), Status{EnabledAt: ago(90 * time.Hour)}, ActWait, now.Add(6*time.Hour - time.Minute)},
+	} {
+		i := in
+		i.ResumedAt, i.Status = tc.resumed, tc.status
+		if i.Status.LastSuccess.After(i.LastChange) {
+			i.LastChange = now.Add(-30 * time.Minute)
+		}
+		if d := Decide(i); d.Action != tc.want || !d.Next.Equal(tc.next) || d.Partial != (tc.want == ActRun) {
+			t.Errorf("%s: %+v", tc.name, d)
+		}
+	}
+	// a complete and quiet pool does not wait for the upper bound
+	in.Complete, in.ResumedAt = true, ago(time.Minute)
+	if d := Decide(in); d.Action != ActRun || d.Partial {
+		t.Errorf("complete: %+v", d)
+	}
+}

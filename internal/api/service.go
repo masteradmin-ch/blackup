@@ -125,6 +125,14 @@ type UpdateService interface {
 	UpdateSettings(ctx context.Context, req model.UpdateSettingsRequest) (model.UpdateView, error)
 }
 
+// PauseService pauses and resumes this device (API level 5); it is
+// implemented by pause.Service. A second call changes nothing but the end.
+type PauseService interface {
+	// Pause lasts until the given time, nil: until resumed.
+	Pause(ctx context.Context, until *time.Time) (model.PauseView, error)
+	Resume(ctx context.Context) (model.PauseView, error)
+}
+
 // Full is everything the CLI (and later the GUI) can ask the daemon.
 type Full interface {
 	Service
@@ -132,6 +140,7 @@ type Full interface {
 	NotifyService
 	VersionService
 	UpdateService
+	PauseService
 }
 
 // WatchService hands out watch subscriptions (Phase-4 spec §4.1); it is
@@ -148,6 +157,7 @@ type Services struct {
 	Notify   NotifyService
 	Versions VersionService
 	Update   UpdateService
+	Pause    PauseService
 	// Watch serves GET /v1/watch; nil answers not_found.
 	Watch WatchService
 	// OnChange, if set, is called after every successful POST, PUT or

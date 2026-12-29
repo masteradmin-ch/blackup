@@ -3,13 +3,14 @@ package model
 // APILevel is the level of the local API this daemon serves (Phase-4 spec
 // §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
 // Raise it whenever the GUI starts to rely on a new endpoint or field.
-const APILevel = 4
+const APILevel = 5
 
 // Overall states of WatchSummary; "daemon down" exists only in the GUI.
 const (
 	OverallOK      = "ok"
 	OverallSyncing = "syncing"
 	OverallProblem = "problem"
+	OverallPaused  = "paused" // wins over the others (API level 5)
 )
 
 // Topics of a WatchEvent: which group of data changed.
@@ -30,6 +31,7 @@ const (
 	ProblemConflict    = "conflict"
 	ProblemFolderError = "folder_error"
 	ProblemRejected    = "rejected"
+	ProblemSyncthing   = "syncthing" // does not start after a pause, see PauseView.Error; no pool (API level 5)
 )
 
 // WatchProblem is one reason for the overall state "problem".
@@ -44,6 +46,7 @@ type WatchProblem struct {
 
 // WatchSummary is what the tray shows without asking anything else.
 type WatchSummary struct {
+	PauseView     `tstype:",extends"`
 	Overall       string `json:"overall"`
 	Pools         int    `json:"pools"`
 	SyncingPools  int    `json:"syncing_pools"`

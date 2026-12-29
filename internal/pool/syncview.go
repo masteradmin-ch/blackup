@@ -34,6 +34,10 @@ func (m *Manager) peerSync(ctx context.Context, p store.Pool, st ledger.PoolStat
 		return out
 	}
 	for _, dev := range memberPeers(st, m.d.Self) {
+		if m.ready() != nil {
+			out[dev] = nil
+			continue
+		}
 		c, err := m.d.API.Completion(ctx, DataFolderID(p.ID), dev)
 		if err != nil {
 			m.d.Log.Debug("cannot query member completion", "pool", p.ID, "device", dev, "err", err)
@@ -50,10 +54,12 @@ func (m *Manager) peerSync(ctx context.Context, p store.Pool, st ledger.PoolStat
 // the sync fields empty (spec §4.2). LastSynced comes from the statistics
 // sampled in the Tick (spec §5a.3) of pool id.
 func (m *Manager) memberViews(ctx context.Context, id string, st ledger.PoolState, conns map[string]syncthing.Connection, sync map[string]*syncthing.Completion) []model.MemberView {
-	stats, err := m.d.API.DeviceStats(ctx)
+	stats, err := m.queryDeviceStats(ctx)
 	if err != nil {
 		m.d.Log.Debug("cannot query device statistics", "err", err)
-		stats = map[string]syncthing.DeviceStat{}
+		if syncthing.IsNotReady(err) {
+			stats = m.deviceStats
+		}
 	}
 	out := []model.MemberView{}
 	for _, mem := range st.SortedMembers() {
@@ -68,11 +74,27 @@ func (m *Manager) memberViews(ctx context.Context, id string, st ledger.PoolStat
 			}
 			if at, ok := m.d.Stats.LastSynced(id, mem.Device); ok {
 				mv.LastSynced = &at
+				if mv.LastSeen == nil && m.ready() != nil { // started paused: seen then at the latest
+					mv.LastSeen = &at
+				}
 			}
 		}
 		out = append(out, mv)
 	}
 	return out
+}
+
+// queryDeviceStats asks when Syncthing last saw the other devices and keeps
+// the answer for a pause. The caller holds m.mu.
+func (m *Manager) queryDeviceStats(ctx context.Context) (map[string]syncthing.DeviceStat, error) {
+	if m.ready() != nil {
+		return nil, syncthing.ErrSuspended
+	}
+	stats, err := m.d.API.DeviceStats(ctx)
+	if err == nil {
+		m.deviceStats = stats
+	}
+	return stats, err
 }
 
 // seenAt turns Syncthing's lastSeen into a pointer, nil for "never".

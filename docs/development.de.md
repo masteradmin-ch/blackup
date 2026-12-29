@@ -75,7 +75,7 @@ Auf Fedora kommt `WebKitWebDriver` aus `webkitgtk6.0`; es steuert die
 | `make test` | Go-Unit-Tests mit `-race`; Shell-Tests (`scripts/hub/lib_test.sh`, `scripts/hub/create-service-user_test.sh`, `scripts/install_test.sh`, `scripts/check-doc-links_test.sh`); Python-Unittests in `scripts/e2e/desk` und `test/desk` |
 | `make lint` | `gofmt`, `go vet` und `staticcheck` (auch mit dem Tag `integration`), `shellcheck` über alle Skripte, falls installiert, danach `make doc-links` |
 | `make doc-links` | prüft jeden relativen Link und Anker in `README*.md`, und `docs/*.md` |
-| `make integration` | Integrationstests mit `-race`; `COUNT=n` wiederholt sie, das Zeitlimit ist 60 min pro Durchlauf (`TIMEOUT=` in Minuten überschreibt es) |
+| `make integration` | Integrationstests mit `-race`; `COUNT=n` wiederholt sie, das Zeitlimit ist 90 min pro Durchlauf (`TIMEOUT=` in Minuten überschreibt es) |
 | `make integration-prev` | startet das vorige Release auf Daten dieser Version; Pflicht vor einem Release (`PREV_VERSION` und `PREV_SHA256` im `Makefile` nach jedem Release nachziehen) |
 | `make check` | `lint test gui-lint gui-test integration` nacheinander |
 | `make gen-ts` | erzeugt `gui/src/lib/gen/model.ts` neu aus `internal/model` (`tygo.yaml`) |

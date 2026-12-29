@@ -28,6 +28,9 @@ func (m *Manager) ClosePool(ctx context.Context, ref string) error {
 func (m *Manager) setOpen(ctx context.Context, ref string, open bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return err
+	}
 	p, _, st, err := m.memberPool(ref)
 	if err != nil {
 		return err
@@ -62,6 +65,9 @@ func (m *Manager) setOpen(ctx context.Context, ref string, open bool) error {
 func (m *Manager) LeavePool(ctx context.Context, ref string) (model.LeaveResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return model.LeaveResult{}, err
+	}
 	var res model.LeaveResult
 	p, err := m.resolve(ref)
 	if err != nil {
@@ -174,6 +180,9 @@ func (m *Manager) forget(p store.Pool) error {
 func (m *Manager) RemoveMember(ctx context.Context, ref, device string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return err
+	}
 	p, l, st, err := m.memberPool(ref)
 	if err != nil {
 		return err
@@ -296,7 +305,7 @@ func (m *Manager) SetIgnores(ctx context.Context, ref string, patterns []string)
 	if err != nil {
 		return nil, err
 	}
-	return m.setIgnores(ctx, p.ID, st, patterns)
+	return m.setIgnores(ctx, p, st, patterns)
 }
 
 // AddIgnores appends patterns (normalized, see NormalizePattern) that are not
@@ -320,7 +329,7 @@ func (m *Manager) AddIgnores(ctx context.Context, ref string, patterns []string)
 			next = append(next, n)
 		}
 	}
-	return m.setIgnores(ctx, p.ID, st, next)
+	return m.setIgnores(ctx, p, st, next)
 }
 
 // RemoveIgnores drops patterns, given as stored or in the short form that
@@ -348,7 +357,7 @@ func (m *Manager) RemoveIgnores(ctx context.Context, ref string, patterns []stri
 		return nil, model.Errorf(model.KindUsage, "not in the ignore list: %s", strings.Join(unknown, ", "))
 	}
 	next := slices.DeleteFunc(slices.Clone(st.Ignores), func(x string) bool { return drop[x] })
-	return m.setIgnores(ctx, p.ID, st, next)
+	return m.setIgnores(ctx, p, st, next)
 }
 
 // checkPatterns rejects user-supplied ignore patterns that must not reach
@@ -373,20 +382,42 @@ func checkPatterns(patterns []string) error {
 
 // setIgnores cleans patterns and records them if they differ from the
 // current list. The caller must hold m.mu.
-func (m *Manager) setIgnores(ctx context.Context, id string, st ledger.PoolState, patterns []string) ([]string, error) {
+func (m *Manager) setIgnores(ctx context.Context, p store.Pool, st ledger.PoolState, patterns []string) ([]string, error) {
 	clean := []string{}
-	for _, p := range patterns {
-		p = strings.TrimSpace(p)
-		if p != "" && !slices.Contains(clean, p) {
-			clean = append(clean, p)
+	for _, pat := range patterns {
+		pat = strings.TrimSpace(pat)
+		if pat != "" && !slices.Contains(clean, pat) {
+			clean = append(clean, pat)
 		}
 	}
+	write := func() error { // while Syncthing cannot be given the list
+		if err := m.writeIgnores(p, st.Ignores, clean); err != nil {
+			return model.Errorf(model.KindConflict, "the exclude list is saved but does not hold yet: %v; repair that before Syncthing starts again, or what it leaves out may be synced", err)
+		}
+		return nil
+	}
 	if slices.Equal(clean, st.Ignores) {
+		if m.ready() != nil { // it may be here because writing it failed
+			if err := write(); err != nil {
+				return nil, err
+			}
+		}
 		return clean, nil
 	}
-	_, err := m.appendOwn(ctx, id, ledger.TypeIgnoresSet, ledger.IgnoresData{Patterns: clean})
+	_, err := m.appendOwn(ctx, p.ID, ledger.TypeIgnoresSet, ledger.IgnoresData{Patterns: clean})
 	if errors.Is(err, ledger.ErrLineTooLong) {
 		return nil, model.Errorf(model.KindUsage, "ignore list too large: %d patterns do not fit into one pool log line (limit %d bytes); use fewer or shorter patterns", len(clean), ledger.MaxLineBytes)
+	}
+	if stopped := m.ready(); stopped != nil {
+		if errors.Is(err, errNotSynced) { // only the others can help
+			return nil, stopped
+		}
+		if err == nil {
+			if werr := write(); werr != nil {
+				m.d.Kick()
+				return nil, werr
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -414,6 +445,9 @@ func NormalizePattern(p string) string {
 func (m *Manager) SetDeviceName(ctx context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return err
+	}
 	name, err := validateName(name)
 	if err != nil {
 		return err

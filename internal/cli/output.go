@@ -72,16 +72,20 @@ func nonNilMembers(ms []model.MemberView) []model.MemberView {
 }
 
 func synced(p model.PoolSummary) string {
-	if p.Status != "member" {
+	if p.Status != "member" || unheard(p) {
 		return "-"
 	}
 	return fmt.Sprintf("%.0f%%", math.Floor(p.Completion)) // never show 100% before it is
 }
 
+// unheard: Syncthing does not run or did not answer, so nobody knows what is
+// synced; the zeros of the summary would read like missing data.
+func unheard(p model.PoolSummary) bool { return p.State == "paused" || p.State == "unknown" }
+
 // upToDate is "k/n": k of the n other members have everything; "-" if the
-// pool is not member or has no other members.
+// pool is not member or has no other members, or nobody knows.
 func upToDate(p model.PoolSummary) string {
-	if p.Status != "member" || p.OtherMembers == 0 {
+	if p.Status != "member" || p.OtherMembers == 0 || unheard(p) {
 		return "-"
 	}
 	return fmt.Sprintf("%d/%d", p.MembersSynced, p.OtherMembers)
@@ -191,9 +195,16 @@ func printStatus(w io.Writer, sv model.StatusView) {
 	if st.Running {
 		state = fmt.Sprintf("running (pid %d)", st.PID)
 	}
-	fmt.Fprintf(w, "Syncthing: %s %s, %d restart(s)\n", st.Version, state, st.Restarts)
+	if sv.Change == model.PauseStarting {
+		state = "starting"
+	}
+	if sv.Paused && !st.Running {
+		fmt.Fprintf(w, "Syncthing: %s stopped while paused\n", st.Version)
+	} else {
+		fmt.Fprintf(w, "Syncthing: %s %s, %d restart(s)\n", st.Version, state, st.Restarts)
+	}
 	if st.LastError != "" {
-		fmt.Fprintf(w, "           last error: %s\n", st.LastError)
+		fmt.Fprintf(w, "           last error: %s\n", escapeControl(st.LastError))
 	}
 	fmt.Fprintln(w)
 	poolTable(w, sv.Pools)
@@ -206,7 +217,11 @@ func printDetail(w io.Writer, d model.PoolDetail) {
 	}
 	fmt.Fprintf(w, "Pool:      %s (id %s)\n", d.Name, d.ID)
 	fmt.Fprintf(w, "Path:      %s\n", escapeControl(d.Path))
-	fmt.Fprintf(w, "Status:    %s, %s, %s synced\n", d.Status, d.State, synced(d.PoolSummary))
+	if unheard(d.PoolSummary) {
+		fmt.Fprintf(w, "Status:    %s, %s\n", d.Status, d.State)
+	} else {
+		fmt.Fprintf(w, "Status:    %s, %s, %s synced\n", d.Status, d.State, synced(d.PoolSummary))
+	}
 	if d.Error != "" {
 		fmt.Fprintf(w, "Error:     %s\n", escapeControl(d.Error))
 	}

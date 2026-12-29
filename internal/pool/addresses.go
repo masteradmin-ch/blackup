@@ -66,6 +66,9 @@ func (m *Manager) DeviceAddresses(context.Context) (model.AddressesView, error) 
 // SetDeviceAddresses stores the addresses (nil or empty clears them); the
 // next Tick announces them in every member pool.
 func (m *Manager) SetDeviceAddresses(_ context.Context, addrs []string) (model.AddressesView, error) {
+	if err := m.ready(); err != nil {
+		return model.AddressesView{}, err
+	}
 	norm, err := peeraddr.Normalize(addrs)
 	if err != nil {
 		return model.AddressesView{}, model.WithKind(model.KindUsage, err)

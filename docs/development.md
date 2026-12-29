@@ -74,7 +74,7 @@ On Fedora `WebKitWebDriver` comes from `webkitgtk6.0`; it drives the app's
 | `make test` | Go unit tests with `-race`; shell tests (`scripts/hub/lib_test.sh`, `scripts/hub/create-service-user_test.sh`, `scripts/install_test.sh`, `scripts/check-doc-links_test.sh`); Python unittests in `scripts/e2e/desk` and `test/desk` |
 | `make lint` | `gofmt`, `go vet` and `staticcheck` (also with the `integration` tag), `shellcheck` over all scripts if installed, then `make doc-links` |
 | `make doc-links` | checks every relative link and anchor in `README*.md`, and `docs/*.md` |
-| `make integration` | integration tests with `-race`; `COUNT=n` repeats them, the timeout is 60 min per run (`TIMEOUT=` in minutes overrides it) |
+| `make integration` | integration tests with `-race`; `COUNT=n` repeats them, the timeout is 90 min per run (`TIMEOUT=` in minutes overrides it) |
 | `make integration-prev` | starts the previous release on data this version wrote; required before a release (set `PREV_VERSION` and `PREV_SHA256` in the `Makefile` after each release) |
 | `make check` | `lint test gui-lint gui-test integration` in a row |
 | `make gen-ts` | regenerates `gui/src/lib/gen/model.ts` from `internal/model` (`tygo.yaml`) |

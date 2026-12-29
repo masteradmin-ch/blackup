@@ -390,9 +390,11 @@ func (m *Manager) view(p model.BackupPool, cfg Config, st Status) model.BackupSt
 		v.FailingSince = &t
 	}
 	running := m.running(p.ID)
+	paused := m.paused()
+	resumed := m.resumedAt() // before now: an end noticed here is not later
 	now := m.d.Now().UTC()
 	dec := Decide(Input{Now: now, Enabled: pc.Enabled, Member: p.Member, Complete: p.Complete, LastChange: p.LastChange,
-		Status: st, Settings: cfg.Effective(p.ID)})
+		Status: st, Settings: cfg.Effective(p.ID), ResumedAt: resumed})
 	v.Reason = dec.Reason
 	switch dec.Action {
 	case ActRun:
@@ -420,6 +422,10 @@ func (m *Manager) view(p model.BackupPool, cfg Config, st Status) model.BackupSt
 		v.State = model.BackupPending
 	default:
 		v.State = model.BackupOK
+	}
+	// what is due, or would be at a later time, waits for the end of the pause
+	if paused && !running && (dec.Action == ActRun || !dec.Next.IsZero() || v.State == model.BackupFailing) {
+		v.Reason, v.Next, v.OnChange = model.BackupReasonPaused, nil, false
 	}
 	return v
 }
@@ -489,6 +495,9 @@ func (m *Manager) BackupRun(ctx context.Context, req model.BackupRunRequest) (mo
 	}
 	if !p.Member {
 		return model.BackupStatusView{}, notMember(p)
+	}
+	if err := m.refused(); err != nil {
+		return model.BackupStatusView{}, err
 	}
 	r := runReq{poolID: p.ID, accept: req.AcceptShrink}
 	if !req.NoWait {

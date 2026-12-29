@@ -13,8 +13,8 @@ func TestAllTopicsOrder(t *testing.T) {
 	if !slices.Equal(AllTopics, want) {
 		t.Fatalf("AllTopics = %v, want %v", AllTopics, want)
 	}
-	if APILevel != 4 {
-		t.Fatalf("APILevel = %d, want 4", APILevel)
+	if APILevel != 5 {
+		t.Fatalf("APILevel = %d, want 5", APILevel)
 	}
 }
 
@@ -26,7 +26,7 @@ func TestWatchEventJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"boot":"0123456789abcdef","rev":42,"topics":["pools"],"summary":{"overall":"problem","pools":2,"syncing_pools":1,"conflicts":3,"conflict_files":2,"alarms_unacked":1,` +
+	want := `{"boot":"0123456789abcdef","rev":42,"topics":["pools"],"summary":{"paused":false,"overall":"problem","pools":2,"syncing_pools":1,"conflicts":3,"conflict_files":2,"alarms_unacked":1,` +
 		`"problems":[{"kind":"conflict","pool_id":"abc","pool":"Über","count":3,"files":2},{"kind":"alarm","count":1}]}}`
 	if string(b) != want {
 		t.Fatalf("json\n got %s\nwant %s", b, want)
@@ -39,7 +39,7 @@ func TestStatusViewHasAPILevel(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["api_level"] != float64(4) {
+	if m["api_level"] != float64(5) {
 		t.Fatalf("api_level = %v in %s", m["api_level"], b)
 	}
 }

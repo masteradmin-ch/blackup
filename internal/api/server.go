@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -190,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 	s.notifyRoutes(mux)
 	s.versionRoutes(mux)
 	s.updateRoutes(mux)
+	s.pauseRoutes(mux)
 	return mux
 }
 
@@ -448,6 +450,26 @@ func (s *Server) updateRoutes(mux *http.ServeMux) {
 	}))
 }
 
+func (s *Server) pauseRoutes(mux *http.ServeMux) {
+	ps := func(fn func(*http.Request) (any, error)) http.Handler {
+		return s.h(func(r *http.Request) (any, error) {
+			if err := need(s.svc.Pause, "pause"); err != nil {
+				return nil, err
+			}
+			return fn(r)
+		})
+	}
+	mux.Handle("POST /v1/pause", ps(func(r *http.Request) (any, error) {
+		var req model.PauseRequest
+		// no body at all: without end
+		if err := decode(r, &req); err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		return s.svc.Pause.Pause(r.Context(), req.Until)
+	}))
+	mux.Handle("POST /v1/resume", ps(func(r *http.Request) (any, error) { return s.svc.Pause.Resume(r.Context()) }))
+}
+
 // h adapts a handler function to JSON responses and typed errors; the
 // notes the handler adds become response headers.
 func (s *Server) h(fn func(*http.Request) (any, error)) http.Handler {
@@ -483,7 +505,7 @@ func decode(r *http.Request, v any) error {
 		if errors.As(err, &tooLarge) {
 			return errTooLarge
 		}
-		return model.Errorf(model.KindUsage, "invalid request: %v", err)
+		return model.WithKind(model.KindUsage, fmt.Errorf("invalid request: %w", err))
 	}
 	return nil
 }

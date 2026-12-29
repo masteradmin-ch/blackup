@@ -440,6 +440,14 @@ func TestStatus(t *testing.T) {
 		!sv.Syncthing.Running || sv.Syncthing.PID != 42 || sv.Syncthing.Version == "" || len(sv.Pools) != 1 {
 		t.Fatalf("status = %+v", sv)
 	}
+	if sv.Paused {
+		t.Fatalf("paused without a pause: %+v", sv)
+	}
+	since := e.clock.Now()
+	e.m.d.Pause = func() model.PauseView { return model.PauseView{Paused: true, Since: &since} }
+	if sv, err = e.m.Status(ctx); err != nil || !sv.Paused || sv.Since == nil || !sv.Since.Equal(since) {
+		t.Fatalf("paused status = %+v %v", sv, err)
+	}
 }
 
 // ownLogEnv is a pool that A created and admitted self into; self has not
