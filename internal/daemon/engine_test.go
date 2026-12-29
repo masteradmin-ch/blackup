@@ -42,12 +42,18 @@ func writePause(t *testing.T, paths config.Paths, content string) {
 	}
 }
 
+// pausedSince is a pause without end that began ago. Relative to now: after
+// 24 hours a pause raises an alarm.
+func pausedSince(ago time.Duration) string {
+	return `{"since":"` + time.Now().Add(-ago).UTC().Format(time.RFC3339) + `"}`
+}
+
 // runPaused runs a daemon that is paused from the start and returns once
 // its API works; the test's cleanup stops it and expects a clean end.
 func runPaused(t *testing.T, bin string) (*api.Client, config.Paths) {
 	t.Helper()
 	paths := runTestPaths(t, bin)
-	writePause(t, paths, `{"since":"2026-12-28T12:00:00Z"}`)
+	writePause(t, paths, pausedSince(time.Hour))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- Run(ctx, paths, quiet()) }()

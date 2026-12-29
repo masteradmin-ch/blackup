@@ -273,7 +273,7 @@ func TestRunPausedCountsConflictsOnce(t *testing.T) {
 	}
 	conflict("a")
 	d.stop(t, borgStopTimeout)
-	writePause(t, d.paths, `{"since":"2026-12-28T12:00:00Z"}`)
+	writePause(t, d.paths, pausedSince(time.Hour))
 	d.restart(t)
 	count := func() int {
 		t.Helper()
