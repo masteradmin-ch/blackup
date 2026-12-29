@@ -2,7 +2,7 @@
 
 *Deutsch: [architecture.de.md](architecture.de.md)*
 
-This page describes how blackup is built, as implemented in v0.6.0
+This page describes how blackup is built, as implemented in v0.7.0
 (Phases 1 to 4: sync core and CLI, hub, backup, GUI). It is the readable
 summary with diagrams. Toolchain, make targets, tests and the release
 process: [`development.md`](development.md).

@@ -30,7 +30,7 @@ steht in [`operation.de.md`](operation.de.md).
 eigenen Maschine in einem Checkout dieses Repositorys und erreichen den Hub
 per SSH. `setup.sh` baut blackup aus diesem Checkout (`make build`, Go muss
 also installiert sein); darum zuerst den Release-Tag auschecken, der laufen
-soll, z. B. `git checkout v0.6.0`. Die `blackup`-Befehle laufen dort, wo der
+soll, z. B. `git checkout v0.7.0`. Die `blackup`-Befehle laufen dort, wo der
 jeweilige Schritt es sagt: auf einem Client oder auf dem Hub selbst nach
 `ssh <hub>`.
 

@@ -3,7 +3,7 @@
 > **Hinweis:** Dies ist die deutsche Übersetzung von [architecture.md](architecture.md).
 > Massgeblich ist die englische Fassung; bei Abweichungen gilt sie.
 
-Diese Seite beschreibt, wie blackup gebaut ist, so wie es in v0.6.0
+Diese Seite beschreibt, wie blackup gebaut ist, so wie es in v0.7.0
 umgesetzt ist (Phasen 1 bis 4: Sync-Kern und CLI, Hub, Sicherung, GUI). Sie
 ist die lesbare Zusammenfassung mit Diagrammen. Werkzeuge,
 Make-Targets, Tests und der Release-Ablauf:
