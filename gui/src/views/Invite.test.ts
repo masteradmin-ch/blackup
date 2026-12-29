@@ -4,10 +4,12 @@ import { FakeIpc, settle } from '../test/fakeIpc';
 import { setIpc } from '../lib/ipc';
 import { setLanguage } from '../lib/i18n/index.svelte';
 import { connection } from '../lib/stores/connection.svelte';
+import { _resetTopicsForTests, RETRY_MS } from '../lib/stores/topics.svelte';
 import Invite from './Invite.svelte';
 
 let fake: FakeIpc;
 beforeEach(() => {
+  _resetTopicsForTests();
   setLanguage('en', '');
   fake = new FakeIpc();
   setIpc(fake);
@@ -60,5 +62,17 @@ describe('Invite', () => {
     render(Invite, { props: { ref: 'p1' } });
     await settle();
     expect(screen.getByRole('alert')).toHaveTextContent('pool docs is closed');
+  });
+
+  it('leads back to the pool and shows the code as soon as it can be had', async () => {
+    vi.useFakeTimers();
+    fake.fail('GET', '/v1/pools/p1/invite', { kind: 'conflict', message: 'pool docs is closed', code: null });
+    render(Invite, { props: { ref: 'p1' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByRole('link', { name: 'Back' })).toHaveAttribute('href', '#/pool/p1');
+    fake.on('GET', '/v1/pools/p1/invite', { code: 'BLK1-SECRETCODE' });
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(screen.getByTestId('invite-code')).toHaveValue('BLK1-SECRETCODE');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

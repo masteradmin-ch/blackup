@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { FakeIpc, settle } from '../test/fakeIpc';
 import { setIpc } from '../lib/ipc';
@@ -15,6 +15,7 @@ beforeEach(() => {
   connection.apiLevel = 2;
   location.hash = '#/create';
 });
+afterEach(() => vi.restoreAllMocks());
 
 describe('CreatePool', () => {
   it('picks the folder via the dialog and creates the pool', async () => {
@@ -75,5 +76,20 @@ describe('CreatePool', () => {
     connection.state = 'down';
     render(CreatePool);
     expect(screen.getByTestId('create-submit')).toBeDisabled();
+  });
+
+  it('brings an error of the whole form into view, each time it appears', async () => {
+    const seen: unknown[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element, how) { seen.push([this.textContent, how]); });
+    fake.fail('POST', '/v1/pools', { kind: 'internal', message: 'disk is full', code: null });
+    render(CreatePool);
+    await fireEvent.input(screen.getByTestId('create-name'), { target: { value: 'docs' } });
+    await fireEvent.input(screen.getByTestId('create-folder'), { target: { value: '/home/u/d' } });
+    for (let i = 1; i <= 2; i++) {
+      await fireEvent.click(screen.getByTestId('create-submit'));
+      await settle();
+      expect(seen).toHaveLength(i);
+      expect(seen.at(-1)).toEqual([expect.stringContaining('disk is full'), { block: 'nearest' }]);
+    }
   });
 });

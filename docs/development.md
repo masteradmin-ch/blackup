@@ -123,13 +123,14 @@ and throttle, without root privileges.
 | `remotesettings_test.go` | **R1–R2**: remote backup settings denied, allowed within limits |
 
 **GUI WebDriver tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
-`stage3-conflicts.e2e.ts`)
+`stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`)
 start two test daemons on free loopback ports (never 22000) under one temp
 root, which is removed at the end, and drive the debug app through
 `tauri-driver`: overview, creating and joining a pool with push updates,
-"daemon down" and "Start daemon", ignore list, restoring a version, switching
-the language, keeping the one in use for three files at once and
-using the other version of one after looking at the differences.
+"blackup is not running" and "Start blackup", ignore list, restoring a version,
+changing when something is reported, a hub that cannot be reached, links of older versions
+that now lead to a section of the settings, switching the language and the theme, keeping the one in use for three files at once,
+using the other version of one after looking at the differences, pausing and resuming.
 
 ## Desktop end-to-end suite
 
@@ -195,24 +196,28 @@ marked "Fedora" run only in the Fedora run; all others run in both.
 
 | Test | Checks |
 |---|---|
-| `test_stage1.py::test_01` | the GUI starts, the tray says "Everything in sync", the window shows the empty overview |
-| `test_stage1.py::test_02` | daemon stopped from the CLI: tray "Daemon not running" within 3 s, last known pools as "Unknown", banner with a translated reason |
-| `test_stage1.py::test_03` | "Start daemon" from the tray (direct spawn, no systemd); the daemon survives quitting the GUI |
+| `test_stage1.py::test_01` | the GUI starts, the tray says "Everything is fine", the window shows the empty overview |
+| `test_stage1.py::test_02` | daemon stopped from the CLI: tray "Not running" within 3 s, last known pools as "Unknown", the overview with a translated reason |
+| `test_stage1.py::test_03` | "Start blackup" from the tray (direct spawn, no systemd); the daemon survives quitting the GUI |
 | `test_stage1.py::test_04` | create a pool in the window, copy the invite code |
 | `test_stage1.py::test_05` | join in the GUI on `peer` while both devices are already connected; each shows the other's name |
 | `test_stage1.py::test_06` | closing the window keeps the process and the tray; "Open blackup" opens the overview |
-| `test_stage1.py::test_07` | switch to German, tray and "daemon down" banner in German, back to the system language |
+| `test_stage1.py::test_07` | switch to German, tray and "blackup is not running" in German, back to the system language |
 | `test_stage1.py::test_08` | the clipboard is cleared 60 s after copying the code |
-| `test_stage1.py::test_09` | a conflict copy from concurrent edits (daemon on `peer` stopped meanwhile) turns the tray to "Needs attention"; "Keep the one in use for all" and confirming in the window turn it back to "Everything in sync" within 15 s, and the copy is gone on `peer` too |
+| `test_stage1.py::test_09` | a conflict copy from concurrent edits (daemon on `peer` stopped meanwhile) turns the tray to "One thing needs you"; "Keep the one in use for all" and confirming in the window turn it back to "Everything is fine" within 15 s, and the copy is gone on `peer` too |
 | `test_hub_network.py::test_00` | fixture: pool on `gui`, `peer` and `hub`, hub backup with one archive, a local version on `gui` |
-| `test_hub_network.py::test_01` | set up the hub in the "Device" view, copy the `authorized_keys` line; hub versions become visible |
+| `test_hub_network.py::test_01` | set up the hub on the page "Hub & backup", copy the `authorized_keys` line; hub versions become visible |
 | `test_hub_network.py::test_02` | versions from this device, the hub and the backup; restore into a folder chosen in the GTK file dialog |
 | `test_hub_network.py::test_03` (Fedora) | the seven statistics bars carry an accessible text |
 | `test_hub_network.py::test_04` (Fedora) | remote settings with `deny`: the hub form is read-only |
 | `test_hub_network.py::test_05` (Fedora) | remote settings with `allow`: one save is applied on the hub and logged once in its backup log |
-| `test_hub_network.py::test_06` (Fedora) | a hub alarm shows as one short line, is notified once, can be acknowledged and resolves when the hub's backup works again |
-| `test_hub_network.py::test_07` (Fedora) | `peer` goes offline while both change files: the member table shows it, afterwards the files converge with one conflict copy and one notification |
-| `test_hub_network.py::test_08` (Fedora) | silent hub outage (packets dropped): versions and backup view say "hub not reachable" instead of hanging, and recover |
+| `test_hub_network.py::test_06` (Fedora) | a failed hub backup is on the overview and turns the tray to "One thing needs you" after a restart of the GUI; its alarm shows as one short line, is notified once, leads to "Hub & backup", can be acknowledged and resolves when the hub's backup works again |
+| `test_hub_network.py::test_07` (Fedora) | `peer` goes offline while both change files: the member list shows it, afterwards the files converge with one conflict copy and one notification |
+| `test_hub_network.py::test_08` (Fedora) | silent hub outage (packets dropped): "Earlier versions" and "Hub & backup" say "hub not reachable" instead of hanging, and recover |
+| `test_pause.py::test_01` | fixture: files go both ways between `gui` and `peer`; the tray offers the three pauses |
+| `test_pause.py::test_02` | "Until I resume" from the tray: "Paused until you resume" in tray and window, and for 15 s a new file goes neither way |
+| `test_pause.py::test_03` | creating a pool while paused is refused with a sentence and "Resume" |
+| `test_pause.py::test_04` | "Resume" from the tray: the files arrive, "Everything is fine", no conflict copy |
 
 **Results and artifacts** land in `out/desk-e2e/<run>/<n>/<distro>/`, where
 `<run>` is the UTC start time and `<n>` the repetition. Each distribution run

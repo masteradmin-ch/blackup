@@ -4,7 +4,7 @@ import { ipc, type IpcError, type Method } from './ipc';
 import { setNotes } from './stores/notes.svelte';
 import type {
   ConflictDiffView, ConflictItem, ConflictsView, GitSettingsView, ResolveRequest, ResolveResult, CreatePoolRequest, CreateResult, JoinRequest, LeaveResult, NotifyStatusView, PoolDetail, PoolSettings,
-  PoolSettingsPatch, PoolSummary, StatusView, HistoryEntry, PendingView, PoolStatsView, PoolEvent, StatsView,
+  PauseView, PoolSettingsPatch, PoolSummary, StatusView, HistoryEntry, PendingView, PoolStatsView, PoolEvent, StatsView,
   VersionsRequest, VersionsView, RestoreRequest, RestoreSummary, BackupStatusView, HubBackupView, HubBackupSetRequest,
   RemoteView, AddressesView, AlarmView, NotifyAckRequest, NotifyAckResult, NotifySetRequest, NotifySetResult, ChannelTestResult,
   UpdateSettingsRequest, UpdateView, HubInfoView,
@@ -39,10 +39,11 @@ export function toApiError(e: unknown): ApiError {
   return new ApiError('internal', e instanceof Error ? e.message : String(e));
 }
 
-export async function call<T>(method: Method, path: string, body?: unknown): Promise<T> {
+/** onNotes: takes the notes of the answer; without it they go to the bar for notes. */
+export async function call<T>(method: Method, path: string, body?: unknown, onNotes: (notes: string[]) => void = setNotes): Promise<T> {
   try {
     const r = await ipc.api(method, path, body);
-    if (r.notes.length > 0) setNotes(r.notes);
+    if (r.notes.length > 0) onNotes(r.notes);
     return r.body as T;
   } catch (e) {
     throw toApiError(e);
@@ -54,6 +55,9 @@ export function poolPath(ref: string, suffix = ''): string {
 }
 
 export const status = () => call<StatusView>('GET', '/v1/status');
+/** until: null lasts until resumed. */
+export const pause = (until: Date | null) => call<PauseView>('POST', '/v1/pause', until ? { until: until.toISOString() } : {});
+export const resume = () => call<PauseView>('POST', '/v1/resume');
 export const listPools = () => call<PoolSummary[]>('GET', '/v1/pools');
 export const showPool = (ref: string) => call<PoolDetail>('GET', poolPath(ref));
 export const createPool = (req: CreatePoolRequest) => call<CreateResult>('POST', '/v1/pools', req);
@@ -88,10 +92,9 @@ export async function resolveConflicts(ref: string, req: ResolveRequest): Promis
 }
 export const notifyStatus = () => call<NotifyStatusView>('GET', '/v1/notify/status');
 
-export async function ignores(ref: string): Promise<string[]> {
+export async function getIgnores(ref: string): Promise<string[]> {
   return (await call<{ patterns: string[] }>('GET', poolPath(ref, '/ignores'))).patterns ?? [];
 }
-
 export async function setIgnores(ref: string, patterns: string[]): Promise<string[]> {
   return (await call<{ patterns: string[] }>('PUT', poolPath(ref, '/ignores'), { patterns })).patterns ?? [];
 }
@@ -167,11 +170,31 @@ export const hubBackupInfo = () => call<HubBackupView>('GET', '/v1/backup/hub-se
 export const hubBackupSet = (req: HubBackupSetRequest) => call<HubBackupView>('POST', '/v1/backup/hub-settings', req);
 export const remoteShow = () => call<RemoteView>('GET', '/v1/remote');
 
-export async function notifyHistory(since?: string): Promise<AlarmView[]> {
-  const q = since ? '?' + new URLSearchParams({ since }).toString() : '';
-  return (await call<AlarmView[] | null>('GET', '/v1/notify/history' + q)) ?? [];
+/**
+ * A call that also asks the hub. If only that failed, the daemon answers with a note that
+ * begins with prefix; the rest of it is hubError ('' if the hub answered). Other notes go to the bar.
+ */
+async function callHub<T>(method: Method, path: string, body: unknown, prefix: string): Promise<{ value: T; hubError: string }> {
+  let hubError = '';
+  const value = await call<T>(method, path, body, (notes) => {
+    hubError = notes.find((n) => n.startsWith(prefix))?.slice(prefix.length) ?? '';
+    const others = notes.filter((n) => !n.startsWith(prefix));
+    if (others.length > 0) setNotes(others);
+  });
+  return { value, hubError };
 }
-export const notifyAck = (req: NotifyAckRequest) => call<NotifyAckResult>('POST', '/v1/notify/ack', req);
+
+/** hubError: why the hub's alarms are missing, '' if they are not. */
+export async function notifyHistory(since?: string): Promise<{ alarms: AlarmView[]; hubError: string }> {
+  const q = since ? '?' + new URLSearchParams({ since }).toString() : '';
+  const { value, hubError } = await callHub<AlarmView[] | null>('GET', '/v1/notify/history' + q, undefined, 'alarms of the hub not listed: ');
+  return { alarms: value ?? [], hubError };
+}
+/** hubError: why the hub's alarms were not acknowledged by "all", '' if they were. */
+export async function notifyAck(req: NotifyAckRequest): Promise<{ hubError: string }> {
+  const { hubError } = await callHub<NotifyAckResult>('POST', '/v1/notify/ack', req, 'alarms of the hub not marked as read: ');
+  return { hubError };
+}
 export const notifySet = (req: NotifySetRequest) => call<NotifySetResult>('POST', '/v1/notify/settings', req);
 export async function notifyTest(channel: string): Promise<ChannelTestResult[]> {
   return (await call<ChannelTestResult[] | null>('POST', '/v1/notify/test', { channel })) ?? [];

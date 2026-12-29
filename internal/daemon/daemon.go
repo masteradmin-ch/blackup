@@ -169,8 +169,9 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	pauseView := func() model.PauseView { return eng.pauseView(pz.View()) }
 	startPaused := pz.Active()
 	// A pause that ran out while the daemon was off ends like any other: the
-	// engine starts Syncthing, after the ignores have been written.
-	afterPause := startPaused || pz.Expire()
+	// engine stores its end, writes the ignores and starts Syncthing. Here it is
+	// only looked at: if this start fails, the next one must find it again.
+	afterPause := startPaused || pz.RanOut()
 	if afterPause {
 		// Syncthing is first started, and then checked, when the pause ends.
 		if eng.self, err = syncthing.DeviceIDOf(ctx, cfg.SyncthingPath, paths.SyncthingHome); err != nil {

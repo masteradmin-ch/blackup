@@ -62,6 +62,16 @@ func nonNil[T any](p []T) []T {
 	return p
 }
 
+// nonNilPools is nonNil for a pool list and each pool's members (a daemon
+// before API level 5 sends none).
+func nonNilPools(ps []model.PoolSummary) []model.PoolSummary {
+	ps = nonNil(ps)
+	for i := range ps {
+		ps[i].MemberList = nonNilMembers(ps[i].MemberList)
+	}
+	return ps
+}
+
 // nonNilMembers is nonNil for a member list and each member's addresses.
 func nonNilMembers(ms []model.MemberView) []model.MemberView {
 	ms = nonNil(ms)

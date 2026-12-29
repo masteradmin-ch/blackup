@@ -115,6 +115,13 @@ type PoolSummary struct {
 	MembersSynced int    `json:"members_synced"`
 	OtherMembers  int    `json:"other_members"`
 	Error         string `json:"error,omitempty"`
+	// MemberList are the pool's members (API level 5; before that only
+	// PoolDetail had it).
+	MemberList []MemberView `json:"member_list" tstype:"MemberView[] | undefined"`
+	// The settings (API level 5; before that only PoolDetail had them).
+	// Ignores is nil, and left out, if the pool log cannot be read.
+	Ignores       []string `json:"ignores,omitzero"`
+	KeepVersionsS int      `json:"keep_versions_s" tstype:"number | undefined"`
 }
 
 // MemberView is one member of a pool as shown to the user. The sync fields
@@ -125,8 +132,12 @@ type MemberView struct {
 	Name   string `json:"name"`
 	Self   bool   `json:"self"`
 	Online bool   `json:"online"`
-	// LastSeen is nil if the member was never seen.
+	// LastSeen is nil if the member was never seen, or if that is not known
+	// (see NeverSeen).
 	LastSeen *time.Time `json:"last_seen"`
+	// NeverSeen says that Syncthing was asked and has never seen the member
+	// (since API level 5).
+	NeverSeen bool `json:"never_seen,omitempty"`
 	// Completion (0..100) is nil if unknown: pool not member or query failed.
 	Completion *float64 `json:"completion"`
 	NeedFiles  int      `json:"need_files"`
@@ -155,14 +166,11 @@ type PoolSettings struct {
 // PoolDetail is the full view of a pool.
 type PoolDetail struct {
 	PoolSummary `tstype:",extends"`
-	MemberList  []MemberView `json:"member_list"`
-	Ignores     []string     `json:"ignores"`
-	Conflicts   int          `json:"conflicts"` // conflict copies
+	Conflicts   int `json:"conflicts"` // conflict copies
 	// ConflictFiles is the number of files they belong to (API level 4).
 	ConflictFiles int `json:"conflict_files"`
 	// ConflictsError is set when the pool folder could not be scanned; Conflicts is then unknown.
 	ConflictsError string `json:"conflicts_error,omitempty"`
-	KeepVersionsS  int    `json:"keep_versions_s"`
 }
 
 // LeaveResult is returned by leaving a pool. Note is set when the pool was

@@ -40,6 +40,6 @@
 {/if}
 
 <style>
-  .hint { border: 1px solid var(--line); border-radius: 0.4rem; padding: 0.5rem 0.75rem; margin-bottom: 0.5rem; }
-  p { margin: 0 0 0.4rem; }
+  .hint { border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel); padding: 14px 18px; }
+  .hint p { margin: 0 0 10px; }
 </style>

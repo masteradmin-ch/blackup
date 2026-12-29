@@ -297,6 +297,16 @@ func validateName(name string) (string, error) {
 	return name, nil
 }
 
+// newPoolName is validateName for the local name of a new pool: a name that
+// is a valid pool ID could be taken for another pool. hint ends the message.
+func newPoolName(name, hint string) (string, error) {
+	name, err := validateName(name)
+	if err == nil && invite.ValidPoolID(name) {
+		return "", model.Errorf(model.KindUsage, "invalid name %q: it looks like a pool ID; choose another name%s", name, hint)
+	}
+	return name, err
+}
+
 func (m *Manager) nameTaken(name string) bool {
 	return slices.ContainsFunc(m.d.Store.Pools(), func(p store.Pool) bool { return p.Name == name })
 }
@@ -356,7 +366,7 @@ func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.Crea
 	if err := m.ready(); err != nil {
 		return model.CreateResult{}, err
 	}
-	name, err := validateName(name)
+	name, err := newPoolName(name, "")
 	if err != nil {
 		return model.CreateResult{}, err
 	}
@@ -462,7 +472,7 @@ func (m *Manager) JoinPool(ctx context.Context, code, path, name string) (model.
 	if name == "" {
 		name = c.Name
 	}
-	if name, err = validateName(name); err != nil {
+	if name, err = newPoolName(name, " with --name"); err != nil {
 		return model.PoolSummary{}, err
 	}
 	if m.nameTaken(name) {
@@ -577,12 +587,7 @@ func (m *Manager) ListPools(ctx context.Context) ([]model.PoolSummary, error) {
 	defer m.mu.Unlock()
 	dctx, cancel := displayContext(ctx) // one deadline for all pools
 	defer cancel()
-	conns := m.connections(dctx)
-	out := []model.PoolSummary{} // [] rather than null in JSON
-	for _, p := range m.d.Store.Pools() {
-		out = append(out, m.summary(dctx, p, conns))
-	}
-	return out, nil
+	return m.summaries(dctx, m.connections(dctx), m.d.Store.Pools()...), nil
 }
 
 // ShowPool returns the detailed view of the pool ref (name or ID prefix).
@@ -610,14 +615,7 @@ func (m *Manager) showLocked(ctx context.Context, ref string) (model.PoolDetail,
 	dctx, cancel := displayContext(ctx)
 	defer cancel()
 	conns := m.connections(dctx)
-	st, _ := m.ledger(p.ID).State() // a read error is reported in the summary
-	sync := m.peerSync(dctx, p, st)
-	return model.PoolDetail{
-		PoolSummary:   m.summaryWith(dctx, p, conns, sync),
-		MemberList:    m.memberViews(dctx, p.ID, st, conns, sync),
-		Ignores:       append([]string{}, st.Ignores...),
-		KeepVersionsS: KeepVersions(p),
-	}, nil
+	return model.PoolDetail{PoolSummary: m.summary(dctx, p, conns)}, nil
 }
 
 // Status reports the daemon, Syncthing and all pools.
@@ -652,27 +650,49 @@ func (m *Manager) connections(ctx context.Context) map[string]syncthing.Connecti
 	return conns
 }
 
-// summary's Syncthing calls only feed the display: they run under the
-// display deadline (a caller's shorter one, e.g. ListPools', still wins).
+// summary is summaries for one pool.
 func (m *Manager) summary(ctx context.Context, p store.Pool, conns map[string]syncthing.Connection) model.PoolSummary {
-	dctx, cancel := displayContext(ctx)
-	defer cancel()
-	return m.summaryWith(dctx, p, conns, nil)
+	return m.summaries(ctx, conns, p)[0]
 }
 
-// summaryWith is summary with the other members' completion already queried
-// by peerSync; with sync nil it queries it itself.
-func (m *Manager) summaryWith(ctx context.Context, p store.Pool, conns map[string]syncthing.Connection, sync map[string]*syncthing.Completion) model.PoolSummary {
+// summaries builds the pools' views with their members. The Syncthing calls
+// only feed the display: they run under the display deadline (a caller's
+// shorter one still wins); conns nil queries the connections. Each member's
+// completion is asked once, for counts and member list alike.
+func (m *Manager) summaries(ctx context.Context, conns map[string]syncthing.Connection, pools ...store.Pool) []model.PoolSummary {
+	ctx, cancel := displayContext(ctx)
+	defer cancel()
 	if conns == nil {
 		conns = m.connections(ctx)
 	}
-	st, err := m.ledger(p.ID).State()
-	if sync == nil {
-		sync = m.peerSync(ctx, p, st)
+	out := []model.PoolSummary{} // [] rather than null in JSON
+	states := make([]ledger.PoolState, len(pools))
+	syncs := make([]map[string]*syncthing.Completion, len(pools))
+	for i, p := range pools {
+		st, err := m.ledger(p.ID).State()
+		states[i], syncs[i] = st, m.peerSync(ctx, p, st)
+		out = append(out, m.summarize(ctx, p, st, err, conns, syncs[i]))
 	}
-	s := model.PoolSummary{ID: p.ID, Name: p.Name, Path: p.Path, Status: string(p.Status), Open: st.Open, Members: len(st.Members)}
-	if err != nil {
-		s.Error = err.Error()
+	if len(pools) == 0 {
+		return out
+	}
+	// One query for all devices, and the last one: if it hangs, only the
+	// members' last_seen stays unknown.
+	stats := m.lastStats(ctx)
+	for i, p := range pools {
+		out[i].MemberList = m.memberViews(p.ID, states[i], conns, stats, syncs[i])
+	}
+	return out
+}
+
+// summarize is one pool's view without the member list; st and stErr are its
+// ledger state, sync is peerSync's result.
+func (m *Manager) summarize(ctx context.Context, p store.Pool, st ledger.PoolState, stErr error, conns map[string]syncthing.Connection, sync map[string]*syncthing.Completion) model.PoolSummary {
+	s := model.PoolSummary{ID: p.ID, Name: p.Name, Path: p.Path, Status: string(p.Status), Open: st.Open, Members: len(st.Members), KeepVersionsS: KeepVersions(p)}
+	if stErr != nil {
+		s.Error = stErr.Error()
+	} else {
+		s.Ignores = append([]string{}, st.Ignores...)
 	}
 	if issues := m.issues[p.ID]; len(issues) > 0 {
 		s.Error = joinErrors(issues...) // includes the ledger error when that is the cause
@@ -718,7 +738,7 @@ func (m *Manager) summaryWith(ctx context.Context, p store.Pool, conns map[strin
 		s.State = "waiting-for-member"
 	case store.StatusRejected:
 		s.State = string(p.Status)
-		s.Error = joinErrors(s.Error, "join not accepted yet: "+rejectedReason)
+		s.Error = joinErrors(s.Error, "join not accepted yet: "+rejectedReason) // last: the GUI cuts it off (poolReason.ts)
 	case store.StatusRemoved:
 		s.State = string(p.Status)
 		if p.RemovedNotice != 0 {
@@ -737,13 +757,16 @@ func joinErrors(msgs ...string) string {
 	return strings.Join(slices.DeleteFunc(msgs, func(e string) bool { return e == "" }), "; ")
 }
 
+// walkDir lets tests see that a path never walks a pool folder.
+var walkDir = filepath.WalkDir
+
 // conflictFiles lists Syncthing conflict copies below root (relative paths),
 // without Syncthing temp files and copies of Syncthing's own files
 // (conflict.Excluded). Unreadable entries below root are skipped; only an
 // unreadable root is an error. The walk stops with ctx.Err() when ctx ends.
 func conflictFiles(ctx context.Context, root string) ([]string, error) {
 	var out []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	err := walkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
 		}

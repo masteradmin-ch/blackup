@@ -211,7 +211,7 @@ version gap looks like:
 | Situation | What you see |
 |---|---|
 | a client is newer than the hub | features the old hub lacks answer "the hub runs an older blackup without this feature; update blackup on the hub" (code `hub_unsupported`), for example changing hub backup settings from a client |
-| the GUI is newer than the daemon on the same device | the GUI says "The daemon is too old for this GUI"; `install.sh` updates both together, so this only happens after a partial update |
+| the GUI is newer than the daemon on the same device | the GUI says "blackup is older than this window"; `install.sh` updates both together, so this only happens after a partial update |
 
 ### 2.3 From v0.3 to v0.4
 
@@ -336,7 +336,7 @@ already running". To restart after an update, stop the old one first:
 pkill -u "$(id -u)" -f "^$HOME/.local/bin/blackup daemon"
 ```
 
-The GUI can also start it ("Start daemon"); it writes the same
+The GUI can also start it ("Start blackup"); it writes the same
 `~/.local/state/blackup/daemon.log`.
 
 **Start at login.** Any hook that runs once per session works: a desktop
@@ -532,7 +532,7 @@ Overwritten and deleted files are not conflicts: they are in `.stversions`
 
 ### 5.7 GUI
 
-GNOME tray icon, "The daemon is too old", an AppImage that does not start:
+GNOME tray icon, "blackup is older than this window", an AppImage that does not start:
 [gui.md, Troubleshooting](gui.md#troubleshooting). A grey tray icon while the
 daemon runs means the GUI looks for the socket elsewhere
 ([3.3](#33-environment-variables)).

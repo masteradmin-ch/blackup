@@ -170,6 +170,31 @@ func TestStore(t *testing.T) {
 		}
 	})
 
+	t.Run("RanOut saves nothing and leaves the end to Expire", func(t *testing.T) {
+		file, c, s := setup(t)
+		if s.RanOut() {
+			t.Fatal("never paused")
+		}
+		end := t0.Add(time.Hour)
+		must(t, s.Pause(&end))
+		if s.RanOut() {
+			t.Fatal("still paused")
+		}
+		before, err := os.ReadFile(file)
+		must(t, err)
+		c.t = t0.Add(24 * time.Hour)
+		s2, _ := open(t, file, c)
+		if s2.Active() || !s2.RanOut() || !s2.RanOut() {
+			t.Fatal("want ran out")
+		}
+		if after, err := os.ReadFile(file); err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("%q %v, want %q", after, err, before)
+		}
+		if !s2.Expire() || s2.RanOut() {
+			t.Fatal("Expire ends it")
+		}
+	})
+
 	t.Run("ResumedAt knows an end before anyone called Expire", func(t *testing.T) {
 		file, c, s := setup(t)
 		end := t0.Add(time.Hour)

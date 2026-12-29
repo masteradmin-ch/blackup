@@ -12,10 +12,11 @@ export class FakeIpc implements Ipc {
   notesFor = new Map<string, string[]>();
   watchCb: ((m: WatchMsg) => void) | null = null;
   trayCb: ((e: TrayEvent) => void) | null = null;
-  trays: { state: TrayState; tooltip: string; texts: TrayTexts; pools: { id: string; label: string }[] }[] = [];
+  trays: { state: TrayState; tooltip: string; texts: TrayTexts; pools: { id: string; label: string }[]; canPause: boolean }[] = [];
   notified: { title: string; body: string }[] = [];
   settings: GuiSettings = {
     blackup_path: '/home/u/.local/bin/blackup', autostart: true, notify_alarms: true, notify_conflicts: true, language: 'system',
+    theme: 'system', device_icons: {},
   };
   settingsWrites: GuiSettings[] = [];
   state: GuiState = { notified_alarms: [], notified_conflicts: [] };
@@ -30,6 +31,7 @@ export class FakeIpc implements Ipc {
   updateError: IpcError | null = null;
   updateCb: ((s: UpdateStep) => void) | null = null;
   windowRestarts = 0;
+  battery = false;
 
   on(method: Method, path: string, answer: unknown): this {
     this.routes.set(`${method} ${path}`, typeof answer === 'function' ? (answer as Handler) : () => structuredClone(answer));
@@ -57,8 +59,8 @@ export class FakeIpc implements Ipc {
   async watch(onMsg: (m: WatchMsg) => void): Promise<void> { this.watchCb = onMsg; }
   emit(m: WatchMsg): void { this.watchCb?.(m); }
 
-  async setTray(state: TrayState, tooltip: string, texts: TrayTexts, pools: { id: string; label: string }[]): Promise<void> {
-    this.trays.push({ state, tooltip, texts, pools });
+  async setTray(state: TrayState, tooltip: string, texts: TrayTexts, pools: { id: string; label: string }[], canPause: boolean): Promise<void> {
+    this.trays.push({ state, tooltip, texts, pools, canPause });
   }
   async notify(title: string, body: string): Promise<void> { this.notified.push({ title, body }); }
   async startDaemon(): Promise<'systemd' | 'spawn'> {
@@ -82,6 +84,7 @@ export class FakeIpc implements Ipc {
   async getState(): Promise<GuiState> { return structuredClone(this.state); }
   async setState(s: GuiState): Promise<void> { this.state = structuredClone(s); this.stateWrites.push(structuredClone(s)); }
   async appInfo(): Promise<AppInfo> { return structuredClone(this.info); }
+  async hasBattery(): Promise<boolean> { return this.battery; }
   async pickFolder(): Promise<string | null> { return this.folder; }
   async writeClipboard(text: string): Promise<void> { this.clipboard = text; }
   async readClipboard(): Promise<string> { return this.clipboard; }

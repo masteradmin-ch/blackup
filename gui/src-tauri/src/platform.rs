@@ -300,6 +300,25 @@ pub fn default_blackup_path(env: &Env) -> PathBuf {
     }
 }
 
+/// Whether this device runs on a battery, so that the window shows it as a laptop.
+#[tauri::command(async)] // off the main thread: some drivers answer slowly
+pub fn has_battery() -> bool {
+    battery_in(Path::new("/sys/class/power_supply"))
+}
+
+/// A mouse or headset has a battery too; the kernel gives it the scope "Device".
+fn battery_in(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let is = |file: &str, want: &str| {
+            std::fs::read_to_string(e.path().join(file)).is_ok_and(|s| s.trim() == want)
+        };
+        is("type", "Battery") && !is("scope", "Device")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,6 +366,30 @@ mod tests {
     /// accept needed for the probe.
     fn listen(path: &Path) -> std::os::unix::net::UnixListener {
         std::os::unix::net::UnixListener::bind(path).unwrap()
+    }
+
+    #[test]
+    fn a_battery_is_this_devices_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let supply = |name: &str, files: &[(&str, &str)]| {
+            let d = dir.path().join(name);
+            std::fs::create_dir(&d).unwrap();
+            for (file, text) in files {
+                std::fs::write(d.join(file), format!("{text}\n")).unwrap();
+            }
+        };
+        assert!(!battery_in(&dir.path().join("missing")));
+        assert!(!battery_in(dir.path()));
+        supply("AC", &[("type", "Mains")]);
+        supply(
+            "hidpp_battery_0",
+            &[("type", "Battery"), ("scope", "Device")],
+        );
+        assert!(!battery_in(dir.path()));
+        supply("BAT0", &[("type", "Battery")]);
+        assert!(battery_in(dir.path()));
+        std::fs::write(dir.path().join("BAT0/scope"), "System\n").unwrap();
+        assert!(battery_in(dir.path()));
     }
 
     #[test]

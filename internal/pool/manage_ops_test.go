@@ -152,6 +152,24 @@ func TestIgnoresEditing(t *testing.T) {
 	if !slices.Equal(got, []string{"x", "y"}) {
 		t.Fatalf("set: %v", got)
 	}
+	settings := func() model.PoolSummary {
+		t.Helper()
+		pools, err := e.m.ListPools(ctx)
+		noErr(t, err)
+		d, err := e.m.ShowPool(ctx, "p")
+		noErr(t, err)
+		if !slices.Equal(d.Ignores, pools[0].Ignores) || d.KeepVersionsS != pools[0].KeepVersionsS {
+			t.Fatalf("list and details differ: %+v %+v", pools[0], d)
+		}
+		return pools[0]
+	}
+	if s := settings(); !slices.Equal(s.Ignores, got) || s.KeepVersionsS != DefaultKeepVersionsS {
+		t.Fatalf("settings in the list: %+v", s)
+	}
+	breakLedger(t, e, id)
+	if s := settings(); s.Ignores != nil || s.Error == "" {
+		t.Fatalf("not known must not read as empty: %+v", s)
+	}
 }
 
 func TestNormalizePattern(t *testing.T) {

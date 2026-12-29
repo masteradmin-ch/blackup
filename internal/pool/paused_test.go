@@ -189,12 +189,20 @@ func TestSummaryPaused(t *testing.T) {
 			t.Errorf("%+v", s)
 		}
 	}
-	for _, mv := range d.MemberList {
-		if mv.Self {
-			continue
+	list, err := e.m.ListPools(ctx)
+	noErr(t, err)
+	// the list, which the window shows, has the members too
+	for from, members := range map[string][]model.MemberView{"show": d.MemberList, "list": list[0].MemberList} {
+		if len(members) != 2 {
+			t.Errorf("%s: %+v", from, members)
 		}
-		if mv.Online || mv.Completion != nil || mv.NeedFiles != 0 || mv.LastSeen == nil || !mv.LastSeen.Equal(seen) {
-			t.Errorf("%+v", mv)
+		for _, mv := range members {
+			if mv.Self {
+				continue
+			}
+			if mv.Online || mv.Completion != nil || mv.NeedFiles != 0 || mv.LastSeen == nil || !mv.LastSeen.Equal(seen) {
+				t.Errorf("%s: %+v", from, mv)
+			}
 		}
 	}
 	bps, err := e.m.BackupPools(ctx)

@@ -3,6 +3,7 @@ package watch
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,6 +116,23 @@ func TestSummarizeAfterPause(t *testing.T) {
 	s = Summarize(pools, nil, nil, model.PauseView{Change: model.PauseFailed, Error: "why"})
 	if s.Overall != model.OverallProblem || len(s.Problems) != 1 || s.Problems[0].Kind != model.ProblemSyncthing || s.Error != "why" {
 		t.Fatalf("failed: %+v", s)
+	}
+	// its alarm says the same: not listed twice, but still an open alarm
+	stuck := model.AlarmView{ID: "s", Key: "pause:syncthing", Severity: model.SeverityAlarm}
+	disk := model.AlarmView{ID: "d", Key: "disk:x", Severity: model.SeverityAlarm}
+	for _, c := range []struct {
+		change string
+		alarms []model.AlarmView
+		want   []model.WatchProblem
+	}{
+		{model.PauseFailed, []model.AlarmView{stuck}, []model.WatchProblem{{Kind: model.ProblemSyncthing}}},
+		{model.PauseFailed, []model.AlarmView{stuck, disk}, []model.WatchProblem{{Kind: model.ProblemSyncthing}, {Kind: model.ProblemAlarm, Count: 1}}},
+		{model.PauseStarting, []model.AlarmView{stuck}, []model.WatchProblem{{Kind: model.ProblemAlarm, Count: 1}}},
+	} {
+		s = Summarize(pools, nil, c.alarms, model.PauseView{Change: c.change})
+		if !slices.Equal(s.Problems, c.want) || s.AlarmsUnacked != len(c.alarms) {
+			t.Fatalf("%s with %d alarms: %+v", c.change, len(c.alarms), s)
+		}
 	}
 	s = Summarize(pools, nil, nil, model.PauseView{Paused: true, Change: model.PauseStopping})
 	if s.Overall != model.OverallPaused || len(s.Problems) != 0 {

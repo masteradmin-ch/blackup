@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "visible": false, "title": "blackup", "width": 960, "height": 680, "minWidth": 640, "minHeight": 480 }
+      { "label": "main", "visible": false, "title": "blackup", "width": 1040, "height": 760, "minWidth": 800, "minHeight": 560 }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"

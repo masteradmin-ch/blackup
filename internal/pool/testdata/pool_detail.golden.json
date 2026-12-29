@@ -1,0 +1,74 @@
+{
+  "id": "$POOL",
+  "name": "p",
+  "path": "$HOME/p",
+  "status": "member",
+  "open": true,
+  "members": 3,
+  "online": 1,
+  "state": "unknown",
+  "completion": 0,
+  "members_synced": 1,
+  "other_members": 2,
+  "member_list": [
+    {
+      "device": "AEAAAAA-AAAAAAY-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA",
+      "name": "dev-AEA",
+      "self": true,
+      "online": false,
+      "last_seen": null,
+      "completion": null,
+      "need_files": 0,
+      "need_bytes": 0,
+      "addresses": [],
+      "last_synced": null
+    },
+    {
+      "device": "AIAAAAA-AAAAAAQ-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA",
+      "name": "hub",
+      "self": false,
+      "online": false,
+      "last_seen": "2026-09-28T14:02:00Z",
+      "completion": 97.5,
+      "need_files": 3,
+      "need_bytes": 12000,
+      "addresses": [
+        "tcp://hub:1"
+      ],
+      "last_synced": "2026-09-28T13:00:00Z"
+    },
+    {
+      "device": "AMAAAAA-AAAAAAI-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA-AAAAAAA",
+      "name": "lap",
+      "self": false,
+      "online": true,
+      "last_seen": null,
+      "completion": 100,
+      "need_files": 0,
+      "need_bytes": 0,
+      "addresses": [],
+      "last_synced": null
+    }
+  ],
+  "ignores": [
+    "(?d)node_modules",
+    "(?d).venv",
+    "(?d)venv",
+    "(?d)__pycache__",
+    "(?d)target",
+    "(?d)dist",
+    "(?d)build",
+    "(?d).next",
+    "(?d).cache",
+    "(?d).pytest_cache",
+    "(?d).mypy_cache",
+    "(?d).ruff_cache",
+    "(?d).gradle",
+    "(?d).DS_Store",
+    "(?d)Thumbs.db",
+    "(?d)*.swp"
+  ],
+  "conflicts": 1,
+  "conflict_files": 1,
+  "keep_versions_s": 604800
+}

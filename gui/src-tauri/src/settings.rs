@@ -1,6 +1,7 @@
 //! gui.json, gui-state.json and the autostart entry (spec 5.1). All files
 //! are written atomically with mode 0600.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -14,6 +15,9 @@ use crate::platform::{self, Env};
 /// Each list in gui-state.json keeps at most this many entries (oldest dropped).
 pub const MAX_NOTIFIED: usize = 1000;
 
+/// gui.json keeps at most this many picked device icons.
+pub const MAX_DEVICE_ICONS: usize = 200;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GuiSettings {
     pub blackup_path: String,
@@ -22,6 +26,10 @@ pub struct GuiSettings {
     pub notify_conflicts: bool,
     /// "system" or a language code ("de", "pt-BR").
     pub language: String,
+    /// "system", "light" or "dark"
+    pub theme: String,
+    /// The icons picked for other devices, by device ID.
+    pub device_icons: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -44,6 +52,8 @@ pub fn defaults(env: &Env) -> GuiSettings {
         notify_alarms: true,
         notify_conflicts: true,
         language: "system".into(),
+        theme: "system".into(),
+        device_icons: BTreeMap::new(),
     }
 }
 
@@ -69,6 +79,17 @@ pub fn load_settings(path: &Path, env: &Env) -> GuiSettings {
         language: text("language")
             .filter(|l| valid_language(l))
             .unwrap_or(d.language),
+        theme: text("theme").filter(|t| valid_theme(t)).unwrap_or(d.theme),
+        device_icons: v
+            .get("device_icons")
+            .and_then(|x| x.as_object())
+            .map(|m| {
+                valid_icons(
+                    m.iter()
+                        .filter_map(|(id, icon)| Some((id.as_str(), icon.as_str()?))),
+                )
+            })
+            .unwrap_or(d.device_icons),
     }
 }
 
@@ -93,6 +114,22 @@ fn valid_language(l: &str) -> bool {
     lang_ok && region_ok
 }
 
+fn valid_theme(t: &str) -> bool {
+    matches!(t, "system" | "light" | "dark")
+}
+
+/// The usable entries, at most MAX_DEVICE_ICONS. They only decorate, so a
+/// bad one is dropped instead of refused.
+fn valid_icons<'a>(icons: impl Iterator<Item = (&'a str, &'a str)>) -> BTreeMap<String, String> {
+    icons
+        .filter(|(id, icon)| {
+            (1..=100).contains(&id.len()) && matches!(*icon, "laptop" | "desktop" | "server")
+        })
+        .take(MAX_DEVICE_ICONS)
+        .map(|(id, icon)| (id.to_string(), icon.to_string()))
+        .collect()
+}
+
 pub fn validate(s: &GuiSettings) -> Result<(), ApiErr> {
     if !valid_blackup_path(&s.blackup_path) {
         return Err(ApiErr::new(
@@ -105,6 +142,9 @@ pub fn validate(s: &GuiSettings) -> Result<(), ApiErr> {
             "usage",
             format!("unknown language {:?}", s.language),
         ));
+    }
+    if !valid_theme(&s.theme) {
+        return Err(ApiErr::new("usage", format!("unknown theme {:?}", s.theme)));
     }
     Ok(())
 }
@@ -262,7 +302,15 @@ pub fn get_settings() -> Result<GuiSettings, ApiErr> {
 pub fn save_settings(env: &Env, s: &GuiSettings, exec: &Path) -> Result<(), ApiErr> {
     validate(s)?;
     let path = platform::gui_settings_path(env);
-    let data = serde_json::to_vec_pretty(s).map_err(internal)?;
+    let s = GuiSettings {
+        device_icons: valid_icons(
+            s.device_icons
+                .iter()
+                .map(|(id, icon)| (id.as_str(), icon.as_str())),
+        ),
+        ..s.clone()
+    };
+    let data = serde_json::to_vec_pretty(&s).map_err(internal)?;
     let entry = if s.autostart {
         Some(desktop_entry(exec, env)?)
     } else {
@@ -337,7 +385,122 @@ mod tests {
                 notify_alarms: true,
                 notify_conflicts: true,
                 language: "system".into(),
+                theme: "system".into(),
+                device_icons: BTreeMap::new(),
             }
+        );
+    }
+
+    #[test]
+    fn a_v0_6_0_file_loads_with_the_new_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = env_in(dir.path());
+        let p = dir.path().join("gui.json");
+        std::fs::write(
+            &p,
+            r#"{"blackup_path":"/opt/blackup","autostart":false,"notify_alarms":false,"notify_conflicts":true,"language":"de"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load_settings(&p, &e),
+            GuiSettings {
+                blackup_path: "/opt/blackup".into(),
+                autostart: false,
+                notify_alarms: false,
+                notify_conflicts: true,
+                language: "de".into(),
+                theme: "system".into(),
+                device_icons: BTreeMap::new(),
+            }
+        );
+    }
+
+    fn icons(list: &[(&str, &str)]) -> BTreeMap<String, String> {
+        list.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_bad_theme_or_icon_falls_back_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = env_in(dir.path());
+        let p = dir.path().join("gui.json");
+        std::fs::write(
+            &p,
+            r#"{"language":"de","theme":"dark","device_icons":{"A":"laptop","B":"toaster","C":7,"D":"server","":"desktop"}}"#,
+        )
+        .unwrap();
+        let s = load_settings(&p, &e);
+        assert_eq!((s.language.as_str(), s.theme.as_str()), ("de", "dark"));
+        assert_eq!(s.device_icons, icons(&[("A", "laptop"), ("D", "server")]));
+        for bad in [r#""blue""#, "1", "null", r#""Dark""#] {
+            std::fs::write(
+                &p,
+                format!(r#"{{"theme":{bad},"device_icons":{{"A":"desktop"}}}}"#),
+            )
+            .unwrap();
+            let s = load_settings(&p, &e);
+            assert_eq!(s.theme, "system", "{bad}");
+            assert_eq!(s.device_icons, icons(&[("A", "desktop")]), "{bad}");
+        }
+        for bad in ["[]", "null", r#""x""#] {
+            std::fs::write(&p, format!(r#"{{"theme":"light","device_icons":{bad}}}"#)).unwrap();
+            let s = load_settings(&p, &e);
+            assert_eq!(s.theme, "light", "{bad}");
+            assert!(s.device_icons.is_empty(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn theme_and_icons_survive_a_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = env_in(dir.path());
+        let exe = PathBuf::from("/x/blackup-gui");
+        let gui = crate::platform::gui_settings_path(&e);
+        let s = GuiSettings {
+            theme: "dark".into(),
+            device_icons: icons(&[("A", "laptop"), ("B", "desktop"), ("C", "server")]),
+            ..sample()
+        };
+        save_settings(&e, &s, &exe).unwrap();
+        assert_eq!(load_settings(&gui, &e), s);
+        let bad = GuiSettings {
+            theme: "blue".into(),
+            ..s.clone()
+        };
+        assert_eq!(save_settings(&e, &bad, &exe).unwrap_err().kind, "usage");
+        assert_eq!(load_settings(&gui, &e), s);
+    }
+
+    #[test]
+    fn at_most_200_valid_icons_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = env_in(dir.path());
+        let many: BTreeMap<String, String> = (0..250)
+            .map(|i| (format!("d{i:03}"), "server".to_string()))
+            .chain([("a".to_string(), "toaster".to_string())])
+            .chain([("b".repeat(101), "server".to_string())])
+            .collect();
+        let gui = crate::platform::gui_settings_path(&e);
+        write_atomic(
+            &gui,
+            &serde_json::to_vec(&serde_json::json!({ "device_icons": many })).unwrap(),
+        )
+        .unwrap();
+        let loaded = load_settings(&gui, &e).device_icons;
+        assert_eq!(loaded.len(), MAX_DEVICE_ICONS);
+        assert!(loaded.values().all(|v| v == "server"));
+        // a save writes no more than a load would keep
+        let s = GuiSettings {
+            device_icons: many,
+            ..sample()
+        };
+        save_settings(&e, &s, &PathBuf::from("/x/blackup-gui")).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&gui).unwrap()).unwrap();
+        assert_eq!(
+            v["device_icons"].as_object().unwrap().len(),
+            MAX_DEVICE_ICONS
         );
     }
 
@@ -405,6 +568,8 @@ mod tests {
             notify_alarms: true,
             notify_conflicts: false,
             language: "de".into(),
+            theme: "system".into(),
+            device_icons: BTreeMap::new(),
         }
     }
 
@@ -457,6 +622,8 @@ mod tests {
             notify_alarms: true,
             notify_conflicts: true,
             language: "system".into(),
+            theme: "system".into(),
+            device_icons: BTreeMap::new(),
         };
         assert!(validate(&ok).is_ok());
         for lang in ["de", "en", "de-CH", "pt-BR"] {

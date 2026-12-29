@@ -138,6 +138,14 @@ func (s *Store) ResumedAt() time.Time {
 	return s.st.ResumedAt
 }
 
+// RanOut reports whether the end of the stored pause has passed. Unlike
+// Expire it saves nothing, so whoever dies after asking finds the same again.
+func (s *Store) RanOut() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.st.Since.IsZero() && !s.active(s.now())
+}
+
 // Expire ends a pause whose end has passed and reports that once.
 func (s *Store) Expire() bool {
 	s.mu.Lock()

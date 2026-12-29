@@ -4,12 +4,18 @@
 import * as api from './api';
 import { ipc, type GuiSettings, type GuiState, type TrayState, type TrayTexts } from './ipc';
 import { t } from './i18n/index.svelte';
+import { canPause, notStartedText, requestPause, requestResume } from './pause';
+import { changeSettings } from './settings';
 import { connection, summary } from './stores/connection.svelte';
+import { alarmsStore } from './stores/alarms.svelte';
 import { HUB_REFRESH_MS } from './stores/hub.svelte';
-import { reloadTopics, sharedTopicStore, topicStore } from './stores/topics.svelte';
+import { poolsStore } from './stores/pools.svelte';
+import { reloadTopics, topicStore } from './stores/topics.svelte';
 import { recheckDaemon } from './stores/watch.svelte';
 import { navigate } from './router.svelte';
-import { alarmText, overallState, poolStateText, problemText } from './poolText';
+import { alarmText, alarmTitle, isOpen } from './alarms';
+import { knowAlarms, knowConflicts, knowPools, knowOutdated, needs, type PoolConflicts } from './needs.svelte';
+import { overallState, overallText, poolState } from './poolText';
 import type { AlarmView, ConflictItem, PoolSummary, UpdateView } from './gen/model';
 import { groupByFile } from './conflicts';
 import { update, updateStore, watchUpdates } from './stores/update.svelte';
@@ -18,18 +24,21 @@ export const MAX_ALARM_NOTIFICATIONS = 3;
 const MAX_KEYS = 1000; // gui-state.json lists (Rust caps too)
 
 export function trayTexts(): TrayTexts {
-  return { open: t('tray.open'), pools: t('tray.pools'), start_daemon: t('tray.startDaemon'), quit: t('tray.quit') };
+  return {
+    open: t('tray.open'), pools: t('tray.pools'), start_daemon: t('tray.startDaemon'), quit: t('tray.quit'),
+    pause: t('pause.button'), pause_hour: t('pause.hour'), pause_morning: t('pause.morning'), pause_open: t('pause.open'), resume: t('pause.resume'),
+  };
 }
 
 export function trayTooltip(state: TrayState): string {
-  const lines = [`blackup – ${t(`overall.${state}`)}`];
-  if (state !== 'down') for (const p of summary.value?.problems ?? []) lines.push(problemText(p));
+  const lines = [`blackup – ${state === 'down' ? t('overall.down') : overallText(state)}`];
+  if (state !== 'down') for (const n of needs.items) lines.push(n.text.replace(/\s+/g, ' ')); // a name must not add lines
   return lines.join('\n');
 }
 
-/** stale: the daemon is not up, so the last known states are not current (same as the window's pool list). */
+/** stale: the last known states are not current (same as in the window). */
 export function trayPools(pools: PoolSummary[], stale = false): { id: string; label: string }[] {
-  return pools.map((p) => ({ id: p.id, label: `${p.name} – ${stale ? t('pool.state.unknown') : poolStateText(p)}` }));
+  return pools.map((p) => ({ id: p.id, label: `${p.name} – ${poolState(p, stale).text}` }));
 }
 
 export function alarmKey(a: AlarmView): string {
@@ -38,7 +47,7 @@ export function alarmKey(a: AlarmView): string {
 
 /** Unacknowledged, unresolved alarms not yet notified. Hints (other severities) never count. */
 export function newAlarms(alarms: AlarmView[], seen: string[]): AlarmView[] {
-  return alarms.filter((a) => a.severity === 'alarm' && !a.acked && !a.resolved && !seen.includes(alarmKey(a)));
+  return alarms.filter((a) => isOpen(a) && !seen.includes(alarmKey(a)));
 }
 
 let settings: GuiSettings | null = null;
@@ -53,9 +62,6 @@ export function refreshTray(): Promise<void> {
 export function applySettings(s: GuiSettings): void {
   settings = s;
 }
-
-/** A pool's files with their other versions (paths). */
-interface PoolConflicts { poolId: string; pool: string; files: { path: string; copies: string[] }[] }
 
 /** Before API level 3 the file of a version is not known: each counts as its own. */
 function filesOf(items: ConflictItem[]) {
@@ -75,7 +81,7 @@ async function loadConflicts(): Promise<PoolConflicts[] | null> {
 const warn = (e: unknown) => console.warn('blackup desktop:', e);
 
 /** Used when gui.json cannot be read at all: notify about everything. */
-const FALLBACK_SETTINGS: GuiSettings = { blackup_path: '', autostart: true, notify_alarms: true, notify_conflicts: true, language: 'system' };
+const FALLBACK_SETTINGS: GuiSettings = { blackup_path: '', autostart: true, notify_alarms: true, notify_conflicts: true, language: 'system', theme: 'system', device_icons: {} };
 
 export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise<() => void> {
   // Nothing here may stop the tray, the notifications and the tray menu from
@@ -84,10 +90,10 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
   settings = await ipc.getSettings().catch((e) => { warn(e); return { ...FALLBACK_SETTINGS }; });
   // Writing the settings once creates the autostart entry on the first start;
   // best effort (e.g. ~/.config/autostart not writable).
-  if (settings.blackup_path) await ipc.setSettings(settings).catch(warn);
+  if (settings.blackup_path) await changeSettings({}).catch(warn);
 
-  const pools = topicStore(['pools', 'status'], api.listPools);
-  const alarms = sharedTopicStore('alarms', api.notifyStatus);
+  const pools = poolsStore();
+  const alarms = alarmsStore();
   const conflicts = topicStore('conflicts', loadConflicts);
   const updates = updateStore();
 
@@ -102,7 +108,7 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
     save({ ...seen, notified_alarms: [...seen.notified_alarms, ...fresh.map(alarmKey)].slice(-MAX_KEYS) });
     if (!settings?.notify_alarms) return;
     for (const a of fresh.slice(0, MAX_ALARM_NOTIFICATIONS)) {
-      await ipc.notify(t('notify.alarm.title', { title: a.title }), alarmText(a)).catch(warn);
+      await ipc.notify(t('notify.alarm.title', { title: alarmTitle(a) }), alarmText(a)).catch(warn);
     }
     const rest = fresh.length - MAX_ALARM_NOTIFICATIONS;
     if (rest > 0) await ipc.notify(t('app.title'), t('notify.alarms.more', { count: rest })).catch(warn);
@@ -152,15 +158,21 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
     const state = overallState();
     const tooltip = trayTooltip(state);
     const texts = trayTexts();
-    const list = trayPools(pools.value ?? [], connection.state !== 'up');
-    await ipc.setTray(state, tooltip, texts, list).catch(warn);
+    const list = trayPools(pools.value ?? [], connection.state !== 'up' || !!pools.error);
+    await ipc.setTray(state, tooltip, texts, list, canPause()).catch(warn);
   };
   const stopEffects = $effect.root(() => {
     $effect(() => { void pushTray(); });
     $effect(() => {
       const v = alarms.value;
-      if (v) void handleAlarms(v.alarms ?? []);
+      if (!v) return;
+      knowAlarms(v);
+      knowOutdated(false);
+      void handleAlarms(v.alarms ?? []);
     });
+    $effect(() => knowPools(pools.value ?? []));
+    // after a failed load the last list may name a file that is solved by now
+    $effect(() => knowConflicts(conflicts.error ? [] : conflicts.value ?? []));
     $effect(() => {
       const v = conflicts.value;
       if (v) void handleConflicts(v);
@@ -171,13 +183,20 @@ export async function initDesktop(opts: { hubRefreshMs?: number } = {}): Promise
     });
   });
 
+  // the window may be hidden, so a notification says what did not work
+  const say = (text: string) => ipc.notify(t('app.title'), text).catch(warn);
+
   const offUpdate = await watchUpdates();
   const offTray = await ipc.onTray((e) => {
     if (e.kind === 'open') navigate('/');
     else if (e.kind === 'pool') navigate(`/pool/${encodeURIComponent(e.id)}`);
-    else {
-      ipc.startDaemon().catch((err) => ipc.notify(t('app.title'), t('notify.startFailed', { error: api.toApiError(err).message })).catch(warn));
-    }
+    else if (e.kind === 'pause') requestPause(e.choice).catch((err) => say(t('pause.failed', { error: api.toApiError(err).message })));
+    else if (e.kind === 'resume') {
+      requestResume().then(
+        (v) => { if (v.pause_change === 'failed') void say(`${t('pause.notStarted')}. ${notStartedText(v.pause_error)}`); },
+        (err) => say(t('pause.resumeFailed', { error: api.toApiError(err).message })),
+      );
+    } else ipc.startDaemon().catch((err) => say(t('notify.startFailed', { error: api.toApiError(err).message })));
   });
 
   // Hub alarms come over SSH, not through the watch stream: every 5 min, also

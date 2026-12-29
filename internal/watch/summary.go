@@ -54,9 +54,12 @@ func Summarize(pools []model.PoolSummary, conflicts map[string]model.ConflictCou
 			continue
 		}
 		s.AlarmsUnacked++
-		if a.PoolID != "" {
+		switch {
+		case a.PoolID != "":
 			perPool[a.PoolID]++
-		} else {
+		case a.Key == "pause:syncthing" && pause.Change == model.PauseFailed:
+			// ProblemSyncthing says the same, with the reason
+		default:
 			device++
 		}
 	}

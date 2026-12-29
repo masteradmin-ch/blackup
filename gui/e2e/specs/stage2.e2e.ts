@@ -66,6 +66,37 @@ describe('stage 2', () => {
     expect(read(join(dir, 'note.txt'))).toBe('v1');
   });
 
+  it('changes when something is reported, and keeps what is typed on another tab', async () => {
+    await $('[data-testid="nav-notifications"]').click();
+    await $('[data-testid="tab-channels"]').click();
+    await $('[data-testid="channel-change-mail"]').click();
+    await $('#mail-host').setValue('smtp.example.org');
+    await $('#disk_min_free_pct').setValue('7');
+    await $('[data-testid="tab-earlier"]').click();
+    await $('#mail-host').waitForDisplayed({ reverse: true, timeout: 10_000 });
+    await $('[data-testid="tab-channels"]').click();
+    await $('#mail-host').waitForDisplayed({ timeout: 10_000 });
+    expect(await $('#mail-host').getValue()).toBe('smtp.example.org');
+    await $('[data-testid="general-save"]').click();
+    await $('p=Saved.').waitForDisplayed({ timeout: 30_000 });
+    expect(JSON.parse(cli(A, 'notify', 'status', '--json')).disk_min_free_pct).toBe(7);
+  });
+
+  it('sets up access to a hub that cannot be reached, says so, and removes it again', async () => {
+    await $('[data-testid="nav-backup"]').click();
+    const target = $('#hubtarget');
+    await target.waitForDisplayed({ timeout: 30_000 });
+    await expect($('h2=Backups of your pools')).not.toBeExisting();
+    await target.setValue('hub.invalid'); // a name that never exists, so nobody is asked
+    await $('button=Set up').click();
+    await $('strong=Asks the hub hub.invalid.').waitForDisplayed({ timeout: 30_000 });
+    await $('strong=The hub cannot be reached').waitForDisplayed({ timeout: 90_000 });
+    await $('button=Remove hub access').click();
+    await $('[data-testid="confirm-ok"]').click();
+    await target.waitForDisplayed({ timeout: 30_000 });
+    await expect($('h2=Backups of your pools')).not.toBeExisting();
+  });
+
   it('switches the language without reload', async () => {
     await $('[data-testid="nav-settings"]').click();
     await $('#lang').selectByAttribute('value', 'de');
@@ -82,6 +113,27 @@ describe('stage 2', () => {
     await $('#lang').selectByAttribute('value', 'en');
     await expect($('[data-testid="nav-settings"]')).toHaveText('Settings', { wait: 10_000 });
     await browser.waitUntil(() => guiJson().language === 'en', { timeout: 10_000, timeoutMsg: 'language en not persisted' });
+  });
+
+  it('leads /device and /traffic to their section of the settings, and switches the theme at once', async () => {
+    for (const [hash, heading] of [['#/traffic', 'Traffic'], ['#/device', 'This device']] as const) {
+      await go(hash);
+      await browser.waitUntil(async () => (await browser.execute(() => document.activeElement?.textContent)) === heading,
+        { timeout: 10_000, timeoutMsg: `${hash}: heading ${heading} has no focus` });
+    }
+    const theme = async (value: string) => {
+      await $(`label:has(input[name="theme"][value="${value}"])`).click();
+      await browser.waitUntil(async () => {
+        try {
+          return JSON.parse(readFileSync(join(A.home, 'gui', 'gui.json'), 'utf8')).theme === value;
+        } catch {
+          return false;
+        }
+      }, { timeout: 10_000, timeoutMsg: `theme ${value} not persisted` });
+    };
+    await theme('dark');
+    await expect($('html')).toHaveAttribute('data-theme', 'dark');
+    await theme('system');
   });
 
   afterEach(async function () {

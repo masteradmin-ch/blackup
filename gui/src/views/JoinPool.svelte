@@ -10,6 +10,8 @@
   import Button from '../lib/ui/Button.svelte';
   import ErrorText from './parts/ErrorText.svelte';
 
+  let { labelledby }: { labelledby?: string } = $props();
+
   let code = $state('');
   let folder = $state('');
   let name = $state('');
@@ -44,13 +46,12 @@
   }
 </script>
 
-<h1>{t('join.title')}</h1>
-<form onsubmit={submit} novalidate>
-  <ErrorText error={errors.form ?? null} />
+<form aria-labelledby={labelledby} onsubmit={submit} novalidate>
   <Field id="join-code" label={t('join.code')} bind:value={code} error={errors.code} multiline mono testid="join-code" />
   <Field id="join-folder" label={t('join.folder')} bind:value={folder} error={errors.folder} hint={t('join.folderHint')} mono testid="join-folder">
     <Button variant="secondary" onclick={choose} testid="join-choose">{t('common.choose')}</Button>
   </Field>
   <Field id="join-name" label={t('join.name')} bind:value={name} error={errors.name} testid="join-name" />
   <Button type="submit" {busy} disabled={!canAct()} testid="join-submit">{t('join.submit')}</Button>
+  <ErrorText error={errors.form ?? null} reveal />
 </form>

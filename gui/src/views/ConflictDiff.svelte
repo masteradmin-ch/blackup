@@ -46,10 +46,10 @@
 
 <style>
   p { margin: 0.3rem 0; }
-  .muted { color: var(--muted); }
-  .diff { margin: 0; max-height: 20rem; overflow: auto; border: 1px solid var(--line); border-radius: 0.4rem; padding: 0.3rem 0; font-family: monospace; font-size: 0.85rem; }
+  .muted { color: var(--mut); }
+  .diff { margin: 0; max-height: 20rem; overflow: auto; border: 1px solid var(--line); border-radius: var(--r2); padding: 0.3rem 0; font-family: monospace; font-size: 0.85rem; }
   .diff span { unicode-bidi: isolate; display: block; padding: 0 0.5rem; white-space: pre; width: max-content; min-width: 100%; box-sizing: border-box; }
   .line-add { background: color-mix(in srgb, var(--ok) 20%, transparent); }
-  .line-del { background: color-mix(in srgb, var(--problem) 20%, transparent); }
-  .line-hunk { color: var(--muted); }
+  .line-del { background: color-mix(in srgb, var(--warn) 20%, transparent); }
+  .line-hunk { color: var(--mut); }
 </style>

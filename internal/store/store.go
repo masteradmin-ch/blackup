@@ -140,11 +140,15 @@ func (s *Store) Delete(id string) error {
 	return s.save(slices.Delete(slices.Clone(s.pools), i, i+1))
 }
 
-// Resolve finds a pool by exact name or by a unique ID prefix of at least 4
-// characters.
+// Resolve finds a pool by its ID, by exact name or by a unique ID prefix of
+// at least 4 characters, in this order: a name that looks like the ID of
+// another pool must not take its place.
 func (s *Store) Resolve(ref string) (Pool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if i := s.index(ref); i >= 0 {
+		return s.pools[i], nil
+	}
 	for _, p := range s.pools {
 		if p.Name == ref {
 			return p, nil

@@ -11,6 +11,7 @@ fn main() {
             "get_state",
             "set_state",
             "app_info",
+            "has_battery",
             "run_update",
             "restart_window",
         ]),

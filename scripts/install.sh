@@ -169,6 +169,6 @@ elif systemctl --user show-environment >/dev/null 2>&1; then
 else
   echo "no systemd user session: restart the daemon yourself, e.g."
   echo "  pkill -u \"\$(id -u)\" -f '^$bindir/blackup daemon'; nohup setsid $bindir/blackup daemon >>~/.local/state/blackup/daemon.log 2>&1 &"
-  echo "or start it from the GUI (\"Start daemon\")."
+  echo "or start it from the GUI (\"Start blackup\")."
   echo "CLI and GUI find the daemon with or without XDG_RUNTIME_DIR."
 fi

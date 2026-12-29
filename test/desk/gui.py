@@ -8,9 +8,6 @@ from cluster import DeskError, expect
 HEADER = "blackup – "  # first tooltip line, U+2013 (gui/src/lib/desktop.svelte.ts)
 ACT = "link|button|toggle button|page tab|menu item|radio button|check box"  # HTML buttons are "button" (R5)
 RETRY = (LookupError, DeskError)
-ERROR_HEADINGS = ("(Invalid input|Not found|Not possible right now|Something went wrong|"
-                  "The daemon is not reachable|Request blocked by the GUI|The daemon did not answer in time|"
-                  "The daemon is still starting)")
 
 
 def _short(xs, n=300):
@@ -82,14 +79,25 @@ def wait_gone(d, pattern, anchor, timeout=30, contains=False):
     poll.until(gone, timeout, f"text {pattern!r} gone with {anchor!r} shown on {d.role}", retry_on=RETRY)
 
 
+def wait_heading(d, pattern, timeout=30):
+    """A text that must be a heading: the sidebar names every page and pool too."""
+    def ok():
+        h = d.desk("find", "heading", pattern, "--timeout", 1)
+        return expect(True, h["showing"], f"heading {h}")   # find also gives those of a hidden window
+    poll.until(ok, timeout, f"heading {pattern!r} on {d.role}", retry_on=RETRY)
+
+
 def open_pool(d, pool):
+    """Opens the pool's page, which starts on the tab "Devices"."""
     open_window(d)
     d.desk("tray-click", re.escape(pool) + " – .+")
+    wait_heading(d, re.escape(pool), 15)
+    wait_text(d, "Pool ID", 15)            # only the tab "Devices" has it
 
-    def shown():                           # the pool's heading and "Pool ID", which only the pool view has
-        t = texts(d)
-        return expect(True, pool in t and "Pool ID" in t, f"texts {_short(t)}")
-    poll.until(shown, 15, f"pool view of {pool} on {d.role}", retry_on=RETRY)
+
+def open_conflicts(d, pool):
+    open_pool(d, pool)
+    tab(d, r"Conflicts( \(\d+\))?")        # the count follows once they are loaded
 
 
 def fill(d, name, text):
@@ -101,6 +109,8 @@ def rows(d, role="list item"):
 
 
 def wait_row(d, pattern, timeout=30, role="list item"):
+    """A row with this text, also one below the fold or in a hidden window:
+    whether something is in view is for wait_text and wait_heading."""
     def ok():
         rs = rows(d, role)
         hit = next((r for r in rs if re.search(pattern, r, re.I)), None)

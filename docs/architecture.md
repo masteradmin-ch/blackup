@@ -695,8 +695,9 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
   `pools`, `syncing_pools`, `conflicts`, `alarms_unacked` and a short list
   `problems`, so the tray tooltip and the notifications need no further
   request. Only unacknowledged alarms of severity `alarm` count; hints never
-  turn the tray red. "Daemon down" is known only to the GUI (stream
-  unreachable).
+  turn the tray orange. "Not running" is known only to the GUI (stream
+  unreachable). The summary knows only this device's alarms; the GUI asks for those of the
+  hub every 5 minutes and adds the unacknowledged ones to the overview and the tray.
 - **Topics** are exactly `status`, `pools`, `conflicts`, `alarms`, `backup`.
   When at least one fingerprint changes, the revision increases by 1 and
   every subscriber gets an event naming the changed topics.
@@ -726,7 +727,7 @@ send the field, which counts as level 1. Phase 4 sets level 2 (`/v1/watch`,
 remote settings, `model.APILevel`), v0.5 level 3 (resolving conflicts), v0.6
 level 4 (facts per conflicted file, Git settings, updates, hub version), v0.7
 level 5 (pause). The GUI knows the minimum level it needs
-and shows "The daemon is too old for this GUI" for an older daemon, instead
+and shows "blackup is older than this window" for an older daemon, instead
 of individual errors. Every later API extension the GUI relies on raises the
 level; endpoints are never silently redefined.
 
@@ -756,7 +757,7 @@ A client changes a pool's backup settings on the hub, never the other way
 round and only if the hub allows it:
 
 ```
-GUI backup view / CLI (backup set <pool> --via-hub …)
+GUI "Hub & backup" / CLI (backup set <pool> --via-hub …)
   └─ client daemon: POST /v1/backup/hub-settings
        └─ ssh (forced command, as in §10) → hub: remote-serve
             └─ remote.Server: operation backup-set (backup-info is read-only and always allowed)

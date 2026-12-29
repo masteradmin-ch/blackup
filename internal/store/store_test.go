@@ -68,6 +68,20 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+// A pool may carry the ID of another one as its local name (an old store):
+// the ID still means the pool it belongs to.
+func TestResolveExactIDWinsOverName(t *testing.T) {
+	s, _ := Open(filepath.Join(t.TempDir(), "s.json"))
+	s.Put(Pool{ID: "abcd1111aaaaaaaa", Name: "abcd2222aaaaaaaa"})
+	s.Put(Pool{ID: "abcd2222aaaaaaaa", Name: "docs"})
+	if p, err := s.Resolve("abcd2222aaaaaaaa"); err != nil || p.Name != "docs" {
+		t.Fatalf("Resolve(ID) = %+v, %v", p, err)
+	}
+	if p, err := s.Resolve("abcd1111aaaaaaaa"); err != nil || p.ID != "abcd1111aaaaaaaa" {
+		t.Fatalf("Resolve(other ID) = %+v, %v", p, err)
+	}
+}
+
 func TestOpenCorruptFails(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "s.json")
 	os.WriteFile(p, []byte("{"), 0o600)

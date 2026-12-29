@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { connection } from './connection.svelte';
 import { hubStore } from './hub.svelte';
 
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  connection.state = 'up';
+});
 afterEach(() => {
   vi.useRealTimers();
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
@@ -19,6 +23,15 @@ describe('hubStore', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     await vi.advanceTimersByTimeAsync(300_000);
     expect(load).toHaveBeenCalledTimes(2);
+    s.dispose();
+  });
+
+  it('does not ask while blackup is not running', async () => {
+    const load = vi.fn().mockResolvedValue(1);
+    const s = hubStore(load);
+    connection.state = 'down';
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(load).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 

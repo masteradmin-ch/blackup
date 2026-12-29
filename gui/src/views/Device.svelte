@@ -1,172 +1,145 @@
+<!-- The section "This device": how the other devices see and reach it. -->
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte';
+  import { ApiError, toApiError, setDeviceName, deviceAddresses, setDeviceAddresses } from '../lib/api';
+  import { isRefusal } from '../lib/formErrors';
+  import type { AddressesView } from '../lib/gen/model';
   import { t } from '../lib/i18n/index.svelte';
-  import { ApiError, toApiError, status, setDeviceName, deviceAddresses, setDeviceAddresses, remoteShow, remoteSet, remoteClear, remoteInfo } from '../lib/api';
-  import { ipc } from '../lib/ipc';
   import { canAct, connection } from '../lib/stores/connection.svelte';
-  import { UPDATE_API_LEVEL } from '../lib/stores/update.svelte';
-  import type { AddressesView, HubInfoView, RemoteView } from '../lib/gen/model';
+  import { staleNote } from '../lib/stores/link.svelte';
+  import { statusStore } from '../lib/stores/status.svelte';
+  import { topicStore } from '../lib/stores/topics.svelte';
   import Button from '../lib/ui/Button.svelte';
   import Field from '../lib/ui/Field.svelte';
-  import ConfirmDialog from '../lib/ui/ConfirmDialog.svelte';
+  import Panel from '../lib/ui/Panel.svelte';
   import ErrorText from './parts/ErrorText.svelte';
 
-  // The three sections load independently once; a failed load shows its error
-  // above its form, the form stays mounted and its save button is disabled.
+  const device = statusStore();
+  const addresses = topicStore(['status', 'pools'], deviceAddresses, { retry: true });
+  onDestroy(() => { device.dispose(); addresses.dispose(); });
+
+  const up = $derived(connection.state === 'up');
+  // only what has a value can be old
+  const failed = $derived((!!device.value && !!device.error) || (!!addresses.value && !!addresses.error));
+  const note = $derived(staleNote(!!device.value || !!addresses.value, failed));
+
+  // The fields, and what they were filled with last: a field the user has not
+  // touched follows the daemon, a half-typed one stays.
   let name = $state('');
-  let nameLoaded = $state(false);
-  let nameError = $state<ApiError | null>(null);
-  let renamed = $state(false);
+  let nameFilled = '';
   let addrText = $state('');
-  let addr = $state<AddressesView | null>(null);
-  let addrError = $state<ApiError | null>(null);
-  let addrSaved = $state(false);
-  let remote = $state<RemoteView | null>(null);
-  let target = $state('');
-  let remoteError = $state<ApiError | null>(null);
-  let confirmClear = $state(false);
-  let busy = $state<string | null>(null);
-
+  let addrFilled = '';
+  /** The latest answer, also the one to a save. */
+  let view = $state.raw<AddressesView | null>(null);
+  $effect.pre(() => { if (addresses.value) view = addresses.value; });
   $effect(() => {
-    let live = true;
-    status().then((s) => { if (live) { name = s.device_name; nameLoaded = true; } }, (e) => { if (live) nameError = toApiError(e); });
-    deviceAddresses().then((a) => { if (live) { addr = a; addrText = a.addresses.join('\n'); } }, (e) => { if (live) addrError = toApiError(e); });
-    remoteShow().then((r) => { if (live) remote = r; }, (e) => { if (live) remoteError = toApiError(e); });
-    return () => { live = false; };
+    const now = device.value?.device_name;
+    if (now !== undefined) untrack(() => { if (name === nameFilled) name = nameFilled = now; });
+  });
+  $effect(() => {
+    const now = view?.addresses.join('\n');
+    if (now !== undefined) untrack(() => { if (addrText === addrFilled) addrText = addrFilled = now; });
   });
 
-  // The hub's version comes over SSH and may take a while: it never holds up
-  // or breaks the rest of the page.
-  let hub = $state<HubInfoView | null>(null);
-  let hubError = $state<ApiError | null>(null);
-  const askHub = $derived(remote?.configured === true && (connection.apiLevel ?? 0) >= UPDATE_API_LEVEL ? remote.target : undefined);
-  $effect(() => {
-    hub = null;
-    hubError = null;
-    if (askHub === undefined) return;
-    let live = true;
-    remoteInfo().then((v) => { if (live) hub = v; }, (e) => { if (live) hubError = toApiError(e); });
-    return () => { live = false; };
-  });
-  const hubOlder = $derived(hub?.older || hubError?.code === 'hub_unsupported');
+  type Action = 'name' | 'addresses';
+  let busy = $state<Action | null>(null);
+  // each field keeps its own answer until it is saved again
+  let failure = $state<Partial<Record<Action, string>>>({});
+  /** Not about what was typed, so it does not mark the field. */
+  let refused = $state.raw<Partial<Record<Action, ApiError>>>({});
+  let saved = $state<Partial<Record<Action, boolean>>>({});
 
-  // run guards every action against a second start while one is running
-  async function run(which: string, fn: () => Promise<void>, onErr: (e: ApiError) => void) {
+  // one save at a time; its error shows at its field
+  async function run(action: Action, fn: () => Promise<void>) {
     if (busy) return;
-    busy = which;
+    busy = action;
+    failure[action] = '';
+    refused = { ...refused, [action]: undefined };
+    saved[action] = false;
     try {
       await fn();
+      saved[action] = true;
     } catch (e) {
-      onErr(toApiError(e));
+      const err = toApiError(e);
+      if (isRefusal(err)) refused = { ...refused, [action]: err };
+      else failure[action] = err.message;
     } finally {
       busy = null;
     }
   }
 
-  const rename = () => run('name', async () => {
-    renamed = false;
-    await setDeviceName(name.trim());
-    nameError = null;
-    renamed = true;
-  }, (e) => (nameError = e));
+  function rename() {
+    const sent = name;
+    return run('name', async () => {
+      await setDeviceName(sent.trim());
+      nameFilled = sent.trim();
+      if (name === sent) name = nameFilled;
+      void device.reload();
+    });
+  }
 
-  const saveAddr = () => run('addr', async () => {
-    addrSaved = false;
-    addr = await setDeviceAddresses(addrText.split('\n').map((l) => l.trim()).filter(Boolean));
-    addrText = addr.addresses.join('\n');
-    addrError = null;
-    addrSaved = true;
-  }, (e) => (addrError = e));
-
-  const setHub = () => run('hub', async () => {
-    remote = await remoteSet(target.trim());
-    remoteError = null;
-  }, (e) => (remoteError = e));
-
-  const clearHub = () => run('clear', async () => {
-    await remoteClear();
-    confirmClear = false;
-    remote = { configured: false, key_file: remote?.key_file ?? '', device: remote?.device ?? '' };
-    remoteError = null;
-    try {
-      remote = await remoteShow();
-    } catch (e) {
-      remoteError = toApiError(e);
-    }
-  }, (e) => { confirmClear = false; remoteError = e; });
-
-  async function copy(text: string) {
-    try {
-      await ipc.writeClipboard(text);
-      remoteError = null;
-    } catch (e) {
-      remoteError = toApiError(e);
-    }
+  function saveAddresses() {
+    const sent = addrText;
+    return run('addresses', async () => {
+      const result = await setDeviceAddresses(sent.split('\n').map((l) => l.trim()).filter(Boolean));
+      addrFilled = result.addresses.join('\n');
+      if (addrText === sent) addrText = addrFilled;
+      view = result;
+      void addresses.reload(); // an older question must not bring the old ones back
+    });
   }
 </script>
 
-<h1>{t('device.title')}</h1>
-
-<section>
-  <ErrorText error={nameError} />
-  <Field id="dname" label={t('device.name')} bind:value={name} />
-  {#if renamed}<p role="status">{t('device.renamed')}</p>{/if}
-  <Button onclick={rename} busy={busy === 'name'} disabled={busy !== null || !nameLoaded || name.trim() === '' || !canAct()}>{t('device.saveName')}</Button>
-</section>
-
-<section>
-  <ErrorText error={addrError} />
-  <Field id="addrs" label={t('device.addresses')} bind:value={addrText} multiline mono hint={t('device.addressesHelp')} />
-  {#if addr}
-    <ul>
-      {#each addr.pools as p (p.pool)}
-        <li>{p.announced ? t('device.announced', { pool: p.pool }) : t('device.notAnnounced', { pool: p.pool })}</li>
-      {/each}
-    </ul>
+{#snippet loadError(store: { error: ApiError | null; loading: boolean; reload: () => Promise<void> })}
+  {#if store.error}
+    <div class="row">
+      <ErrorText error={store.error} />
+      <Button variant="secondary" onclick={() => void store.reload()} busy={store.loading} disabled={!up}>{t('common.retry')}</Button>
+    </div>
   {/if}
-  {#if addrSaved}<p role="status">{t('device.addressesSaved')}</p>{/if}
-  <Button onclick={saveAddr} busy={busy === 'addr'} disabled={busy !== null || addr === null || !canAct()}>{t('device.saveAddresses')}</Button>
-</section>
+{/snippet}
 
-<section>
-  <h2>{t('device.hub')}</h2>
-  <ErrorText error={remoteError} />
-  {#if remote === null && remoteError === null}
-    <p class="help">{t('activity.loading')}</p>
-  {:else if !remote?.configured}
-    <Field id="hubtarget" label={t('device.hubTarget')} bind:value={target} />
-    <Button onclick={setHub} busy={busy === 'hub'} disabled={busy !== null || target.trim() === '' || !canAct()}>{t('device.hubSet')}</Button>
-  {:else}
-    <p class="wrap">{t('device.hubTargetIs', { target: remote.target ?? '' })}</p>
-    {#if askHub !== undefined}
-      <p data-testid="hub-version">
-        {#if hub}{t('device.hubVersion', { version: hub.version })}
-        {:else if hubError?.code === 'hub_unsupported'}{t('device.hubVersionOld')}
-        {:else if hubError?.code === 'hub_unreachable'}{t('device.hubVersionUnreachable')}
-        {:else if hubError}{t('device.hubVersionError', { error: hubError.message })}
-        {:else}{t('device.hubVersionAsking')}{/if}
-      </p>
-      {#if hubOlder}<p data-testid="hub-older">{t('device.hubOlder')} <code>scripts/hub/setup.sh</code></p>{/if}
+<Panel title={t('device.title')} hint={t('settings.deviceHint')}>
+  <div class="part">
+    {#if note}<p class="muted">{t(note)}</p>{/if}
+    {@render loadError(device)}
+    <div class="part" oninput={() => (saved.name = false)}>
+      <Field id="dname" label={t('device.name')} hint={t('settings.nameHint')} error={failure.name} bind:value={name}>
+        <Button variant="secondary" onclick={rename} busy={busy === 'name'} disabled={busy !== null || !device.value || name.trim() === '' || !canAct()}>{t('device.saveName')}</Button>
+      </Field>
+    </div>
+    <ErrorText error={refused.name ?? null} />
+    {#if saved.name}<p role="status">{t('device.renamed')}</p>{/if}
+  </div>
+  <div class="part">
+    {@render loadError(addresses)}
+    <div class="part" oninput={() => (saved.addresses = false)}>
+      <Field id="addrs" label={t('device.addresses')} hint={t('device.addressesHelp')} error={failure.addresses} bind:value={addrText} multiline mono />
+    </div>
+    {#if view && up && !addresses.error && view.pools.length > 0}
+      <ul class="muted">
+        {#each view.pools as p (p.pool)}
+          <li>{p.announced ? t('device.announced', { pool: p.pool }) : t('device.notAnnounced', { pool: p.pool })}</li>
+        {/each}
+      </ul>
     {/if}
-    {#if remote.public_key}
-      <p>{t('device.publicKey')}:</p>
-      <pre class="wrap">{remote.public_key}</pre>
-      <Button variant="secondary" onclick={() => copy(remote!.public_key!)}>{t('device.copyKey')}</Button>
-    {/if}
-    {#if remote.authorized_keys_line}
-      <p>{t('device.authLine')}:</p>
-      <pre class="wrap">{remote.authorized_keys_line}</pre>
-      <Button variant="secondary" onclick={() => copy(remote!.authorized_keys_line!)}>{t('device.copyLine')}</Button>
-      <p class="help">{t('device.authLineHelp')}</p>
-    {/if}
-    <Button variant="danger" onclick={() => (confirmClear = true)} disabled={busy !== null || !canAct()}>{t('device.hubClear')}</Button>
+    <div class="row">
+      <Button variant="secondary" onclick={saveAddresses} busy={busy === 'addresses'} disabled={busy !== null || !view || !canAct()}>{t('device.saveAddresses')}</Button>
+      {#if saved.addresses}<p role="status">{t('device.addressesSaved')}</p>{/if}
+    </div>
+    <ErrorText error={refused.addresses ?? null} />
+  </div>
+  {#if device.value}
+    <dl class="part">
+      <dt>{t('settings.deviceId')}</dt>
+      <dd class="mono">{device.value.device_id}</dd>
+    </dl>
   {/if}
-</section>
-
-<ConfirmDialog open={confirmClear} title={t('device.hubClearTitle')} confirmLabel={t('device.hubClearConfirm')} danger
-        busy={busy === 'clear'} onconfirm={clearHub} oncancel={() => (confirmClear = false)}>
-  <p>{t('device.hubClearText')}</p>
-</ConfirmDialog>
+</Panel>
 
 <style>
-  .wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
+  ul { margin: 0; padding-left: 1.2em; }
+  dt { font-weight: 600; }
+  dd { margin: 0; }
+  .part > :global(.part) { align-self: stretch; }
 </style>

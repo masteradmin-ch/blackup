@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { FakeIpc, settle } from '../test/fakeIpc';
 import { setIpc } from '../lib/ipc';
@@ -15,6 +15,7 @@ beforeEach(() => {
   connection.apiLevel = 2;
   location.hash = '#/join';
 });
+afterEach(() => vi.restoreAllMocks());
 
 describe('JoinPool', () => {
   it('joins with a pasted code (whitespace removed) and optional fields empty', async () => {
@@ -56,5 +57,19 @@ describe('JoinPool', () => {
     await fireEvent.click(screen.getByTestId('join-submit'));
     await settle();
     expect(fake.calls.at(-1)?.body).toEqual({ code: 'BLK1-A', path: '/data/docs', name: 'Dokumente' });
+  });
+
+  it('brings an error of the whole form into view, each time it appears', async () => {
+    const seen: unknown[] = [];
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element, how) { seen.push([this.textContent, how]); });
+    fake.fail('POST', '/v1/join', { kind: 'internal', message: 'disk is full', code: null });
+    render(JoinPool);
+    await fireEvent.input(screen.getByTestId('join-code'), { target: { value: 'BLK1-A' } });
+    for (let i = 1; i <= 2; i++) {
+      await fireEvent.click(screen.getByTestId('join-submit'));
+      await settle();
+      expect(seen).toHaveLength(i);
+      expect(seen.at(-1)).toEqual([expect.stringContaining('disk is full'), { block: 'nearest' }]);
+    }
   });
 });

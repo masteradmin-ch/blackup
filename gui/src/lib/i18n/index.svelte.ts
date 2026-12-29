@@ -56,6 +56,13 @@ export function formatDate(d: string | Date, seconds = false): string {
   return new Intl.DateTimeFormat(current.code, { dateStyle: 'medium', timeStyle: seconds ? 'medium' : 'short' }).format(new Date(d));
 }
 
+/** Short, for a table: day and time, of another year the date instead. */
+export function formatDay(d: string): string {
+  const at = new Date(d);
+  const rest: Intl.DateTimeFormatOptions = at.getFullYear() === new Date().getFullYear() ? { hour: 'numeric', minute: '2-digit' } : { year: 'numeric' };
+  return new Intl.DateTimeFormat(current.code, { day: 'numeric', month: 'short', ...rest }).format(at);
+}
+
 const byteUnits = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 
 export function formatBytes(n: number): string {

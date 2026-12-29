@@ -556,7 +556,7 @@ allen 1.4.x.
 Standardmässig ändert nur der Hub seine eigenen Backup-Einstellungen. Der Admin
 kann den Mitgliedern eines Pools erlauben, die Backup-Einstellungen dieses
 Pools (Zeitverhalten, Aufbewahrung, Schwund-Schutz) innerhalb von Grenzen von
-ihren eigenen Geräten aus zu ändern, in der GUI-Ansicht "Sicherung" oder mit
+ihren eigenen Geräten aus zu ändern, in der GUI ("Hub und Backup") oder mit
 `blackup backup set <pool> --via-hub …`. Der Schalter ist standardmässig
 **aus** (`deny`) und existiert nur in einer SSH-Shell auf dem Hub; kein Client
 und keine `remote-serve`-Operation kann ihn erreichen.

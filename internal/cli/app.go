@@ -196,7 +196,7 @@ func (a *App) statusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sv.Pools = nonNil(sv.Pools)
+			sv.Pools = nonNilPools(sv.Pools)
 			if a.json {
 				return a.out(sv, nil) // unchanged: alarms are in `notify status --json`
 			}

@@ -301,7 +301,7 @@ blackup backup set projekte --via-hub --keep-daily 14
 ```
 
 `--via-hub` needs a pool for `backup set`, and `--reset` is only available
-on the hub. The GUI backup view ("Backups on the hub") does the same, and
+on the hub. The GUI ("Hub & backup", "Backup settings") does the same, and
 shows the allowed minimum or maximum next to each field (see
 [`gui.md`](gui.md)). Reading the hub's backup state through `--via-hub`
 works even with `deny`; only changing settings needs `allow`.
@@ -326,8 +326,8 @@ Errors:
   `scripts/hub/setup.sh` ([`hub.md`](hub.md) section 5).
 - **"hub not reachable":** the client could not reach the hub over SSH,
   the hub did not answer within 60 s, or its answer was unreadable ("the
-  hub answered nonsense: …") (error code `hub_unreachable`). The GUI shows
-  it under "Not possible right now"; try again once the hub is back.
+  hub answered nonsense: …") (error code `hub_unreachable`). The GUI says
+  "The hub cannot be reached"; try again once the hub is back.
 
 ## 5. Notifications
 

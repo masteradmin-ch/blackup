@@ -349,6 +349,13 @@ func TestReindexFailureKeepsStale(t *testing.T) {
 	}
 }
 
+func TestResolveExactIDWinsOverName(t *testing.T) {
+	pools := []model.BackupPool{{ID: "abcd1111abcd1111", Name: "abcd2222abcd2222"}, {ID: "abcd2222abcd2222", Name: "docs"}}
+	if p, err := resolveIn(pools, "abcd2222abcd2222"); err != nil || p.Name != "docs" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
+
 func TestResolveAmbiguousAndUnknown(t *testing.T) {
 	e := newMgrEnv(t)
 	e.pools.pools = append(e.pools.pools, model.BackupPool{ID: "abcd7777abcd7777", Name: "other", Member: true})

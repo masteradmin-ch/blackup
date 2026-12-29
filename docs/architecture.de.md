@@ -731,8 +731,9 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
   `pools`, `syncing_pools`, `conflicts`, `alarms_unacked` und eine kurze Liste
   `problems`, sodass Tray-Tooltip und Benachrichtigungen keine weitere Anfrage
   brauchen. Nur nicht quittierte Alarme der Schwere `alarm` zählen; Hinweise
-  färben das Tray nie rot. "Daemon down" kennt nur die GUI (Strom nicht
-  erreichbar).
+  färben das Tray nie orange. "Läuft nicht" kennt nur die GUI (Strom nicht
+  erreichbar). Die Zusammenfassung kennt nur die Alarme dieses Geräts; die GUI fragt die des
+  Hubs alle 5 Minuten ab und nimmt die nicht quittierten in Übersicht und Tray auf.
 - **Themen** sind genau `status`, `pools`, `conflicts`, `alarms`, `backup`.
   Ändert sich mindestens ein Fingerabdruck, steigt die Revision um 1, und jeder
   Abonnent bekommt ein Ereignis mit den geänderten Themen.
@@ -764,8 +765,8 @@ nicht, was als Stufe 1 gilt. Phase 4 setzt Stufe 2 (`/v1/watch`,
 Remote-Einstellungen, `model.APILevel`), v0.5 Stufe 3 (Konflikte auflösen),
 v0.6 Stufe 4 (Angaben pro Konfliktdatei, Git-Einstellungen, Updates,
 Hub-Version), v0.7 Stufe 5 (Pause). Die GUI kennt die Mindeststufe, die
-sie braucht, und zeigt bei einem älteren Daemon "The daemon is too old for
-this GUI", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
+sie braucht, und zeigt bei einem älteren Daemon "blackup ist älter als
+dieses Fenster", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
 die GUI stützt, erhöht die Stufe; Endpunkte werden nie stillschweigend
 umdefiniert.
 
@@ -796,7 +797,7 @@ Ein Client ändert die Backup-Einstellungen eines Pools auf dem Hub, nie
 umgekehrt und nur, wenn der Hub es erlaubt:
 
 ```
-GUI backup view / CLI (backup set <pool> --via-hub …)
+GUI "Hub & backup" / CLI (backup set <pool> --via-hub …)
   └─ client daemon: POST /v1/backup/hub-settings
        └─ ssh (forced command, as in §10) → hub: remote-serve
             └─ remote.Server: operation backup-set (backup-info is read-only and always allowed)

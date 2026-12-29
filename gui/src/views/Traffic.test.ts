@@ -1,9 +1,17 @@
-import { it, expect } from 'vitest';
+import { it, expect, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 import Traffic from './Traffic.svelte';
 import { setIpc } from '../lib/ipc';
 import { makeFakeIpc } from '../test/fakeIpc';
 import { t, formatBytes } from '../lib/i18n/index.svelte';
+import { connection } from '../lib/stores/connection.svelte';
+import { _resetTopicsForTests } from '../lib/stores/topics.svelte';
+
+// jsdom cannot say what is visible: without IntersectionObserver the section asks at once
+beforeEach(() => {
+  _resetTopicsForTests();
+  connection.state = 'up';
+});
 
 it('shows traffic per device and the note', async () => {
   setIpc(makeFakeIpc({ 'GET /v1/stats': () => ({ note: 'per connection, not per pool', devices: [

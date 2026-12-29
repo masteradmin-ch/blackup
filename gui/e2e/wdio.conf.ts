@@ -61,7 +61,7 @@ export const config: WebdriverIO.Config = {
 
   onComplete: async () => {
     const nodes = readRun();
-    // stopDaemon also catches daemons the GUI started itself ("Start daemon")
+    // stopDaemon also catches daemons the GUI started itself ("Start blackup")
     for (const n of nodes) await stopDaemon(n);
     rmSync(dirname(nodes[0].home), { recursive: true, force: true });
   },

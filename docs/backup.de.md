@@ -312,7 +312,7 @@ blackup backup set projekte --via-hub --keep-daily 14
 ```
 
 `--via-hub` braucht bei `backup set` einen Pool, und `--reset` gibt es nur auf
-dem Hub. Die GUI-Ansicht "Sicherung" ("Backups on the hub") macht dasselbe und
+dem Hub. Die GUI ("Hub und Backup", "Backup-Einstellungen") macht dasselbe und
 zeigt neben jedem Feld das erlaubte Minimum oder Maximum (siehe
 [`gui.de.md`](gui.de.md)). Das Lesen des Backup-Zustands des Hubs über
 `--via-hub` funktioniert auch mit `deny`; nur das Ändern von Einstellungen
@@ -338,8 +338,8 @@ Fehler:
   `scripts/hub/setup.sh` aktualisieren ([`hub.de.md`](hub.de.md) Abschnitt 5).
 - **"hub not reachable":** Der Client hat den Hub per SSH nicht erreicht, der
   Hub hat nicht innert 60 s geantwortet, oder seine Antwort war unlesbar ("the
-  hub answered nonsense: …") (Fehlercode `hub_unreachable`). Die GUI zeigt den
-  Fehler unter "Im Moment nicht möglich"; erneut versuchen, sobald der Hub
+  hub answered nonsense: …") (Fehlercode `hub_unreachable`). Die GUI sagt
+  "Der Hub ist nicht erreichbar"; erneut versuchen, sobald der Hub
   wieder da ist.
 
 ## 5. Benachrichtigungen

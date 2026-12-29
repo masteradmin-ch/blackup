@@ -76,5 +76,5 @@
 {/if}
 
 <style>
-  .muted { color: var(--muted); }
+  .muted { color: var(--mut); }
 </style>

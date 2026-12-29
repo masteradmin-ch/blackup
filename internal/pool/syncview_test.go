@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/ledger"
+	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
 )
@@ -118,6 +119,43 @@ func TestShowPoolMemberSyncStatsAndFolderErrors(t *testing.T) {
 		if mv.Device == x && (mv.LastSeen != nil || mv.Completion == nil) {
 			t.Fatalf("hub = %+v", mv)
 		}
+	}
+}
+
+// A failed question must not turn "seen yesterday" or "not known" into
+// "never seen": the last answer stays, and never_seen is only said when
+// Syncthing said so.
+func TestLastSeenSurvivesAFailedQuestion(t *testing.T) {
+	e, _, x, y := syncEnv(t)
+	member := func(dev string) model.MemberView {
+		t.Helper()
+		d, err := e.m.ShowPool(context.Background(), "p")
+		noErr(t, err)
+		for _, mv := range d.MemberList {
+			if mv.Device == dev {
+				return mv
+			}
+		}
+		t.Fatalf("no member %s", dev)
+		return model.MemberView{}
+	}
+	e.fake.Fail["DeviceStats"] = errors.New("boom")
+	if mv := member(y); mv.LastSeen != nil || mv.NeverSeen {
+		t.Fatalf("nothing known yet: %+v", mv)
+	}
+	delete(e.fake.Fail, "DeviceStats")
+	seen := time.Date(2026, 9, 28, 14, 2, 0, 0, time.UTC)
+	e.fake.Stats[x] = syncthing.DeviceStat{LastSeen: seen}
+	e.fake.Stats[y] = syncthing.DeviceStat{LastSeen: time.Unix(0, 0).UTC()}
+	if hub, lap := member(x), member(y); hub.NeverSeen || !lap.NeverSeen {
+		t.Fatalf("hub = %+v, lap = %+v", hub, lap)
+	}
+	e.fake.Fail["DeviceStats"] = errors.New("boom")
+	if mv := member(x); mv.LastSeen == nil || !mv.LastSeen.Equal(seen) || mv.NeverSeen {
+		t.Fatalf("after a failure: %+v", mv)
+	}
+	if !member(y).NeverSeen {
+		t.Fatal("the last answer said never")
 	}
 }
 

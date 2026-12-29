@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { en } from './en';
 import { de } from './de';
 import {
-  currentLanguage, formatBytes, formatDuration, formatPercent, languages, resolveLanguage, setLanguage, t,
+  currentLanguage, formatBytes, formatDay, formatDuration, formatPercent, languages, resolveLanguage, setLanguage, t,
 } from './index.svelte';
 
 afterEach(() => setLanguage('en', 'en-US'));
@@ -78,27 +78,27 @@ describe('t', () => {
     expect(t('banner.down.reason')).toBe('Reason: {reason}');
   });
   it('picks plural forms', () => {
-    expect(t('pools.count', { count: 1 })).toBe('1 pool');
-    expect(t('pools.count', { count: 3 })).toBe('3 pools');
+    expect(t('versions.files', { count: 1 })).toBe('1 file');
+    expect(t('versions.files', { count: 3 })).toBe('3 files');
     setLanguage('de', '');
-    expect(t('pools.count', { count: 1 })).toBe('1 Pool');
-    expect(t('pools.count', { count: 0 })).toBe('0 Pools');
+    expect(t('versions.files', { count: 1 })).toBe('1 Datei');
+    expect(t('versions.files', { count: 0 })).toBe('0 Dateien');
   });
   it('formats numbers in placeholders per language', () => {
     setLanguage('de', '');
-    expect(t('pools.count', { count: 1200 })).toBe('1.200 Pools');
+    expect(t('versions.files', { count: 1200 })).toBe('1.200 Dateien');
   });
 });
 
 describe('texts', () => {
   it('the too-old notice names both versions', () => {
-    const text = t('banner.tooOld.text', { daemon: '0.3.0', have: 1, gui: '0.4.0', need: 2 });
+    const text = t('banner.tooOld.text', { daemon: '0.3.0', gui: '0.4.0' });
     expect(text).toContain('0.3.0');
     expect(text).toContain('0.4.0');
   });
   it('uses no dashes as separators', () => {
     for (const [k, v] of [...Object.entries(en), ...Object.entries(de)]) {
-      if (k !== 'common.none') expect(v, k).not.toMatch(/ [–—] /);
+      expect(v, k).not.toMatch(/ [–—] /);
     }
   });
 });
@@ -116,6 +116,12 @@ describe('formatters', () => {
     expect(formatDuration(300)).toBe('5 min');
     expect(formatDuration(7200)).toBe('2 hr');
     expect(formatDuration(172800)).toBe('2 days');
+  });
+  it('formats a day with the time, of another year with the year', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T10:00:00') });
+    expect(formatDay('2027-01-01T14:32:00')).toMatch(/^Jan 1, 2:32\sPM$/);
+    expect(formatDay('2026-12-20T14:32:00')).toBe('Dec 20, 2026');
+    vi.useRealTimers();
   });
   it('formats percent from 0..100', () => {
     expect(formatPercent(42.42)).toBe('42.4%');

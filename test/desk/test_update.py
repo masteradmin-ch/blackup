@@ -113,7 +113,7 @@ def test_01_a_new_version_is_offered_once(cluster, dev):
     assert _installed(d) == (OLD, "blackup " + OLD)
     gui.open_window(d)
     gui.nav(d, "Settings")
-    gui.wait_text(d, r"Not checked yet\.")
+    d.desk("find", "paragraph", r"Not checked yet\.", "--timeout", 30)      # "Updates" is below the fold
     gui.click(d, "Check now", role="button")
     gui.wait_text(d, f"Version {NEW} is available")
     assert not [n for n in d.notifications() if NEW in str(n)]              # the daily check is off
@@ -121,6 +121,7 @@ def test_01_a_new_version_is_offered_once(cluster, dev):
     poll.until(lambda: expect(True, [n for n in d.notifications() if NEW in str(n)], "no notification"), 30,
                "notification about the new version", retry_on=gui.RETRY)
     gui.nav(d, "Overview")
+    gui.wait_heading(d, r"No pools yet\.")                                  # "Settings" says the same, so be there first
     gui.wait_text(d, f"Version {NEW} is available")
     assert len([n for n in d.notifications() if NEW in str(n)]) == 1
 
@@ -130,7 +131,7 @@ def test_02_update_replaces_daemon_and_gui(cluster, dev):
     gui.click(d, "Update now", role="button")
     gui.wait_text(d, f"blackup {NEW} is installed", 120)
     assert _installed(d) == (NEW, "blackup " + NEW)
-    gui.wait_gone(d, "The blackup daemon is not running", f"blackup {NEW} is installed")
+    gui.wait_gone(d, "blackup is not running", f"blackup {NEW} is installed")
     assert d.sh(f"tail -c {len(MARK)} {BIN}/blackup-gui") == MARK.decode()
     old = _gui_pids(d)
     assert old                                                              # never restarts by itself
@@ -143,8 +144,8 @@ def test_02_update_replaces_daemon_and_gui(cluster, dev):
         ws = d.desk("windows")
         return expect(True, any(w["showing"] for w in ws), f"windows {ws}")
     poll.until(shown, 60, "window of the new GUI", retry_on=gui.RETRY)
-    gui.wait_text(d, "Overview", 30)
-    gui.wait_gone(d, "Version .+ is available", "Overview")
+    gui.wait_heading(d, r"No pools yet\.", 30)                              # the overview, connected
+    gui.wait_gone(d, "Version .+ is available", r"No pools yet\.")
 
 
 def test_03_a_broken_version_goes_back(cluster, dev):
@@ -157,5 +158,5 @@ def test_03_a_broken_version_goes_back(cluster, dev):
     gui.wait_text(d, "The update did not work", 120)
     gui.wait_text(d, rf"Version {NEW} is back and running\. Nothing is lost\.")
     assert _installed(d) == (NEW, "blackup " + NEW)
-    gui.wait_tray(d, "(?!Daemon not running).+", 30)
+    gui.wait_tray(d, "(?!Not running).+", 30)
     assert not d.sh(f"ls {BIN} | grep -F .new || true").strip()

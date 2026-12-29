@@ -1,41 +1,41 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import GuiSettings from './GuiSettings.svelte';
-import { setIpc } from '../lib/ipc';
-import { makeFakeIpc } from '../test/fakeIpc';
+import { setIpc, type GuiSettings as Saved } from '../lib/ipc';
+import { makeFakeIpc, settle } from '../test/fakeIpc';
 import { t, currentLanguage, setLanguage } from '../lib/i18n/index.svelte';
-import { connection } from '../lib/stores/connection.svelte';
-import { _resetTopicsForTests } from '../lib/stores/topics.svelte';
 import { applySettings, refreshTray } from '../lib/desktop.svelte';
+import { changeSettings, pickIcon } from '../lib/settings';
 
 // ES module exports cannot be spied on; replace the desktop glue as a whole
 vi.mock('../lib/desktop.svelte', () => ({ refreshTray: vi.fn(), applySettings: vi.fn() }));
 
 beforeEach(() => {
-  _resetTopicsForTests();
   setLanguage('en', '');
   vi.mocked(refreshTray).mockResolvedValue(undefined);
+  delete document.documentElement.dataset.theme;
 });
 
-const defaults = { blackup_path: '/home/u/.local/bin/blackup', autostart: true, notify_alarms: true, notify_conflicts: true, language: 'system' };
-const statusView = { version: 'v0.4.0', api_level: 2, device_id: 'SELF', device_name: 'x', syncthing: { running: true, pid: 1, version: 'v2.1.3', restarts: 0 }, pools: [] };
+const defaults: Saved = { blackup_path: '/home/u/.local/bin/blackup', autostart: true, notify_alarms: true, notify_conflicts: true, language: 'system', theme: 'system', device_icons: {} };
+const diskFull = { kind: 'internal', message: 'disk full', code: null };
 
-function setup(over: Record<string, (b: unknown) => unknown> = {}) {
-  const fake = makeFakeIpc({ 'GET /v1/status': () => statusView, ...over });
-  (fake.getSettings as any).mockResolvedValue({ ...defaults });
+function setup() {
+  const fake = makeFakeIpc();
   setIpc(fake);
   return fake;
 }
+const lang = () => screen.findByLabelText(t('guisettings.language'));
+const path = () => screen.findByLabelText(t('guisettings.program'));
+const save = () => fireEvent.click(screen.getByRole('button', { name: t('guisettings.save') }));
 
 describe('GuiSettings', () => {
   it('switches the language at once, saves it and refreshes the tray', async () => {
     const fake = setup();
     render(GuiSettings);
-    const sel = await screen.findByLabelText(t('guisettings.language'));
-    await fireEvent.change(sel, { target: { value: 'de' } });
+    await fireEvent.change(await lang(), { target: { value: 'de' } });
     await waitFor(() => expect(currentLanguage()).toBe('de'));
-    expect(await screen.findByText(t('guisettings.title'))).toBeTruthy(); // now the German text
-    expect(fake.setSettings).toHaveBeenCalledWith({ ...defaults, language: 'de' });
+    expect(await screen.findByText('Darstellung')).toBeTruthy(); // now the German text
+    await waitFor(() => expect(fake.setSettings).toHaveBeenCalledWith({ ...defaults, language: 'de' }));
     expect(refreshTray).toHaveBeenCalled();
   });
 
@@ -43,126 +43,142 @@ describe('GuiSettings', () => {
     const fake = setup();
     (fake.appInfo as any).mockResolvedValue({ version: '0.4.0-test', hidden: false, system_locale: 'de-CH' });
     render(GuiSettings);
-    const sel = await screen.findByLabelText(t('guisettings.language'));
-    await fireEvent.change(sel, { target: { value: 'system' } });
+    await fireEvent.change(await lang(), { target: { value: 'system' } });
     await waitFor(() => expect(currentLanguage()).toBe('de'));
-    expect(fake.setSettings).toHaveBeenCalledWith({ ...defaults, language: 'system' });
+    await waitFor(() => expect(fake.setSettings).toHaveBeenCalledWith({ ...defaults, language: 'system' }));
   });
 
-  it('saves program path, autostart and notification toggles', async () => {
+  it('switches the theme at once and keeps the icons picked meanwhile', async () => {
     const fake = setup();
     render(GuiSettings);
-    const path = await screen.findByLabelText(t('guisettings.program'));
-    await fireEvent.input(path, { target: { value: '/opt/blackup/blackup' } });
-    await fireEvent.click(screen.getByLabelText(t('guisettings.autostart')));
+    const dark = await screen.findByRole('radio', { name: 'Dark' });
+    expect(screen.getByRole('radio', { name: 'System' })).toBeChecked();
+    await pickIcon('PEER', 'server', ['PEER']);
+    await fireEvent.click(dark);
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    await waitFor(() => expect(fake.settings).toEqual({ ...defaults, theme: 'dark', device_icons: { PEER: 'server' } }));
+  });
+
+  it('goes back to the saved theme when saving it fails', async () => {
+    const fake = setup();
+    (fake.setSettings as any).mockRejectedValue(diskFull);
+    render(GuiSettings);
+    await fireEvent.click(await screen.findByRole('radio', { name: 'Dark' }));
+    expect(await screen.findByText('disk full')).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'System' })).toBeChecked();
+    expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
+  it('saves autostart and notification switches at once', async () => {
+    const fake = setup();
+    render(GuiSettings);
+    await fireEvent.click(await screen.findByLabelText(t('guisettings.autostart')));
     await fireEvent.click(screen.getByLabelText(t('guisettings.notifyConflicts')));
-    await fireEvent.click(screen.getByRole('button', { name: t('guisettings.save') }));
-    const want = { ...defaults, blackup_path: '/opt/blackup/blackup', autostart: false, notify_conflicts: false };
-    await waitFor(() => expect(fake.setSettings).toHaveBeenLastCalledWith(want));
-    expect(applySettings).toHaveBeenLastCalledWith(want);
+    const want = { ...defaults, autostart: false, notify_conflicts: false };
+    await waitFor(() => expect(fake.settings).toEqual(want));
+    await waitFor(() => expect(applySettings).toHaveBeenLastCalledWith(want));
+    await fireEvent.click(screen.getByLabelText(t('guisettings.notifyAlarms')));
+    await waitFor(() => expect(fake.settings.notify_alarms).toBe(false));
+    expect(screen.getByText(t('guisettings.saved'))).toBeTruthy();
   });
 
-  it('rejects a relative program path', async () => {
+  it('a switch that could not be saved goes back', async () => {
+    const fake = setup();
+    (fake.setSettings as any).mockRejectedValue(diskFull);
+    render(GuiSettings);
+    const box = await screen.findByLabelText(t('guisettings.autostart'));
+    await fireEvent.click(box);
+    expect(await screen.findByText('disk full')).toBeTruthy();
+    expect(box).toBeChecked();
+    expect(screen.queryByText(t('guisettings.saved'))).toBeNull();
+  });
+
+  it('two quick clicks that both cannot be saved leave the saved state', async () => {
+    const fake = setup();
+    (fake.setSettings as any).mockRejectedValue(diskFull);
+    render(GuiSettings);
+    const box = (await screen.findByLabelText(t('guisettings.autostart'))) as HTMLInputElement;
+    box.click();
+    box.click();
+    await screen.findByText('disk full');
+    await settle();
+    expect(box.checked).toBe(true);
+  });
+
+  it('a path saved elsewhere reaches the untouched field, not a half-typed one', async () => {
+    setup();
+    render(GuiSettings);
+    const field = await path();
+    await changeSettings({ blackup_path: '/opt/new' });
+    await waitFor(() => expect(field).toHaveValue('/opt/new'));
+    await fireEvent.input(field, { target: { value: '/opt/typ' } });
+    await changeSettings({ blackup_path: '/opt/other' });
+    await settle();
+    expect(field).toHaveValue('/opt/typ');
+  });
+
+  it('saves the program path', async () => {
     const fake = setup();
     render(GuiSettings);
-    await fireEvent.input(await screen.findByLabelText(t('guisettings.program')), { target: { value: 'blackup' } });
-    await fireEvent.click(screen.getByRole('button', { name: t('guisettings.save') }));
+    await fireEvent.input(await path(), { target: { value: ' /opt/blackup/blackup ' } });
+    await save();
+    const want = { ...defaults, blackup_path: '/opt/blackup/blackup' };
+    await waitFor(() => expect(fake.settings).toEqual(want));
+    await waitFor(() => expect(applySettings).toHaveBeenLastCalledWith(want));
+    expect(await path()).toHaveValue('/opt/blackup/blackup');
+    expect(screen.getByText(t('guisettings.saved'))).toBeTruthy();
+    await fireEvent.input(await path(), { target: { value: '/opt/y' } });
+    expect(screen.queryByText(t('guisettings.saved'))).toBeNull();
+  });
+
+  it('rejects a relative program path at the field', async () => {
+    const fake = setup();
+    render(GuiSettings);
+    await fireEvent.input(await path(), { target: { value: 'blackup' } });
+    await save();
     expect(await screen.findByText(t('guisettings.programAbsolute'))).toBeTruthy();
+    expect(await path()).toHaveAttribute('aria-invalid', 'true');
     expect(fake.setSettings).not.toHaveBeenCalled();
   });
 
-  it('shows the versions of GUI and daemon', async () => {
-    setup();
+  it('shows a failed save of the path at the field and keeps the text', async () => {
+    const fake = setup();
+    (fake.setSettings as any).mockRejectedValue(diskFull);
     render(GuiSettings);
-    expect(await screen.findByText('0.4.0-test')).toBeTruthy();
-    expect(await screen.findByText('v0.4.0')).toBeTruthy();
-    expect(screen.getByText('2')).toBeTruthy();
+    await fireEvent.input(await path(), { target: { value: '/opt/x' } });
+    await save();
+    expect(await screen.findByText('disk full')).toBeTruthy();
+    expect(await path()).toHaveAccessibleDescription('disk full');
+    expect(await path()).toHaveValue('/opt/x');
   });
 
-  it('shows a dash when the daemon is down', async () => {
-    setup({ 'GET /v1/status': () => { throw { kind: 'unreachable', message: 'socket not found' }; } });
-    render(GuiSettings);
-    expect(await screen.findAllByText('—')).toHaveLength(2);
-  });
-
-  it('does not save unsaved path edits when the language changes', async () => {
+  it('does not save unsaved path edits when something else changes', async () => {
     const fake = setup();
     render(GuiSettings);
-    await fireEvent.input(await screen.findByLabelText(t('guisettings.program')), { target: { value: '/opt/x' } });
-    await fireEvent.change(screen.getByLabelText(t('guisettings.language')), { target: { value: 'de' } });
-    await waitFor(() => expect(fake.setSettings).toHaveBeenCalledWith({ ...defaults, language: 'de' }));
+    await fireEvent.input(await path(), { target: { value: '/opt/x' } });
+    await fireEvent.click(screen.getByLabelText(t('guisettings.autostart')));
+    await fireEvent.change(await lang(), { target: { value: 'de' } });
+    await waitFor(() => expect(fake.settings).toEqual({ ...defaults, autostart: false, language: 'de' }));
   });
 
-  it('shows an error when the settings cannot be loaded', async () => {
+  it('offers to try again when the settings cannot be loaded', async () => {
     const fake = setup();
-    (fake.getSettings as any).mockRejectedValue({ kind: 'internal', message: 'gui.json is broken', code: null });
+    (fake.getSettings as any).mockRejectedValueOnce({ kind: 'internal', message: 'gui.json is broken', code: null });
     render(GuiSettings);
     expect(await screen.findByText('gui.json is broken')).toBeTruthy();
-  });
-
-  it('shows an error when saving fails', async () => {
-    const fake = setup();
-    (fake.setSettings as any).mockRejectedValue({ kind: 'internal', message: 'disk full', code: null });
-    render(GuiSettings);
-    await screen.findByLabelText(t('guisettings.program'));
-    await fireEvent.click(screen.getByRole('button', { name: t('guisettings.save') }));
-    expect(await screen.findByText('disk full')).toBeTruthy();
-  });
-
-  it('shows an API level of 1 for a daemon without api_level', async () => {
-    const { api_level, ...old } = statusView;
-    setup({ 'GET /v1/status': () => old });
-    render(GuiSettings);
-    expect(await screen.findByText('v0.4.0')).toBeTruthy();
-    expect(screen.getByText('1')).toBeTruthy();
-    expect(screen.queryByText('undefined')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await path()).toHaveValue(defaults.blackup_path);
+    expect(screen.queryByText('gui.json is broken')).toBeNull();
   });
 
   it('goes back to the saved language when saving the language fails', async () => {
     const fake = setup();
-    (fake.setSettings as any).mockRejectedValue({ kind: 'internal', message: 'disk full', code: null });
+    (fake.setSettings as any).mockRejectedValue(diskFull);
     render(GuiSettings);
-    await fireEvent.change(await screen.findByLabelText(t('guisettings.language')), { target: { value: 'de' } });
+    await fireEvent.change(await lang(), { target: { value: 'de' } });
     expect(await screen.findByText('disk full')).toBeTruthy();
+    await settle();
     expect(currentLanguage()).toBe('en');
-    expect((screen.getByLabelText(t('guisettings.language')) as HTMLSelectElement).value).toBe('system');
-  });
-
-  it('the daily check shows what the daemon has when a change fails', async () => {
-    setIpc(makeFakeIpc({
-      'GET /v1/update': () => ({ enabled: true, current: 'v1.0.0', latest: '', available: false }),
-      'POST /v1/update/settings': () => { throw { kind: 'internal', message: 'disk full' }; },
-    }));
-    connection.state = 'up';
-    connection.apiLevel = 4;
-    render(GuiSettings);
-    const daily = (await screen.findByLabelText(t('update.daily'))) as HTMLInputElement;
-    await fireEvent.click(daily);
-    await screen.findByText('disk full');
-    await waitFor(() => expect(daily.checked).toBe(true));
-  });
-
-  it('checks for updates and switches the daily check', async () => {
-    let view = { enabled: true, current: 'v1.0.0', latest: '', available: false } as Record<string, unknown>;
-    connection.state = 'up';
-    connection.apiLevel = 4;
-    const fake = setup({
-      'GET /v1/update': () => view,
-      'POST /v1/update/check': () => (view = { ...view, latest: 'v2.0.0', available: true, checked_at: '2026-12-28T10:00:00Z' }),
-      'POST /v1/update/settings': (b) => (view = { ...view, enabled: (b as { enabled: boolean }).enabled }),
-    });
-    render(GuiSettings);
-    expect(await screen.findByText(t('update.neverChecked'))).toBeTruthy();
-    await fireEvent.click(screen.getByTestId('update-check'));
-    expect(await screen.findByTestId('update-available')).toHaveTextContent('Version v2.0.0 is available');
-    const daily = screen.getByLabelText(t('update.daily')) as HTMLInputElement;
-    expect(daily.checked).toBe(true);
-    await fireEvent.click(daily);
-    await waitFor(() => expect(view.enabled).toBe(false));
-    fake.fail('POST', '/v1/update/check', { kind: 'internal', message: 'offline', code: null });
-    await waitFor(() => expect(screen.getByTestId('update-check')).not.toBeDisabled());
-    await fireEvent.click(screen.getByTestId('update-check'));
-    expect(await screen.findByText(/offline/)).toBeTruthy();
-    expect(screen.getByTestId('update-available')).toBeTruthy(); // the last result stays
+    expect((await lang() as HTMLSelectElement).value).toBe('system');
   });
 });

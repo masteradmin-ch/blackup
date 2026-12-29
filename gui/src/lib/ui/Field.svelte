@@ -9,6 +9,7 @@
     hint = '',
     multiline = false,
     readonly = false,
+    disabled = false,
     mono = false,
     type = 'text',
     placeholder,
@@ -24,6 +25,7 @@
     hint?: string;
     multiline?: boolean;
     readonly?: boolean;
+    disabled?: boolean;
     mono?: boolean;
     testid?: string;
     children?: Snippet;
@@ -36,9 +38,9 @@
   <label for={id}>{label}</label>
   <div class="field-row">
     {#if multiline}
-      <textarea {id} {placeholder} class:mono bind:value {readonly} rows="3" aria-invalid={!!error} aria-describedby={describedBy} data-testid={testid}></textarea>
+      <textarea {id} {placeholder} class:mono bind:value {readonly} {disabled}rows="3" aria-invalid={!!error} aria-describedby={describedBy} data-testid={testid}></textarea>
     {:else}
-      <input {id} {type} {placeholder} class:mono bind:value {readonly} aria-invalid={!!error} aria-describedby={describedBy} data-testid={testid} />
+      <input {id} {type} {placeholder} class:mono bind:value {readonly} {disabled}aria-invalid={!!error} aria-describedby={describedBy} data-testid={testid} />
     {/if}
     {@render children?.()}
   </div>

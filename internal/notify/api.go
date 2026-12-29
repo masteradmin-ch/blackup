@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -174,10 +175,19 @@ func (s *Service) askHub(ctx context.Context, req model.RemoteRequest, out any) 
 	return true, nil
 }
 
-// onHub marks the hub's alarms as such (F16).
+// hubAlarmID is what an alarm ID of a hub may look like. It is wider than
+// what this version generates: another version may do it differently.
+var hubAlarmID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// onHub marks the hub's alarms as such (F16). Alarms without a usable ID, or
+// listed twice, are left out: the ID is what one acknowledges by.
 func onHub(as []model.AlarmView) []model.AlarmView {
-	out := []model.AlarmView{}
+	out, seen := []model.AlarmView{}, map[string]bool{}
 	for _, a := range as {
+		if !hubAlarmID.MatchString(a.ID) || seen[a.ID] {
+			continue
+		}
+		seen[a.ID] = true
 		a.OnHub = true
 		out = append(out, a)
 	}

@@ -43,14 +43,14 @@ Where a systemd user session runs, the script writes the unit, enables it
 on the first install (an update leaves a unit you disabled disabled) and
 restarts the daemon (if that fails, it points to
 `journalctl --user -u blackup`). Without one (for example in a container) it
-prints a command that restarts the daemon by hand; "Start daemon" in the GUI
+prints a command that restarts the daemon by hand; "Start blackup" in the GUI
 does the same.
 
 **Updating** means running the script again. It replaces every file
 atomically (a running daemon keeps the old binary until it restarts),
 rewrites the unit and restarts the daemon. Devices may run different versions
-for a while. A GUI that is newer than its daemon says "The daemon is too old
-for this GUI" instead of failing. The order (hub first, then the clients),
+for a while. A GUI that is newer than its daemon says "blackup is older than
+this window" instead of failing. The order (hub first, then the clients),
 running without systemd and uninstalling are described in
 [operation.md](operation.md).
 
@@ -60,17 +60,19 @@ folder on every start, which takes a few seconds.
 
 ## Tray
 
-The tray icon has four states:
+The tray icon is the b of the logo; the colour of its cursor shows the state:
 
 | Icon | Meaning |
 |---|---|
-| green | everything in sync |
-| blue | at least one pool is transferring |
-| orange | needs attention: an unacknowledged alarm, a file changed on two devices, a folder error or a pool that did not admit this device |
-| grey | the daemon is not running |
+| green | everything is fine |
+| blue | at least one pool is transferring, or syncing starts again after a pause |
+| orange | something needs you: an unacknowledged alarm of this device or of the hub, a file changed on two devices, a folder error, a pool that did not admit this device or may have removed it, or syncing that did not start again after a pause |
+| grey | paused, blackup is not running, or its state is not known yet |
 
-The tooltip lists the problems. The menu opens the window, jumps to a pool,
-starts the daemon (when it is down) and quits the GUI. Closing the window
+The tooltip lists the problems. The menu says in its first line how things are:
+"Not running" when blackup is not running, otherwise the same words as the
+overview. It also opens the window, jumps to a pool, pauses and resumes,
+starts blackup (when it is not running) and quits the GUI. Closing the window
 only hides it.
 
 New alarms and new conflicts (per file) appear as desktop notifications, each
@@ -78,49 +80,84 @@ once. Invite codes never appear in notifications.
 
 ## Window
 
-- **Overview:** overall state, problems, all pools with their state and
-  members.
-- **Pool:** folder, members with their sync state ("Up to date", or how much
-  is missing), last seen, conflicts, "Invite a device".
-- **Create pool:** name and folder; afterwards the invite code is shown.
-- **Join pool:** paste the invite code; target folder and local name are
+On the left is the sidebar: the pages, a number next to "Messages" while there is
+something you have not acknowledged, your pools with their state, and
+"Pause" at the bottom. The cursor of
+the logo blinks while something is transferred and nothing needs you.
+
+### Overview
+
+![The overview: one thing needs you, and the board with pools and devices](screenshots/overview.png)
+
+- **The box on top** says in one sentence how things are: "Everything is fine",
+  "Transferring", "Paused until …", or how many things need you.
+- **What needs you** is listed below it, each with a button that leads to where it is
+  solved: a file with two versions, an alarm nobody has acknowledged (also one of the
+  hub), a folder with an error, a pool that did not admit this device or may have
+  removed it, with the likely reason and what to do.
+- **The board** has a row for each pool and a column for each device, this one first:
+  "Up to date", the percentage while it is receiving, "Offline" (with the number of
+  missing files, if there are any), "Paused" (this device) or "Unknown". For another
+  device that is not up to date it also says when it last was, or when it was last seen,
+  if that is known and this device is not paused. A dash means that the device is not in the pool.
+- **The icons** of the devices are guessed. Click one to choose laptop, desktop or
+  server; this device only remembers it for itself.
+
+### Pause
+
+![The overview while paused: this device is paused, the others are unknown](screenshots/paused.png)
+
+"Pause" at the bottom of the sidebar, or in the tray menu, stops syncing on this device:
+all pools, both directions, for example to save battery on the road. Choose "For 1 hour",
+"Until tomorrow morning" (6 o'clock) or "Until I resume". Your files stay usable; what
+changes meanwhile is synced afterwards. "Resume" takes the place of "Pause" and ends the
+pause early.
+
+- **While paused** this device hears nobody: it is "Paused" on the board, the others are
+  "Unknown". What needs you stays listed. Right after pausing the overview may still say
+  "Transfers are still being stopped."
+- **What needs the other devices is refused**, for example creating or joining a pool,
+  inviting, or choosing a version of a file with a conflict. The window says "Syncing is
+  paused" and offers "Resume" next to it. Looking around, restoring and most settings
+  still work.
+- **Backups of this device wait** until you resume; those on the hub go on.
+- **After resuming** it says "Starting again" for a moment. If syncing does not come back,
+  the overview says "Syncing did not start again after the pause" with the reason, and
+  "Try again". blackup also keeps trying by itself.
+- **Forgotten?** After 24 hours an alarm reminds you.
+
+The button is there from blackup 0.7 on this device. The complete list of what is refused and what
+goes on, and the command line: [operation.md, section 6](operation.md#6-pausing).
+
+### Add pool
+
+- **Create a new pool:** name and folder; afterwards the invite code is shown.
+- **Join with a code:** paste the invite code; target folder and local name are
   optional.
-- **Invite:** shows the code. "Copy code" puts it on the clipboard and clears
-  the clipboard again after 60 seconds if it still holds the code.
 
-### Pool settings
+A name must not look like a pool ID (exactly 16 characters, only the letters a to z and
+the digits 2 to 7); the window then says so and you choose another one. If the pool you
+join has such a name, enter a local name. A pool that already has one keeps it, see
+[README](../README.md#commands).
 
-Reached from the pool page ("Settings").
+### Pool
 
-- **Ignored files and folders:** one Syncthing ignore pattern per line (for
-  example `node_modules` or `*.tmp`). Ignored files are neither sent nor
-  received.
-- **Keep local versions:** how many days replaced and deleted files stay in
-  the local version store.
-- **New members:** open or close the pool. A closed pool rejects new devices
-  even with a valid invite code.
-- **Members:** remove another member (its files stay on that device).
-- **Leave pool:** this device stops syncing the pool; the folder and its
-  files stay here and nothing is deleted on other devices.
+![The page of a pool with its tabs and devices](screenshots/pool.png)
 
-### Activity
+The page of a pool shows its folder and state, and has five tabs. "Devices" is the first:
+each device with its state ("Up to date", or how much is missing) and, if it is offline,
+when it was last seen. "Never seen" only appears when that is certain. The other tabs are described below.
 
-Reached from the pool page ("Activity"), with four tabs.
-
-- **Changes:** the history of the pool, filterable by path prefix and device.
-- **Waiting:** what a member still needs (items and bytes), per member.
-- **Statistics:** changes per day for the last 7 days, split into local
-  changes and changes from others.
-- **Pool events:** the pool's event log, including events that had no effect
-  and why.
+**Invite a device** (once this device is in the pool) shows the code. "Copy code" puts it on the clipboard and clears
+the clipboard again after 60 seconds if it still holds the code.
 
 ### Conflicts
 
-The pool page has one entry per file that was changed on two devices at the
-same time. It shows the version that is **in use now** (with the device it comes
-from, as long as that is certain) and the **other version**, each with its date
-and size. A file can have several other versions, for example after three devices
-changed it. Choosing a version needs blackup 0.5 or newer on this device.
+The tab "Conflicts" has one entry per file that was changed on two devices at the
+same time, and shows how many there are. An entry has the version that is **in use now**
+(with the device it comes from, as long as that is certain) and the **other version**,
+each with its date and size. A file can have several other versions, for example after
+three devices changed it. Choosing a version needs blackup 0.5 or newer on this device.
 
 - **Keep the one in use:** the file stays as it is, the other versions are put
   away.
@@ -145,16 +182,27 @@ changed it. Choosing a version needs blackup 0.5 or newer on this device.
   not be done stays in the list with the reason (for example, changed since it was
   listed).
 - **What you do not use is kept** in the pool's `.stversions` folder, as long as the
-  pool keeps versions (default 7 days). "Versions and restore" below lists it with
+  pool keeps versions (default 7 days). The tab "Earlier versions" lists it with
   the file; another version put away there is marked "other version …" and comes
   back next to the file.
 - **Not listed:** versions of Syncthing's own files (such as
   `.stignore.sync-conflict-…`) and files Syncthing is still downloading.
 
-### Versions and restore
+### Activity
 
-Lists earlier versions of a file or folder (an empty path means the whole
-pool), from this device and from the hub. When the hub is asked this can take
+The tab "Activity" has four parts.
+
+- **Changes:** the history of the pool, filterable by path prefix and device.
+- **Waiting:** what a device still needs (items and bytes), per device.
+- **Statistics:** changes per day for the last 7 days, split into local
+  changes and changes from others.
+- **Pool events:** the pool's event log, including events that had no effect
+  and why.
+
+### Earlier versions
+
+The tab "Earlier versions" lists the versions of a file or folder (an empty path means the
+whole pool), from this device and from the hub. When the hub is asked this can take
 a while. "Restore" writes a version into a new folder (nothing is
 overwritten) or, after a confirmation, in place. In place, blackup first keeps
 the current state as an earlier version "on this device" (a `local:` version in
@@ -162,47 +210,79 @@ the pool's `.stversions` folder, kept as long as the pool keeps local
 versions), so it can be restored again. The result shows the restored files,
 folders and size, and what was skipped.
 
-### Traffic
+### Pool settings
 
-Bytes received and sent per device: today, the last 7 days and in total.
+The tab "Settings" has:
 
-### Backup
+- **Ignored files:** one Syncthing ignore pattern per line (for
+  example `node_modules` or `*.tmp`). Ignored files are neither sent nor
+  received. If the list was changed elsewhere while you were typing, saving
+  first shows you the new list and changes nothing: take it over with "Use this
+  list", or save again to replace it with your text.
+- **Earlier versions on this device:** how many days replaced and deleted files
+  can be brought back from this device.
+- **New devices:** open or close the pool. A closed pool rejects new devices
+  even with a valid invite code.
+- **Remove a device:** remove another device (its files stay on that device).
+- **Leave pool:** this device stops syncing the pool; the folder and its
+  files stay here and nothing is deleted on other devices.
 
-- **Backups made by this device:** state, last backup and number of archives.
-  These are changed on the device with `blackup backup`.
-- **Backups on the hub:** the same for the hub's Borg backups. The hub's
-  settings can be changed here within the limits the hub allows: wait after
-  the last change, longest interval, how many daily, weekly and monthly
+### Hub & backup
+
+![Hub & backup: the backups of the pools and the access to the hub](screenshots/hub-backup.png)
+
+- **Backups of your pools:** the hub's Borg backups, with state, last backup, number of
+  archives and size. "Backup settings" changes them within the limits the hub allows:
+  wait after the last change, longest interval, how many daily, weekly and monthly
   backups to keep, and the shrink guard. Each field shows the allowed
   minimum or maximum, and values outside it are refused before anything is
   sent. Limits themselves can only be changed on the hub
-  (`blackup backup remote-settings allow`). Without hub access the view
-  points to the Device view.
-
-### Notifications
-
-- **Active alarms:** acknowledge one alarm or all of them. Alarms of the hub
-  are listed too, marked "hub".
-- **History:** resolved and acknowledged alarms.
-- **Channels:** ntfy, e-mail and the Kuma push monitor, each with its
-  settings and a "Send test" button, plus the general settings (when an
-  alarm is raised, the disk warning threshold, the reminder interval).
-  Secrets live in files on disk. Fields that hold a secret stay empty and
-  keep their value when left empty.
-
-### Device
-
-- **Device name:** renames this device in all pools. While a pool's control
-  folder is not synced yet the daemon refuses, and the window shows its text.
-- **Fixed addresses:** one per line, for a device that others cannot find
-  themselves (for example a server with a fixed IP). The window shows per
-  pool whether the addresses are announced yet.
-- **Hub access:** enter the SSH target of the hub and press "Set up". The
+  (`blackup backup remote-settings allow`).
+- **"The hub cannot be reached"** does not mean that a backup failed: the hub makes them
+  on its own. The list then shows what the hub said last.
+- **This device's own backups:** the same for backups made by this device, if there are
+  any. These are changed on the device with `blackup backup`.
+- **Access to the hub:** enter the SSH target of the hub and press "Set up". The
   window then shows the restore key and the line for the hub's
   `authorized_keys`, each with a copy button. Add the line on the hub with
-  `scripts/hub/allow-restore.sh` (docs/hub.md section 8.2). "Remove hub
+  `scripts/hub/allow-restore.sh` ([hub.md](hub.md) section 8.2). Once the hub answers,
+  both are folded away; "Show the key for the hub" brings them back. The version of the
+  hub is shown here too, and how to update an older hub. "Remove hub
   access" asks for confirmation and only stops this device from asking the
   hub.
+
+### Messages
+
+- **Now:** what needs you and has not gone away yet, of this device and of the hub.
+  A button leads to where the cause is solved: "Go to Hub & backup", "Go to the pool" or
+  "Go to the overview"; there is none if that is not possible in this window, for example
+  for a full disk.
+  Acknowledge one message or all of them: it stays until its cause is gone, but no longer
+  counts or reminds you. Hints ("not seen for a long time") are listed on their own.
+- **Earlier:** what has been resolved.
+- **Where messages go:** e-mail, phone (ntfy) and monitor (Uptime Kuma), each with a
+  switch that takes effect at once, "Change" for its settings and a "Send test" button,
+  and below them when something is reported (when backup failures become an
+  alarm, the disk warning threshold, the reminder interval).
+  Secrets live in files on disk: enter the path of the file. A field left empty keeps
+  its value.
+
+### Settings
+
+- **This device:** the device name, which renames this device in all pools (while a
+  pool's control folder is not synced yet blackup refuses, and the window shows its
+  text), and fixed addresses, one per line, for a device that others cannot find
+  themselves (for example a server with a fixed IP). The window shows per
+  pool whether the addresses are announced yet.
+- **Appearance:** language ("System language" or one of the included languages) and theme
+  (like the system, light or dark). Both apply at once; the language also changes the
+  tray menu.
+- **Start and notifications:** "Start when you log in, without opening the window", and
+  desktop notifications for new alarms and new conflicts. Each switch is saved at once.
+- **Updates:** see below. The versions of the window and of blackup and the API level are
+  listed here too (the last two as a dash while blackup is not running).
+- **Traffic:** bytes received and sent per device: today, the last 7 days and in total.
+- **Advanced:** absolute path of the `blackup` program the GUI starts and talks to.
 
 ### Updates
 
@@ -215,33 +295,24 @@ the new GUI; it never restarts by itself.
 
 "Settings" has **Check now** and the switch for the daily check. It asks GitHub for the
 latest release and sends nothing about the device. An installation that is maintained
-another way (the hub) shows how instead of the button. A device with
-hub access also shows the hub's version under "This device", and how to update an
-older hub. Details and the command line: [operation.md](operation.md) §2.1. Needs blackup 0.6 on this device.
+another way (the hub) shows how instead of the button. Details and the command line:
+[operation.md](operation.md) §2.1. Needs blackup 0.6 on this device.
 
-### GUI settings and language
+### When blackup is not running
 
-- **Language:** "System language" or one of the included languages. The
-  change applies at once, is saved to `gui.json` and also changes the tray
-  menu.
-- **blackup program:** absolute path of the `blackup` binary the GUI starts
-  and talks to.
-- **Autostart and notifications:** start with the desktop (tray only), and
-  desktop notifications for new alarms and new conflicts. They take
-  effect when saved.
-- **Versions:** the GUI, the daemon and the API level (a dash while the
-  daemon is not running).
+The overview then says "blackup is not running" with the reason and offers "Start
+blackup"; the other pages show a banner with the same button. The board keeps the pools,
+but their state is "Unknown".
 
-When the daemon is not running, a banner offers "Start daemon": with a
-systemd user unit the GUI runs `systemctl --user start blackup`, otherwise it
+With a systemd user unit the GUI runs `systemctl --user start blackup`, otherwise it
 starts `blackup daemon` in the background (log in
 `~/.local/state/blackup/daemon.log`). Where a systemd user manager runs, that
 daemon gets a scope of its own (`systemd-run --user --scope`), so it keeps
 running when the GUI quits or the desktop stops the GUI's own service;
 without systemd (the container) it is a detached process in its own session.
-The program path can be changed in the banner.
+The program path can be changed right there.
 
-## Start with the desktop
+## Start when you log in
 
 On its first start the GUI creates `~/.config/autostart/blackup-gui.desktop`,
 which starts it at login with only the tray icon (`--hidden`).
@@ -256,7 +327,7 @@ the CLI.
 
 | File | Content |
 |---|---|
-| `~/.config/blackup/gui.json` | GUI settings (program path, autostart, notifications, language) |
+| `~/.config/blackup/gui.json` | GUI settings (program path, autostart, notifications, language, theme, device icons) |
 | `~/.local/state/blackup/gui-state.json` | which alarms and conflicts were already notified |
 
 With `BLACKUP_HOME` set (test instances) both files and the autostart entry
@@ -273,7 +344,7 @@ AppImage from CI, variables, scenarios, results and limits.
 
 - **No tray icon on GNOME:** GNOME needs the "AppIndicator and KStatusNotifierItem
   Support" extension. KDE Plasma and XFCE show it out of the box.
-- **"The daemon is too old":** update the daemon with `scripts/install.sh`
+- **"blackup is older than this window":** update blackup with `scripts/install.sh`
   on that device.
 - **AppImage does not start:** run it from a terminal to see the error; in
   containers try `APPIMAGE_EXTRACT_AND_RUN=1 ~/.local/bin/blackup-gui`.

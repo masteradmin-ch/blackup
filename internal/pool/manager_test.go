@@ -135,6 +135,28 @@ func TestCreateRejectsBadNames(t *testing.T) {
 	}
 }
 
+// A name that is a valid pool ID could later be taken for another pool.
+func TestNewPoolNamesMustNotLookLikeAPoolID(t *testing.T) {
+	e := newEnv(t, testDevice(1))
+	ctx := context.Background()
+	const idLike = "abcdefgh23456777"
+	_, err := e.m.CreatePool(ctx, idLike, filepath.Join(e.home, "x"))
+	if model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "invalid name") || !strings.Contains(err.Error(), "pool ID") {
+		t.Errorf("create: %v", err)
+	}
+	_, code := newCode(t, testDevice(2))
+	_, err = e.m.JoinPool(ctx, code, filepath.Join(e.home, "x"), idLike)
+	if model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "pool ID") || !strings.Contains(err.Error(), "--name") {
+		t.Errorf("join: %v", err)
+	}
+	if len(e.store.Pools()) != 0 {
+		t.Fatalf("pools = %+v", e.store.Pools())
+	}
+	if _, err := e.m.CreatePool(ctx, "abcdefgh2345677", filepath.Join(e.home, "x")); err != nil {
+		t.Errorf("a name of 15 characters: %v", err)
+	}
+}
+
 func TestCreateRejectsDuplicateNameAndNestedPath(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()

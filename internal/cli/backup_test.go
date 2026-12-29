@@ -306,6 +306,28 @@ func TestBackupStatusViaHub(t *testing.T) {
 	}
 }
 
+// As in store.Resolve: a pool named like the ID of another one must not take
+// its place, nor be shown beside it.
+func TestBackupViaHubExactIDFirst(t *testing.T) {
+	view := func() model.HubBackupView {
+		v := hubView()
+		v.Pools = append(v.Pools, model.HubBackupPool{PoolID: "qqqq2345qqqq2345", Pool: "abcd2345abcd2345", Settings: model.BackupSettingsView{Pool: "impostor"}},
+			model.HubBackupPool{PoolID: "note2345note2345", Pool: "other", Settings: model.BackupSettingsView{Pool: "other"}})
+		return v
+	}
+	for ref, want := range map[string]string{"abcd2345abcd2345": "abcd2345abcd2345", "notes": "zzzz2345zzzz2345", "note": "note2345note2345", "abcd": "abcd2345abcd2345"} {
+		code, out, _ := run(t, &fake{hubBackup: view()}, "backup", "status", "--via-hub", ref, "--json")
+		var v model.HubBackupView
+		if code != 0 || json.Unmarshal([]byte(out), &v) != nil || len(v.Pools) != 1 || v.Pools[0].PoolID != want {
+			t.Errorf("%s: %d %+v", ref, code, v.Pools)
+		}
+	}
+	_, out, _ := run(t, &fake{hubBackup: view()}, "backup", "set", "abcd2345abcd2345", "--via-hub", "--keep-daily", "14")
+	if !strings.Contains(out, "Pool projects:") || strings.Contains(out, "impostor") {
+		t.Errorf("set: %s", out)
+	}
+}
+
 func TestBackupSetViaHub(t *testing.T) {
 	f := &fake{hubBackup: hubView()}
 	code, out, _ := run(t, f, "backup", "set", "projects", "--via-hub", "--keep-daily", "14", "--quiet", "5m")
