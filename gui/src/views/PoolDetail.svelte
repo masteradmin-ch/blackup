@@ -76,6 +76,9 @@
   const uid = $props.id();
   const panel = `${uid}-panel`;
   const files = $derived(conflicts.value ? groupByFile(conflicts.value.items).length : 0);
+  // the conflicts are not asked for again after a change of the settings, so their number of days can be old
+  const keptFor = $derived(listed?.keep_versions_s ?? detail.value?.keep_versions_s);
+  const conflictsView = $derived(conflicts.value && { ...conflicts.value, ...(keptFor !== undefined && { keep_versions_s: keptFor }) });
   const to = (sub = '') => href(`/pool/${encodeURIComponent(ref)}${sub}`);
   const tabs = $derived([
     { id: 'devices', label: t('pooldetail.devices'), href: to(), testid: 'pool-devices' },
@@ -139,7 +142,7 @@
         <!-- after a failure the list stays, with what is selected in it, but it cannot say that there is nothing -->
         {#if conflicts.value}
           {@const failed = !!(conflicts.error || detail.value?.conflicts_error)}
-          <ConflictList {ref} view={conflicts.value} apiLevel={connection.apiLevel} versionsHref={to('/versions')}
+          <ConflictList {ref} view={conflictsView} apiLevel={connection.apiLevel} versionsHref={to('/versions')}
                         current={connection.state === 'up' && !failed} />
           {#if files === 0 && !failed && connection.state !== 'up'}<p class="muted">{t('board.unknown')}</p>{/if}
         {/if}

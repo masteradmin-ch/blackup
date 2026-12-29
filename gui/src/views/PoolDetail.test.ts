@@ -392,6 +392,58 @@ describe('PoolDetail', () => {
     expect(screen.getByRole('tabpanel')).toHaveTextContent('Loading…');
   });
 
+  describe('how long earlier versions are kept, on the conflicts tab', () => {
+    const DAY = 86400;
+    const view = { ...twoFiles, keep_versions_s: 7 * DAY };
+    const kept = () => screen.getByTestId('conflicts-retention').textContent;
+    async function open(level: number, list: Detail) {
+      connection.apiLevel = level;
+      fake.on('GET', '/v1/pools', [list]);
+      fake.on('GET', '/v1/pools/p1', detail());
+      fake.on('GET', '/v1/pools/p1/conflicts', view);
+      const page = render(PoolDetail, { props: { ref: 'p1', tab: 'settings' } });
+      await settle();
+      return page;
+    }
+    async function save(days: string) {
+      const group = within(screen.getByRole('region', { name: 'Earlier versions on this device' }));
+      await fireEvent.input(group.getByRole('spinbutton'), { target: { value: days } });
+      await fireEvent.click(group.getByRole('button', { name: 'Save' }));
+      await settle();
+    }
+
+    it('is the new number after a save', async () => {
+      const { rerender } = await open(5, detail());
+      fake.on('POST', '/v1/pools/p1/settings', { keep_versions_s: 3 * DAY });
+      fake.on('GET', '/v1/pools', [detail({ keep_versions_s: 3 * DAY })]);
+      await save('3');
+      await rerender({ tab: 'conflicts' });
+      expect(kept()).toContain('for 3 days.');
+      expect(fake.count('GET', '/v1/pools/p1')).toBe(1);
+    });
+
+    it('follows a change from elsewhere', async () => {
+      const { rerender } = await open(5, detail());
+      await rerender({ tab: 'conflicts' });
+      expect(kept()).toContain('for 7 days.');
+      fake.on('GET', '/v1/pools', [detail({ keep_versions_s: 0 })]);
+      await reloadTopics(['pools']);
+      await settle();
+      expect(kept()).toContain('is kept in .stversions.');
+      expect(fake.count('GET', '/v1/pools/p1')).toBe(1);
+    });
+
+    it('is the new number after a save with an older daemon, which lists it only in the details', async () => {
+      const { keep_versions_s: _, member_list: __, ...bare } = detail();
+      const { rerender } = await open(4, bare as Detail);
+      fake.on('POST', '/v1/pools/p1/settings', { keep_versions_s: 3 * DAY });
+      fake.on('GET', '/v1/pools/p1', detail({ keep_versions_s: 3 * DAY }));
+      await save('3');
+      await rerender({ tab: 'conflicts' });
+      expect(kept()).toContain('for 3 days.');
+    });
+  });
+
   describe('from API level 5 on, the details are asked for only when needed', () => {
     const shown = () => fake.count('GET', '/v1/pools/p1');
     async function open(tab: 'devices' | 'conflicts' | 'settings' = 'devices') {
