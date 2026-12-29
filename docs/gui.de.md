@@ -13,7 +13,7 @@ und der Daemon prüft jede Eingabe.
 Auf jedem Gerät, nacheinander:
 
     scripts/install.sh                 # latest release, daemon + GUI
-    scripts/install.sh --version v0.6.0
+    scripts/install.sh --version v0.7.0
 
 | Option | Wirkung |
 |---|---|

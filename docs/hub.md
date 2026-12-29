@@ -27,7 +27,7 @@ including the hub, is in [`operation.md`](operation.md).
 machine in a checkout of this repository and reach the hub over SSH.
 `setup.sh` builds blackup from that checkout (`make build`, so Go must be
 installed), so check out the release tag you want to run first, e.g.
-`git checkout v0.6.0`. The `blackup` commands run where each step says: on a
+`git checkout v0.7.0`. The `blackup` commands run where each step says: on a
 client, or on the hub itself after `ssh <hub>`.
 
 ## 1. What the hub is
