@@ -365,6 +365,7 @@ func TestTryRun(t *testing.T) {
 	if err := tryRun(context.Background(), bin, "v2.0.0"); err == nil || !strings.Contains(err.Error(), "not v2.0.0") {
 		t.Fatal(err)
 	}
+	bin = filepath.Join(t.TempDir(), "blackup") // a program that just ran may still be busy
 	put(t, bin, "\x7fELF not for this machine", 0o755)
 	if err := tryRun(context.Background(), bin, "v1.0.0"); err == nil || !strings.Contains(err.Error(), "does not run here") {
 		t.Fatal(err)
