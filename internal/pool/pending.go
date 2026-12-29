@@ -23,6 +23,9 @@ var maxPendingPages = 10000
 // pool), or that Syncthing cannot report on or has paused, is refused. The
 // REST calls run without holding m.mu: the lists can be long.
 func (m *Manager) Pending(ctx context.Context, ref, device string, limit int) (model.PendingView, error) {
+	if err := m.ready(); err != nil {
+		return model.PendingView{}, err
+	}
 	m.mu.Lock()
 	p, _, st, err := m.memberPool(ref)
 	if err == nil {
@@ -43,6 +46,9 @@ func (m *Manager) Pending(ctx context.Context, ref, device string, limit int) (m
 		dev = ""
 	}
 	unavailable := func(err error) error {
+		if syncthing.IsNotReady(err) {
+			return err
+		}
 		return model.Errorf(model.KindConflict, "pool %q is not syncing right now, so what is missing cannot be listed: %v", p.Name, err)
 	}
 	folder := DataFolderID(p.ID)

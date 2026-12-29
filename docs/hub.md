@@ -281,6 +281,21 @@ admin), check the provider firewall. Without a reachable port the hub works
 via relays anyway, only slower. General troubleshooting for the daemon and
 for syncing is in [`operation.md`](operation.md).
 
+### Pausing the hub
+
+The hub can be paused like any device, but only on its own command line
+(`ssh <hub>`, then `blackup pause [--for 1h]` and `blackup resume`); no client
+can do it. What that means in general:
+[`operation.md`, section 6](operation.md#6-pausing). For a hub:
+
+- the clients see it as offline, and nothing is passed on through it;
+- **no backups** are made until it resumes;
+- versions, restores and alarms through the hub keep working;
+- after 24 hours the alarm goes to the hub's channels, and clients that ask
+  this hub show it too. Only resuming on the hub ends it;
+- the same goes for the alarm when Syncthing is not back 10 minutes after a
+  pause.
+
 ## 7. Teardown
 
 ```bash

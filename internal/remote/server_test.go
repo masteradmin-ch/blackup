@@ -430,3 +430,34 @@ func TestServerWhoSanitizesTheName(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+// pausedHub has the hub's own pause alarm and another key of that kind.
+type pausedHub struct{ *hub }
+
+func (p pausedHub) NotifyStatus(context.Context) (model.NotifyStatusView, error) {
+	return model.NotifyStatusView{Alarms: []model.AlarmView{
+		{ID: "aaaa0010", Key: "pause:device", Title: "Syncing on vps has been paused for over 24 hours", Text: "Resume it in blackup or with 'blackup resume'."},
+		{ID: "aaaa0011", Key: "pause:other", Title: "not listed"},
+		{ID: "aaaa0012", Key: "pause:syncthing", Title: "Syncing on vps has not started again after a pause", Text: "See 'blackup status'."},
+	}}, nil
+}
+
+// A paused hub concerns every client, who must not read "resume" as its own.
+func TestServerShowsThePausedHub(t *testing.T) {
+	s := newServer(&hub{})
+	s.Notify, s.HubKeys = pausedHub{&hub{}}, append(s.HubKeys, "pause:device", "pause:syncthing")
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), lap, model.RemoteRequest{Op: "alarms"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var st model.NotifyStatusView
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || len(st.Alarms) != 2 {
+		t.Fatalf("%s %v", out.String(), err)
+	}
+	if a := st.Alarms[1]; a.ID != "aaaa0012" || a.Title != "Syncing on vps has not started again after a pause" || !strings.Contains(a.Text, "on the hub") {
+		t.Fatalf("%+v", a)
+	}
+	if a := st.Alarms[0]; a.ID != "aaaa0010" || a.Title != "Syncing on vps has been paused for over 24 hours" || a.Text != "Resume it on the hub with 'blackup resume'." {
+		t.Fatalf("%+v", a)
+	}
+}

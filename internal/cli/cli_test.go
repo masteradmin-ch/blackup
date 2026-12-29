@@ -42,6 +42,10 @@ type fake struct {
 	hubAlarm        bool   // NotifyStatus/NotifyHistory list an alarm of the hub
 	hubError        string // NotifyStatus' HubError
 	note            string // NotifyHistory adds this note
+	// pause
+	pause       model.PauseView  // Status' and Pause's answer
+	pauseUntil  *time.Time       // the last Pause request
+	pauseAnswer *model.PauseView // of Pause and Resume; nil: done
 	// remote settings
 	remoteSettings     model.RemoteSettingsView // RemoteSettingsStatus' answer
 	lastRemoteSettings model.RemoteSettingsRequest
@@ -66,9 +70,22 @@ func (f *fake) Status(context.Context) (model.StatusView, error) {
 		pools = []model.PoolSummary{{Name: "projects", Status: "member", State: "idle", Members: 3, Online: 2, Completion: 99.7,
 			MembersSynced: 1, OtherMembers: 2, Path: "/home/u/p"}}
 	}
-	return model.StatusView{Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
+	return model.StatusView{PauseView: f.pause, APILevel: model.APILevel, Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
 		Syncthing: model.SyncthingView{Running: true, PID: 42, Version: "v2.1.3"},
 		Pools:     pools}, f.rec("Status")
+}
+func (f *fake) Pause(_ context.Context, until *time.Time) (model.PauseView, error) {
+	f.pauseUntil = until
+	if f.pauseAnswer != nil {
+		return *f.pauseAnswer, f.rec("Pause")
+	}
+	return model.PauseView{Paused: true, Until: until}, f.rec("Pause")
+}
+func (f *fake) Resume(context.Context) (model.PauseView, error) {
+	if f.pauseAnswer != nil {
+		return *f.pauseAnswer, f.rec("Resume")
+	}
+	return model.PauseView{}, f.rec("Resume")
 }
 func (f *fake) UpdateInfo(context.Context) (model.UpdateView, error) {
 	return f.update, f.rec("UpdateInfo")

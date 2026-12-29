@@ -103,6 +103,12 @@ success at the latest anyway; if the pool is not complete by then,
 `partial_sync` appears in the status ("the last archive was taken while the
 pool was still syncing"). Without changes nothing runs.
 
+While the device that backs up is [paused](operation.md#6-pausing), no new run
+starts: a running one finishes, `backup run` is refused, and `backup status`
+says "syncing is paused". `enable`, `reindex` and restores still work. Due
+backups follow after resuming, and `alarm_after` counts anew from then. Until
+Syncthing is back after the pause, `backup run` stays refused.
+
 A run is `borg create` (new archive) → `borg prune` (deletes old archives
 according to the retention rules) → at most every 7 days `borg compact`
 (frees the space of deleted archives); deadlines 6 h / 1 h / 1 h. Only one
@@ -420,6 +426,8 @@ What triggers an alarm:
 | empty or shrink guard | `backup:<pool-id>:suspicious` |
 | low space (below `disk_min_free`) on the pool or state folder | `disk:<mount point>` |
 | `backup.json`/`notify.json` unreadable, alarm log broken | `backup:config-file`, `notify:config-file`, `notify:alarm-log` |
+| syncing [paused](operation.md#6-pausing) for over 24 hours | `pause:device` |
+| Syncthing not back 10 minutes after a [pause](operation.md#64-if-syncthing-does-not-start-again) | `pause:syncthing` |
 
 The backup alarms are re-evaluated after every run and additionally every
 minute, also while a long run of another pool is in progress. The disk

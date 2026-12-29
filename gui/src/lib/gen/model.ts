@@ -54,6 +54,11 @@ export const BackupSuspicious = "SUSPICIOUS";
  */
 export const BackupDisabled = "DISABLED";
 /**
+ * BackupReasonPaused is the Reason of a backup that waits for the end of a
+ * pause of this device.
+ */
+export const BackupReasonPaused = "syncing is paused";
+/**
  * BackupInitRequest sets up the backup of this device; SSHKey is required
  * for ssh:// targets.
  */
@@ -262,6 +267,14 @@ export const CodeHubUnsupported = "hub_unsupported";
  */
 export const CodeHubUnreachable = "hub_unreachable";
 /**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodePaused = "paused"; // refused while this device is paused
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeSyncthingNotReady = "syncthing_not_ready"; // after a pause: still starting, or it does not start
+/**
  * DaemonStartingMessage is the message the API returns (kind internal, HTTP
  * 503) for any request received before the daemon has finished starting
  * (see internal/daemon.Run's startingGate). internal/cli matches on this
@@ -444,7 +457,7 @@ export interface HistoryEntry {
 /**
  * StatusView is the overall daemon status.
  */
-export interface StatusView {
+export interface StatusView extends Partial<PauseView> {
   version: string;
   api_level: number | undefined; // old daemons omit it (counts as 1)
   device_id: string;
@@ -642,6 +655,40 @@ export interface ChannelTestResult {
   channel: string;
   ok: boolean;
   error?: string;
+}
+
+//////////
+// source: pause.go
+
+/**
+ * Values of PauseView.Change.
+ */
+export const PauseStopping = "stopping"; // paused, but Syncthing has not stopped yet
+/**
+ * Values of PauseView.Change.
+ */
+export const PauseStarting = "starting"; // no longer paused, but Syncthing is not ready yet
+/**
+ * Values of PauseView.Change.
+ */
+export const PauseFailed = "failed"; // as starting, and an attempt has failed; blackup keeps trying
+/**
+ * PauseView says whether this device is paused (API level 5). Since and
+ * Until are set only while it is; without Until it lasts until resumed.
+ * Change is set while Syncthing has not followed yet, Error is why it failed.
+ */
+export interface PauseView {
+  paused: boolean;
+  paused_since?: string /* RFC 3339 */;
+  paused_until?: string /* RFC 3339 */;
+  pause_change?: string;
+  pause_error?: string;
+}
+/**
+ * PauseRequest is the body of POST /v1/pause.
+ */
+export interface PauseRequest {
+  until?: string /* RFC 3339 */;
 }
 
 //////////
@@ -976,7 +1023,7 @@ export interface RemoteView {
  * §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
  * Raise it whenever the GUI starts to rely on a new endpoint or field.
  */
-export const APILevel = 4;
+export const APILevel = 5;
 /**
  * Overall states of WatchSummary; "daemon down" exists only in the GUI.
  */
@@ -989,6 +1036,10 @@ export const OverallSyncing = "syncing";
  * Overall states of WatchSummary; "daemon down" exists only in the GUI.
  */
 export const OverallProblem = "problem";
+/**
+ * Overall states of WatchSummary; "daemon down" exists only in the GUI.
+ */
+export const OverallPaused = "paused"; // wins over the others (API level 5)
 /**
  * Topics of a WatchEvent: which group of data changed.
  */
@@ -1026,6 +1077,10 @@ export const ProblemFolderError = "folder_error";
  */
 export const ProblemRejected = "rejected";
 /**
+ * Kinds of WatchProblem.
+ */
+export const ProblemSyncthing = "syncthing"; // does not start after a pause, see PauseView.Error; no pool (API level 5)
+/**
  * WatchProblem is one reason for the overall state "problem".
  */
 export interface WatchProblem {
@@ -1041,7 +1096,7 @@ export interface WatchProblem {
 /**
  * WatchSummary is what the tray shows without asking anything else.
  */
-export interface WatchSummary {
+export interface WatchSummary extends Partial<PauseView> {
   overall: string;
   pools: number /* int */;
   syncing_pools: number /* int */;

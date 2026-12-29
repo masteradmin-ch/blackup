@@ -12,8 +12,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
 // API is the subset of the Syncthing REST API blackup uses.
@@ -73,6 +76,90 @@ type Client struct {
 	// expectID, once set via ExpectDeviceID, is checked against every
 	// response's X-Syncthing-Id header.
 	expectID atomic.Pointer[string]
+	block    block
+}
+
+// ErrSuspended is the answer to every request while Syncthing is stopped on
+// purpose, because this device is paused or only just resumed.
+var ErrSuspended = model.ErrorWithCode(model.KindConflict, model.CodeSyncthingNotReady, "Syncthing is stopping or still starting, try again shortly")
+
+// block is what Block, Unblock and Session share. The zero value is not
+// blocked.
+type block struct {
+	mu     sync.Mutex
+	err    error                   // why requests are refused; nil: they are not
+	life   context.Context         // until the next Block; nil while blocked or never used
+	end    context.CancelCauseFunc // of life
+	opened chan struct{}           // closed by Unblock; nil if nobody waits
+}
+
+// session returns the current life, or why there is none. The caller holds mu.
+func (b *block) session() (context.Context, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	if b.life == nil {
+		b.life, b.end = context.WithCancelCause(context.Background())
+	}
+	return b.life, nil
+}
+
+// Block makes every request fail with err at once, also those under way,
+// until Unblock.
+func (c *Client) Block(err error) {
+	c.block.mu.Lock()
+	defer c.block.mu.Unlock()
+	c.block.err = err
+	if c.block.life != nil {
+		c.block.end(err)
+		c.block.life, c.block.end = nil, nil
+	}
+	c.hc.CloseIdleConnections() // they lead to the process that goes away
+}
+
+// Unblock lets requests through again.
+func (c *Client) Unblock() {
+	c.block.mu.Lock()
+	defer c.block.mu.Unlock()
+	c.block.err = nil
+	if c.block.opened != nil {
+		close(c.block.opened)
+		c.block.opened = nil
+	}
+}
+
+// Session waits until requests are not blocked and returns a context that
+// ends with ctx or at the next Block. Everything asked with it goes to
+// Syncthing as started between two blocks, never to a later one.
+func (c *Client) Session(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		c.block.mu.Lock()
+		life, err := c.block.session()
+		if err != nil && c.block.opened == nil {
+			c.block.opened = make(chan struct{})
+		}
+		opened := c.block.opened
+		c.block.mu.Unlock()
+		if err == nil {
+			ctx, cancel := bound(ctx, life)
+			return ctx, cancel, nil
+		}
+		select {
+		case <-opened:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+// bound returns ctx ending with life as well.
+func bound(ctx, life context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(life, func() { cancel(context.Cause(life)) })
+	return ctx, func() { stop(); cancel(nil) }
 }
 
 // NewClient builds a Client for a Syncthing API at baseURL with a fixed key.
@@ -111,15 +198,39 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, in, 
 // doDeadline performs a request, applying timeout as the context deadline
 // only if ctx does not already carry one.
 func (c *Client) doDeadline(ctx context.Context, timeout time.Duration, method, path string, q url.Values, in, out any) error {
+	c.block.mu.Lock()
+	life, err := c.block.session()
+	c.block.mu.Unlock()
+	if err != nil {
+		return refusedErr(method, path, err)
+	}
+	ctx, end := bound(ctx, life)
+	defer end()
 	if _, ok := ctx.Deadline(); !ok && timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
 	if err := c.doRaw(ctx, method, path, q, in, out); err != nil {
+		if life.Err() != nil { // whatever it looks like: Syncthing was being stopped
+			return refusedErr(method, path, context.Cause(life))
+		}
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	return nil
+}
+
+// IsNotReady reports whether err says that Syncthing cannot be asked because
+// of a pause: ErrSuspended, or why it has not started again. That is no
+// failure of the request.
+func IsNotReady(err error) bool { return model.CodeOf(err) == model.CodeSyncthingNotReady }
+
+// refusedErr names the request, unless the reason is made for users.
+func refusedErr(method, path string, err error) error {
+	if IsNotReady(err) {
+		return err
+	}
+	return fmt.Errorf("%s %s: %w", method, path, err)
 }
 
 func (c *Client) doRaw(ctx context.Context, method, path string, q url.Values, in, out any) error {

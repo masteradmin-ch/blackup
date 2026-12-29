@@ -373,6 +373,9 @@ func backupNotes(v model.BackupStatusView) []string {
 	if v.LastWarning != "" {
 		notes = append(notes, "warning: "+v.LastWarning)
 	}
+	if v.Reason == model.BackupReasonPaused {
+		notes = append(notes, v.Reason)
+	}
 	return notes
 }
 

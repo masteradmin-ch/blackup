@@ -59,6 +59,7 @@ daemon.
 | `internal/conflict` | conflict copies: list, compare, resolve |
 | `internal/gitconf` | read and set the two Git settings synced repositories need |
 | `internal/update` | look for new releases, replace the installed files, restart the daemon or go back (§12) |
+| `internal/pause` | whether this device is paused and until when, stored in `pause.json` (§13) |
 | `internal/fsutil` | file system helpers, among them atomic writing (temp file, fsync, rename) |
 | `internal/version` | build version |
 | `internal/testnet` | tests only: controllable TCP proxy for integration tests |
@@ -688,8 +689,9 @@ trigger                      coalesce       evaluate                      distri
 Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the topics named) ─→ views, tray
 ```
 
-- **Summary** (`model.WatchSummary`): `overall` is `ok`, `syncing` or
-  `problem` (`problem` beats `syncing` beats `ok`), plus the counters
+- **Summary** (`model.WatchSummary`): `overall` is `ok`, `syncing`,
+  `problem` or `paused` (`paused` beats `problem` beats `syncing` beats `ok`,
+  §13), plus the counters
   `pools`, `syncing_pools`, `conflicts`, `alarms_unacked` and a short list
   `problems`, so the tray tooltip and the notifications need no further
   request. Only unacknowledged alarms of severity `alarm` count; hints never
@@ -722,7 +724,8 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
 `StatusView` carries `api_level` (integer). Daemons before Phase 4 do not
 send the field, which counts as level 1. Phase 4 sets level 2 (`/v1/watch`,
 remote settings, `model.APILevel`), v0.5 level 3 (resolving conflicts), v0.6
-level 4 (facts per conflicted file, Git settings, updates, hub version). The GUI knows the minimum level it needs
+level 4 (facts per conflicted file, Git settings, updates, hub version), v0.7
+level 5 (pause). The GUI knows the minimum level it needs
 and shows "The daemon is too old for this GUI" for an older daemon, instead
 of individual errors. Every later API extension the GUI relies on raises the
 level; endpoints are never silently redefined.
@@ -841,6 +844,63 @@ Accepted limits: `SHA256SUMS` comes from the same place as the files, so it
 finds damaged downloads, not a taken-over GitHub account (releases are not
 signed). The daily check shows GitHub this device's IP address; it can be
 switched off.
+
+## 13. Pause
+
+Usage: [`operation.md`](operation.md) section 6.
+
+**State.** `pause.json` in the state folder (since, until, when the last one
+ended), a file of its own because `config.json` rejects unknown keys and would
+stop an older daemon. `POST /v1/pause` (body `{"until": …}`, empty: until
+resumed) and `POST /v1/resume`; status and watch summary carry `paused`,
+`paused_since`, `paused_until`, and while Syncthing has not followed yet
+`pause_change` (`stopping`, `starting`, `failed`) with `pause_error`.
+
+**Syncthing is stopped, not told to pause.** Pausing all folders and devices
+inside a running Syncthing was measured first, with a prototype: it removed 56 %
+of the CPU time and 29 % of the wake-ups of idling. Stopping the process, as
+built, removes 98 % and 99 %: per 10 minutes 0.03 s of CPU time instead of 1.8 s,
+and 0.6 wake-ups a second instead of 59, daemon and Syncthing together, with a
+pool of 20,000 small files.
+
+**Engine** (`internal/daemon/engine.go`). One goroutine brings Syncthing to what
+the pause says now, so quick pauses and resumes cannot overlap. To stop, it
+first blocks the shared client (every request, also those under way, fails with
+the code `syncthing_not_ready`), then the supervisor ends the child; neither
+counts as a restart. To start, it resumes the supervisor, waits for the API,
+checks the device ID against the certificate and sets the options with a client
+of its own, and only then unblocks the shared one. A start fails after 90 s
+without an answer, after three exits, or on a wrong device ID (that process is
+stopped); it is tried again every 30 s. The same 30 s check compares the wall
+clock with the end, since a timer stands still while the machine sleeps.
+
+**Who copes with it.**
+
+- A daemon that starts paused takes its device ID from the certificate and
+  serves the API without Syncthing.
+- `pool.Manager.Tick` does nothing. Actions that need the others are refused
+  before they start (`paused`, or `syncthing_not_ready` while it starts). A
+  request caught in the middle is no failure.
+- What is concluded from the others' silence (join probe, leaving, removal
+  notice, empty new pool) starts over when Syncthing runs again.
+- Ignores changed meanwhile are written to `.stignore` directly, and those of all
+  pools once more before Syncthing starts, because it scans before the first
+  tick.
+- The conflict copies are not counted again (that walks every file); a daemon
+  that starts paused counts them once.
+- The event watchers end and start again with cursor 0 (the new process counts
+  from 1). A crash or kill around a pause is a history gap, a planned stop is
+  not.
+- The backup scheduler starts no run; the notify service raises `pause:device`
+  after 24 h, `pause:syncthing` when Syncthing is not back 10 minutes after the
+  pause, and leaves "not seen" hints alone until 10 minutes after Syncthing runs
+  again. Both alarms stay until Syncthing runs, and carry no reason, since they
+  leave the device. A hub passes them to clients with texts of its own.
+- A pause that began in the future (wrong clock) is moved to now and keeps its
+  length.
+
+Older versions ignore `pause.json` and sync; see
+[`operation.md`, 6.6](operation.md#66-going-back-to-a-version-without-pause).
 
 ## Diagrams
 

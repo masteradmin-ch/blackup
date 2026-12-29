@@ -132,6 +132,14 @@ func (g *Guard) IsCandidate(id string) bool {
 	return ok
 }
 
+// Restart gives every candidate its whole probe time again.
+func (g *Guard) Restart() {
+	for id, c := range g.candidates {
+		c.since = g.now()
+		g.candidates[id] = c
+	}
+}
+
 // Banned reports whether id is currently banned; expired bans are cleared.
 func (g *Guard) Banned(id string) bool {
 	return g.active(g.bans, id)

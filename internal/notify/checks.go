@@ -108,3 +108,46 @@ func lastSeenText(d time.Duration) string {
 	}
 	return "last seen " + plural(int(d/(24*time.Hour)), "day") + " ago"
 }
+
+const (
+	// pauseAlarmAfter is how long a pause may last before it is an alarm.
+	pauseAlarmAfter = 24 * time.Hour
+	// startAlarmAfter is how long Syncthing may take to come back after a
+	// pause before that is an alarm.
+	startAlarmAfter = 10 * time.Minute
+	// staleGrace is how long after a pause nobody counts as not seen: the
+	// others need time to connect again.
+	staleGrace = 10 * time.Minute
+)
+
+// PauseConditions raises an alarm for a pause older than a day (v0.7.0 spec
+// §6.1), so it is not forgotten, also on a device without a GUI, and one for
+// a Syncthing that has not come back since resumed, when the pause ended. The
+// texts never change and leave out why Syncthing does not start: they go to
+// the outside. The start is Since. Both stay (active) until syncing really
+// goes on; pausing again repairs nothing.
+func PauseConditions(device string, p model.PauseView, resumed time.Time, active map[string]model.AlarmCondition, now time.Time) map[string]model.AlarmCondition {
+	out := map[string]model.AlarmCondition{}
+	if !p.Paused && p.Change == "" {
+		return out
+	}
+	const long, stuck = "pause:device", "pause:syncthing"
+	title := "Syncing"
+	if device != "" {
+		title += " on " + device
+	}
+	if p.Paused && p.Since != nil && now.Sub(*p.Since) >= pauseAlarmAfter {
+		out[long] = model.AlarmCondition{Severity: model.SeverityAlarm, Title: title + " has been paused for over 24 hours",
+			Text: "Resume it in blackup or with 'blackup resume'.", Since: *p.Since}
+	}
+	if !p.Paused && now.Sub(resumed) >= startAlarmAfter {
+		out[stuck] = model.AlarmCondition{Severity: model.SeverityAlarm, Title: title + " has not started again after a pause",
+			Text: "Syncthing does not run, so nothing is synced. See 'blackup status'.", Since: resumed}
+	}
+	for _, key := range []string{long, stuck} {
+		if a, ok := active[key]; ok {
+			out[key] = a // with its first Since
+		}
+	}
+	return out
+}

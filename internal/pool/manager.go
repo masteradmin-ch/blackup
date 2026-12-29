@@ -51,7 +51,16 @@ type Deps struct {
 	// OnConflictsChanged, if set, is called after a resolve request that
 	// resolved at least one copy (the daemon refreshes the conflict count).
 	OnConflictsChanged func()
-	Log                *slog.Logger
+	// Pause is the pause as the status shows it, Paused whether this device
+	// is paused now: Syncthing is stopped then and asked nothing. ResumedAt
+	// is when the last pause ended, zero: never. Ready is why Syncthing
+	// cannot be asked although the device is not paused, nil if it can. All
+	// nil: never paused.
+	Pause     func() model.PauseView
+	Paused    func() bool
+	ResumedAt func() time.Time
+	Ready     func() error
+	Log       *slog.Logger
 }
 
 // Manager implements all pool use cases and the reconcile cycle (Tick).
@@ -92,6 +101,11 @@ type Manager struct {
 	// resolving: pool ID -> the lock that runs its conflict resolves one
 	// after the other (see Manager.resolveLock).
 	resolving map[string]*sync.Mutex
+	// syncthingSince is when Syncthing was back after a pause; zero: there
+	// was none since the daemon started.
+	syncthingSince time.Time
+	// deviceStats is Syncthing's last answer, shown while paused.
+	deviceStats map[string]syncthing.DeviceStat
 }
 
 func NewManager(d Deps) *Manager {
@@ -227,7 +241,7 @@ func (m *Manager) ownLogSafe(ctx context.Context, id string, l *ledger.Ledger) e
 	if err != nil {
 		return err
 	}
-	if !m.ctlSynced(ctx, id, st, m.connections(ctx)) {
+	if m.ready() != nil || !m.ctlSynced(ctx, id, st, m.connections(ctx)) {
 		return errNotSynced
 	}
 	if known {
@@ -339,6 +353,9 @@ func (m *Manager) memberPool(ref string) (store.Pool, *ledger.Ledger, ledger.Poo
 func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.CreateResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return model.CreateResult{}, err
+	}
 	name, err := validateName(name)
 	if err != nil {
 		return model.CreateResult{}, err
@@ -423,6 +440,9 @@ func mkdirAllUndo(dir string) (undo func(), err error) {
 func (m *Manager) JoinPool(ctx context.Context, code, path, name string) (model.PoolSummary, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return model.PoolSummary{}, err
+	}
 	c, err := invite.Decode(code)
 	if err != nil {
 		return model.PoolSummary{}, model.Errorf(model.KindUsage, "invalid invite code: %v", err)
@@ -534,6 +554,9 @@ func folderName(name, poolID string) string {
 func (m *Manager) Invite(ctx context.Context, ref string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return "", err
+	}
 	p, _, st, err := m.memberPool(ref)
 	if err != nil {
 		return "", err
@@ -605,8 +628,13 @@ func (m *Manager) Status(ctx context.Context) (model.StatusView, error) {
 	if m.d.SyncthingState != nil {
 		sv.Syncthing = m.d.SyncthingState()
 	}
-	if v, err := m.d.API.Version(ctx); err == nil {
-		sv.Syncthing.Version = v
+	if m.ready() == nil {
+		if v, err := m.d.API.Version(ctx); err == nil {
+			sv.Syncthing.Version = v
+		}
+	}
+	if m.d.Pause != nil {
+		sv.PauseView = m.d.Pause()
 	}
 	pools, err := m.ListPools(ctx)
 	sv.Pools = pools
@@ -614,6 +642,9 @@ func (m *Manager) Status(ctx context.Context) (model.StatusView, error) {
 }
 
 func (m *Manager) connections(ctx context.Context) map[string]syncthing.Connection {
+	if m.ready() != nil {
+		return map[string]syncthing.Connection{} // nobody is connected
+	}
 	conns, err := m.d.API.Connections(ctx)
 	if err != nil || conns == nil {
 		return map[string]syncthing.Connection{}
@@ -659,9 +690,16 @@ func (m *Manager) summaryWith(ctx context.Context, p store.Pool, conns map[strin
 				s.MembersSynced++
 			}
 		}
+		if m.paused() {
+			s.State = "paused"
+			break
+		}
 		fs, err := m.d.API.FolderStatus(ctx, DataFolderID(p.ID))
 		if err != nil {
 			s.State = "unknown"
+			if m.paused() { // since just now
+				s.State = "paused"
+			}
 			break
 		}
 		s.State = fs.State

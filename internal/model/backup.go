@@ -33,6 +33,10 @@ const (
 	BackupDisabled    = "DISABLED"
 )
 
+// BackupReasonPaused is the Reason of a backup that waits for the end of a
+// pause of this device.
+const BackupReasonPaused = "syncing is paused"
+
 // BackupInitRequest sets up the backup of this device; SSHKey is required
 // for ssh:// targets.
 type BackupInitRequest struct {

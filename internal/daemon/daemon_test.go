@@ -37,6 +37,9 @@ func fakeSyncthing(t *testing.T, serveScript string) string {
 		"    mkdir -p \"$h\"\n" +
 		"    touch \"$h/cert.pem\"\n" +
 		"    exit 0 ;;\n" +
+		"  device-id)\n" +
+		"    echo SAME-ID\n" +
+		"    exit 0 ;;\n" +
 		"  serve)\n" +
 		"    " + serveScript + "\n" +
 		"    ;;\n" +
@@ -424,6 +427,13 @@ func main() {
 	case "device-id":
 		fmt.Println(os.Getenv("FAKE_DEVICE_ID"))
 	case "serve":
+		// each byte of the file is one exit before it works
+		if f := os.Getenv("FAKE_EXITS"); f != "" {
+			if b, _ := os.ReadFile(f); len(b) > 0 {
+				os.WriteFile(f, b[1:], 0o600)
+				os.Exit(3)
+			}
+		}
 		addr := flagValue(args, "--gui-address=")
 		id := os.Getenv("FAKE_SERVE_ID")
 		http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

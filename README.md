@@ -127,6 +127,7 @@ the shell history: `blackup pool join - --path ~/projects`.
 | Command | Effect |
 |---|---|
 | `blackup status` | service, Syncthing and all pools |
+| `blackup pause [--for 1h\|--until 18:00]` / `resume` | stop syncing on this device for a while ([details](docs/operation.md#6-pausing)) |
 | `blackup pool list` / `show <pool>` | overview / details including members |
 | `blackup pool create <name> --path <folder>` | create a pool, print the code |
 | `blackup pool join <code>\|- [--path <folder>] [--name <n>]` | join a pool (`-`: code from standard input; default folder `~/blackup/<pool>`; `--name`: other local name) |
@@ -221,7 +222,7 @@ systemctl --user daemon-reload
 This leaves the pool folders and blackup's own state alone. The GUI's menu,
 icon and autostart entries, the state, and what to do first (leave the
 pools) are covered in
-[docs/operation.md](docs/operation.md#6-uninstalling). From a checkout,
+[docs/operation.md](docs/operation.md#7-uninstalling). From a checkout,
 `make uninstall` removes the daemon and the unit only, not the GUI.
 
 ## Development

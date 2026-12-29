@@ -53,11 +53,27 @@ func TestNotifyHubWithoutHub(t *testing.T) {
 
 func TestHubAlarmKeys(t *testing.T) {
 	keys := hubAlarmKeys("/state", func(p string) (notify.Disk, error) { return notify.Disk{ID: "/mnt" + p}, nil })
-	if strings.Join(keys, ",") != "backup:config-file,notify:config-file,notify:alarm-log,disk:/mnt/state" {
+	if strings.Join(keys, ",") != "backup:config-file,notify:config-file,notify:alarm-log,pause:device,pause:syncthing,disk:/mnt/state" {
 		t.Fatal(keys)
 	}
 	keys = hubAlarmKeys("/state", func(string) (notify.Disk, error) { return notify.Disk{}, errors.New("no") })
-	if len(keys) != 3 {
+	if len(keys) != 5 {
 		t.Fatal(keys)
+	}
+}
+
+func TestAlarmActive(t *testing.T) {
+	nt, err := notify.NewService(notify.Deps{Dir: t.TempDir(), Log: quiet()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := alarmActive(nt.Center())
+	nt.Center().Sync("backup:", map[string]model.AlarmCondition{"backup:x:failing": {Severity: model.SeverityAlarm, Title: "t"}})
+	if !active("backup:x:failing") || active("backup:x") {
+		t.Fatal("raised")
+	}
+	nt.Center().Sync("backup:", nil)
+	if active("backup:x:failing") {
+		t.Fatal("resolved")
 	}
 }

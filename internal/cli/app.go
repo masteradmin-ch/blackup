@@ -40,6 +40,7 @@ type App struct {
 	IsTerminal func() bool
 	// UpdateOptions describes the installation `update` works on.
 	UpdateOptions func() (update.Options, error)
+	Now           func() time.Time // nil: time.Now
 
 	json bool
 }
@@ -130,7 +131,7 @@ func (a *App) root() *cobra.Command {
 	root.SetVersionTemplate(version.String() + "\n")
 	root.PersistentFlags().BoolVar(&a.json, "json", false, "print machine readable JSON")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
-	root.AddCommand(a.versionCmd(), a.statusCmd(), a.daemonCmd(), a.deviceCmd(), a.poolCmd(), a.statsCmd(), a.backupCmd(), a.notifyCmd(), a.updateCmd(), a.remoteServeCmd())
+	root.AddCommand(a.versionCmd(), a.statusCmd(), a.daemonCmd(), a.deviceCmd(), a.poolCmd(), a.statsCmd(), a.backupCmd(), a.notifyCmd(), a.updateCmd(), a.pauseCmd(), a.resumeCmd(), a.remoteServeCmd())
 	return root
 }
 
@@ -170,6 +171,13 @@ func minArgs(n int) cobra.PositionalArgs {
 
 func (a *App) svc() (api.Full, error) { return a.Connect() }
 
+func (a *App) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
 func (a *App) versionCmd() *cobra.Command {
 	return &cobra.Command{Use: "version", Short: "Print the version", Args: nArgs(0),
 		RunE: func(*cobra.Command, []string) error {
@@ -200,6 +208,10 @@ func (a *App) statusCmd() *cobra.Command {
 			}
 			uv, uerr := s.UpdateInfo(cmd.Context())
 			return a.out(sv, func(w io.Writer) {
+				if sv.Paused {
+					printPause(w, sv.PauseView, a.now())
+					fmt.Fprintln(w)
+				}
 				printStatus(w, sv)
 				if uerr == nil && uv.Enabled && uv.Available {
 					fmt.Fprintln(w)

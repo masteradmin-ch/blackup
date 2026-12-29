@@ -5,11 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +20,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/notify"
 	"github.com/masteradmin-ch/blackup/internal/pathguard"
+	"github.com/masteradmin-ch/blackup/internal/pause"
 	"github.com/masteradmin-ch/blackup/internal/pool"
 	"github.com/masteradmin-ch/blackup/internal/remote"
 	"github.com/masteradmin-ch/blackup/internal/store"
@@ -96,6 +97,8 @@ func SyncthingOptions(cfg config.Config) map[string]any {
 // The API socket is claimed first so a second daemon for the same
 // BLACKUP_HOME fails with api.ErrDaemonRunning before it can touch the
 // Syncthing home; until Syncthing is ready, requests get a "starting" error.
+// While this device is paused Syncthing is not started and not waited for
+// (see engine).
 func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	log.Info("blackup daemon starting", "version", version.Version,
 		"config", paths.ConfigFile, "state_dir", paths.StateDir(),
@@ -148,51 +151,45 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	if err := syncthing.EnsureHome(ctx, cfg.SyncthingPath, paths.SyncthingHome); err != nil {
 		return startupErr(ctx, err)
 	}
-	sup := &syncthing.Supervisor{Bin: cfg.SyncthingPath, Home: paths.SyncthingHome, Log: log.With("component", "syncthing")}
-	supCtx, stopSup := context.WithCancel(context.Background())
-	supDone := make(chan struct{})
-	go func() { sup.Run(supCtx); close(supDone) }()
-	defer func() { stopSup(); <-supDone }() // also on early error returns
-
+	kick := make(chan struct{}, 1)
+	pz := pause.Open(paths.PauseFile(), time.Now, log.With("component", "pause"))
 	// Syncthing's GUI/REST API listens only on a unix socket inside the
 	// 0700 home, never on TCP (see syncthing.Supervisor). The client asks
 	// the supervisor for the current API key on every single request, since
 	// the supervisor generates a fresh key on every (re)start.
+	sup := &syncthing.Supervisor{Bin: cfg.SyncthingPath, Home: paths.SyncthingHome, Log: log.With("component", "syncthing")}
 	client := syncthing.NewUnixClient(sup.GUISocket(), sup.APIKey)
-	if err := syncthing.WaitReady(ctx, client, syncthingReadyTimeout); err != nil {
-		if ctx.Err() != nil {
-			return nil
+	var mgr *pool.Manager // made below, before eng.run calls it
+	eng := newEngine(&engine{
+		bin: cfg.SyncthingPath, home: paths.SyncthingHome, sup: sup, client: client, options: SyncthingOptions(cfg),
+		paused: pz.Active, until: func() *time.Time { return pz.View().Until }, expire: pz.Expire,
+		before: func() { mgr.WriteIgnores() }, started: func() { mgr.SyncthingStarted() }, changed: func() { nudge(kick) },
+		log: log.With("component", "engine"),
+	})
+	pauseView := func() model.PauseView { return eng.pauseView(pz.View()) }
+	startPaused := pz.Active()
+	// A pause that ran out while the daemon was off ends like any other: the
+	// engine starts Syncthing, after the ignores have been written.
+	afterPause := startPaused || pz.Expire()
+	if afterPause {
+		// Syncthing is first started, and then checked, when the pause ends.
+		if eng.self, err = syncthing.DeviceIDOf(ctx, cfg.SyncthingPath, paths.SyncthingHome); err != nil {
+			return startupErr(ctx, err)
 		}
-		state := sup.State()
-		last := state.LastError
-		if last == "" {
-			last = "none"
+		sup.Suspend(ctx)
+		eng.set(engineStopped, nil)
+	}
+	supCtx, stopSup := context.WithCancel(context.Background())
+	supDone := make(chan struct{})
+	go func() { sup.Run(supCtx); close(supDone) }()
+	defer func() { stopSup(); <-supDone }() // also on early error returns
+	if !afterPause {
+		if err := eng.connect(ctx); err != nil {
+			return startupErr(ctx, err)
 		}
-		return fmt.Errorf("%w (syncthing restarts=%d, last error: %s)", err, state.Restarts, last)
+		eng.open()
 	}
-	self, err := client.MyID(ctx)
-	if err != nil {
-		return startupErr(ctx, err)
-	}
-	// Do not trust whoever answered first: derive the expected device ID
-	// independently from the home directory's own certificate (never from
-	// the network) and require it to match what the API just claimed, before
-	// pinning the client to it. Without this, a mismatch would only ever be
-	// caught retroactively (via ExpectDeviceID, on the *next* request), by
-	// which point the current one has already trusted the wrong answer.
-	wantID, err := syncthing.DeviceIDOf(ctx, cfg.SyncthingPath, paths.SyncthingHome)
-	if err != nil {
-		return startupErr(ctx, fmt.Errorf("verify syncthing device id: %w", err))
-	}
-	if self != wantID {
-		return startupErr(ctx, fmt.Errorf("syncthing API answered as device %q, but this home's certificate is device %q (a different process may be listening on the GUI socket)", self, wantID))
-	}
-	// From here on, every response must keep matching (defense in depth:
-	// only our own user can reach the socket inside the 0700 home).
-	client.ExpectDeviceID(self)
-	if err := client.SetOptions(ctx, SyncthingOptions(cfg)); err != nil {
-		return startupErr(ctx, fmt.Errorf("configure syncthing: %w", err))
-	}
+	self := eng.self
 	st, err := store.Open(paths.StateFile)
 	if err != nil {
 		return startupErr(ctx, err)
@@ -201,19 +198,16 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	if err != nil {
 		return startupErr(ctx, err)
 	}
-	kick := make(chan struct{}, 1)
 	// conflicts is created below, after the manager it counts with; the hook
 	// only runs from API handlers, which are served after that.
 	var conflicts *watch.Throttled[map[string]model.ConflictCount]
-	mgr := pool.NewManager(pool.Deps{
+	mgr = pool.NewManager(pool.Deps{
 		Self: self, Config: cfg, ConfigPath: paths.ConfigFile, Paths: paths, Store: st, Rules: rules, API: client,
-		Kick: func() { nudge(kick) },
-		SyncthingState: func() model.SyncthingView {
-			s := sup.State()
-			return model.SyncthingView{Running: s.Running, PID: s.PID, Restarts: s.Restarts, LastError: s.LastError, Version: stVersion}
-		},
+		Kick:               func() { nudge(kick) },
+		SyncthingState:     func() model.SyncthingView { return eng.view(stVersion) },
 		OnConflictsChanged: func() { conflicts.Refresh() },
-		Log:                log.With("component", "pool"),
+		Pause:              pauseView, Paused: pz.Active, ResumedAt: pz.ResumedAt, Ready: eng.ready,
+		Log: log.With("component", "pool"),
 	})
 	// Notifications come before the backup manager, which reports its
 	// alarms into their Center. Like backup, they never stop the daemon: a
@@ -222,9 +216,10 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	// Notifications ask the hub through the version service, which is
 	// made below; they call it only at run time (spec §6.4 "Vom Client").
 	var vs *versions.Service
-	nt, err := notify.NewService(notify.Deps{
+	nt, err := newNotify(notify.Deps{
 		Dir: paths.NotifyDir(), DeviceName: cfg.DeviceName, Devices: mgr, DiskPaths: diskPaths(paths, mgr),
-		Hub: notifyHub(func() *versions.Service { return vs }),
+		Hub:   notifyHub(func() *versions.Service { return vs }),
+		Pause: pauseView, ResumedAt: func() time.Time { return eng.later(pz.ResumedAt()) },
 		Log: log.With("component", "notify"),
 	})
 	if err != nil {
@@ -236,11 +231,13 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	// every call with the reason.
 	bkDeps := backup.Deps{
 		Files: backup.Files{Dir: paths.BackupDir()}, Pools: mgr, BorgBin: cfg.BorgPath, SSHPath: cfg.SSHPath,
+		Paused: pz.Active, ResumedAt: pz.ResumedAt, Ready: eng.ready,
 		Log: log.With("component", "backup"),
 	}
 	if nt != nil { // a typed nil *Center would slip past backup's nil check
 		bkDeps.Alarms, bkDeps.AlarmAfter = nt.Center(), nt.AlarmAfter
 		bkDeps.Notice = nt.Notice
+		bkDeps.AlarmActive = alarmActive(nt.Center())
 	}
 	bk, err := backup.NewManager(bkDeps)
 	if err != nil {
@@ -257,6 +254,8 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	hub.HubKeys = hubAlarmKeys(paths.StateDir(), notify.StatDisk)
 	vs.SetServe(hub.Serve)
 	svcs.Versions = vs
+	// The API triggers the watchers itself after every change.
+	svcs.Pause = pause.Service{Store: pz, View: pauseView, Changed: func(ctx context.Context) { eng.settle(ctx); nudge(kick) }}
 	// Watchers (the GUI) learn about changes by push (Phase-4 spec §4.1):
 	// after every reconcile tick, every change through the API and every
 	// alarm change. Conflict copies are counted in the background, at most
@@ -308,14 +307,17 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	if nt != nil {
 		watchers.Go(func() { nt.Loop(ntCtx, cfg.NotifyTick()) })
 	}
+	restarts := func() int { return sup.State().Restarts }
 	watchers.Go(func() {
-		WatchEvents(ctx, client, kick, func() int { return sup.State().Restarts }, log.With("component", "events"))
+		perRun(ctx, client, func(ctx context.Context) { WatchEvents(ctx, client, kick, restarts, log.With("component", "events")) })
 	})
 	watchers.Go(func() {
-		WatchChanges(ctx, client, mgr, func() int { return sup.State().Restarts }, log.With("component", "history"))
+		losses := func() int { s := sup.State(); return s.Restarts + s.Kills }
+		watchHistory(ctx, client, mgr, losses, log.With("component", "history"))
 	})
-	log.Info("blackup daemon running", "device", self, "socket", paths.Socket, "syncthing", stVersion)
-	RunLoop(ctx, afterTick{Ticker: mgr, after: func() { conflicts.Poke(); wh.Trigger() }}, kick, cfg.ReconcileInterval(), kickDebounce, log)
+	watchers.Go(func() { eng.run(ctx) })
+	log.Info("blackup daemon running", "device", self, "socket", paths.Socket, "syncthing", stVersion, "paused", startPaused)
+	RunLoop(ctx, afterTick{Ticker: mgr, after: func() { pokeConflicts(conflicts, pz.Active); wh.Trigger() }}, kick, cfg.ReconcileInterval(), kickDebounce, log)
 	log.Info("blackup daemon stopping")
 	mgr.FlushStats()
 	stopBackup() // first: borg gets SIGINT, queued manual runs are answered
@@ -331,6 +333,9 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	watchers.Wait()
 	return nil
 }
+
+// newNotify is a var only for tests.
+var newNotify = notify.NewService
 
 // borgStopTimeout bounds the wait for borg at shutdown: after SIGINT borg
 // gets borg.Exec's kill delay (30 s) before SIGKILL, plus a little margin.
@@ -427,14 +432,23 @@ func hubServer(vs *versions.Service, nt *notify.Service, bk *backup.Manager, mgr
 }
 
 // hubAlarmKeys are the alarms about the hub itself that its clients may
-// see (I4): its broken settings files and the disk of its state folder
+// see (I4): its broken settings files, its long pause or a Syncthing that did
+// not come back after one (they concern every client) and the disk of its
+// state folder
 // (notify keys disk alarms by the filesystem's mount point).
 func hubAlarmKeys(stateDir string, stat func(string) (notify.Disk, error)) []string {
-	keys := []string{"backup:config-file", "notify:config-file", "notify:alarm-log"}
+	keys := []string{"backup:config-file", "notify:config-file", "notify:alarm-log", "pause:device", "pause:syncthing"}
 	if d, err := stat(stateDir); err == nil && d.ID != "" {
 		keys = append(keys, "disk:"+d.ID)
 	}
 	return keys
+}
+
+// alarmActive asks the alarm center, which keeps them across restarts.
+func alarmActive(c *notify.Center) func(key string) bool {
+	return func(key string) bool {
+		return slices.ContainsFunc(c.Active(), func(a notify.Alarm) bool { return a.Key == key })
+	}
 }
 
 // archivesOf is the backup manager as the version service sees it; nil

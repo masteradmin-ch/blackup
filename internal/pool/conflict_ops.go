@@ -83,6 +83,9 @@ var inUseTimeout = 2 * time.Second
 // madeByWinner checks with Syncthing's own records. In any doubt there is no
 // name.
 func (m *Manager) nameInUse(ctx context.Context, poolID string, items []model.ConflictItem, members map[string]string) {
+	if m.ready() != nil {
+		return // the records are Syncthing's
+	}
 	ctx, cancel := context.WithTimeout(ctx, inUseTimeout)
 	defer cancel()
 	records := map[string]syncthing.FileInfo{} // by path; zero: not known
@@ -194,6 +197,9 @@ func (m *Manager) resolveLock(poolID string) *sync.Mutex {
 // OnConflictsChanged is called once. Resolves of one pool run one after the
 // other.
 func (m *Manager) ResolveConflicts(_ context.Context, ref string, req model.ResolveRequest) (model.ResolveResult, error) {
+	if err := m.ready(); err != nil {
+		return model.ResolveResult{}, err
+	}
 	p, members, err := m.conflictPool(ref)
 	if err != nil {
 		return model.ResolveResult{}, err

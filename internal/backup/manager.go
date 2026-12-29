@@ -37,8 +37,19 @@ type Deps struct {
 	BorgBin string
 	SSHPath string
 	Runner  Runner // timeouts; Borg, Index, Now and Log are filled in
-	Now     func() time.Time
-	Log     *slog.Logger
+	// Paused reports whether this device is paused: no new run starts then,
+	// because changes are not seen (nil: never). ResumedAt is when the last
+	// pause ended (nil: never paused).
+	Paused    func() bool
+	ResumedAt func() time.Time
+	// Ready is nil when Syncthing may be asked, else why a manual run is
+	// refused: it is not back after a pause (nil: always).
+	Ready func() error
+	// AlarmActive reports whether the alarm with key is raised now (nil:
+	// none is), so a pause neither raises nor resolves a failing alarm.
+	AlarmActive func(key string) bool
+	Now         func() time.Time
+	Log         *slog.Logger
 }
 
 // BorgJob is what currently holds this device's borg slot (spec §3.1: one
@@ -213,6 +224,26 @@ func (m *Manager) alarmAfter() time.Duration {
 	return m.d.AlarmAfter()
 }
 
+func (m *Manager) paused() bool { return m.d.Paused != nil && m.d.Paused() }
+
+// refused is why a manual run may not start now, nil if it may.
+func (m *Manager) refused() error {
+	if m.paused() {
+		return model.ErrPaused
+	}
+	if m.d.Ready != nil {
+		return m.d.Ready()
+	}
+	return nil
+}
+
+func (m *Manager) resumedAt() time.Time {
+	if m.d.ResumedAt == nil {
+		return time.Time{}
+	}
+	return m.d.ResumedAt()
+}
+
 // Busy reports the borg job that holds the slot, e.g. so that a restore
 // can say what it waits for.
 func (m *Manager) Busy() (BorgJob, bool) {
@@ -376,10 +407,13 @@ func (m *Manager) tickPool(ctx context.Context, cfg Config, p model.BackupPool) 
 		return false
 	}
 	set := cfg.Effective(p.ID)
+	// asked before ResumedAt: a pause that ends in between then counts
+	paused := m.paused()
+	resumed := m.resumedAt()
 	var dec Decision
 	_, err := m.updateStatus(p.ID, func(st *Status) bool {
 		dec = Decide(Input{Now: m.d.Now(), Enabled: pc.Enabled, Member: p.Member, Complete: p.Complete,
-			LastChange: p.LastChange, Status: *st, Settings: set})
+			LastChange: p.LastChange, Status: *st, Settings: set, ResumedAt: resumed})
 		switch {
 		case dec.Action == ActPause:
 			if st.State == StateDisabled {
@@ -407,7 +441,7 @@ func (m *Manager) tickPool(ctx context.Context, cfg Config, p model.BackupPool) 
 		m.settingsError(p, err)
 		return false
 	}
-	if dec.Action != ActRun {
+	if dec.Action != ActRun || paused {
 		return false
 	}
 	if _, err := m.runPool(ctx, p, cfg, runOpts{partial: dec.Partial}); err != nil {
@@ -517,6 +551,11 @@ func (m *Manager) runPool(ctx context.Context, p model.BackupPool, cfg Config, o
 		return Status{}, err
 	}
 	defer release()
+	// here, not before the wait for the slot: the pause may have begun
+	// meanwhile. A run under way is not cut.
+	if m.paused() {
+		return Status{}, model.ErrPaused
+	}
 	last, err := m.status.Load(p.ID)
 	if err != nil {
 		return Status{}, fmt.Errorf("cannot read the backup status: %w", err)
@@ -587,8 +626,11 @@ func (m *Manager) runPool(ctx context.Context, p model.BackupPool, cfg Config, o
 func (m *Manager) manual(ctx context.Context, r runReq) {
 	defer m.syncAlarms()
 	reply := func(st Status, err error) {
-		if r.done != nil {
+		switch {
+		case r.done != nil:
 			r.done <- runReply{st: st, err: err}
+		case err != nil: // --no-wait: nobody else hears why it did not run
+			m.d.Log.Warn("backup not started", "pool_id", r.poolID, "err", err)
 		}
 	}
 	cfg, _ := m.snapshot()
@@ -613,6 +655,10 @@ func (m *Manager) manual(ctx context.Context, r runReq) {
 	}
 	if err := cfg.Effective(p.ID).Validate(); err != nil {
 		reply(m.settingsError(p, err), nil)
+		return
+	}
+	if err := m.refused(); err != nil { // since it was queued
+		reply(Status{}, err)
 		return
 	}
 	// CONFIG ERROR and FAILING are reset for this run only (runOpts.reset)
@@ -668,7 +714,12 @@ func (m *Manager) syncAlarms() {
 			Title: "Backup of " + b.name + " is stopped: its status file cannot be read or written",
 			Text:  b.err.Error() + " — fix or remove the file; blackup then starts the pool's status over"}
 	}
+	paused := m.paused()
+	resumed := m.resumedAt() // before now: an end noticed here is not later
 	now := m.d.Now()
+	if resumed.After(now) { // the clock was set back: no recent resume
+		resumed = time.Time{}
+	}
 	for _, st := range all {
 		if pc, ok := cfg.Pools[st.PoolID]; !ok || !pc.Enabled || st.State == StateDisabled {
 			continue
@@ -683,7 +734,19 @@ func (m *Manager) syncAlarms() {
 		if st.Suspicious != "" {
 			active[key+":suspicious"] = cond("Backup of "+name+" needs a look", st.Suspicious)
 		}
-		if !st.FailingSince.IsZero() && st.State != StateConfigError && now.Sub(st.FailingSince) >= m.alarmAfter() {
+		if !st.FailingSince.IsZero() && st.State != StateConfigError {
+			// A paused pool cannot retry: that raises no alarm, and after
+			// the pause the retry gets alarm_after anew. One raised before
+			// stays until a run succeeds.
+			from := st.FailingSince
+			if resumed.After(from) {
+				from = resumed
+			}
+			due := !paused && now.Sub(from) >= m.alarmAfter()
+			held := (paused || resumed.After(st.FailingSince)) && m.d.AlarmActive != nil && m.d.AlarmActive(key+":failing")
+			if !due && !held {
+				continue
+			}
 			// the start is a field, so each reader shows it in its own
 			// time zone (G13)
 			failing := cond("Backup of "+name+" is failing", st.LastError)

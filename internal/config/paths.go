@@ -35,6 +35,9 @@ func (p Paths) StatsFile() string { return filepath.Join(p.StateDir(), "stats.js
 // UpdateFile holds the result of the last look for a new release.
 func (p Paths) UpdateFile() string { return filepath.Join(p.StateDir(), "update.json") }
 
+// PauseFile holds the pause of this device.
+func (p Paths) PauseFile() string { return filepath.Join(p.StateDir(), "pause.json") }
+
 // ManagedFile says what updates this installation instead of `blackup
 // update` (left by the hub's setup script, next to config.json).
 func (p Paths) ManagedFile() string { return filepath.Join(filepath.Dir(p.ConfigFile), "managed-by") }

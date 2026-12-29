@@ -30,9 +30,23 @@ var errNoPoolLog = errors.New("control folder has no pool log (missing or delete
 const leaveSettle = 5 * time.Second
 
 // Tick runs one full reconcile cycle. It is idempotent and safe to call often.
+//
+// While this device is paused, and until Syncthing is back, it does nothing.
+// Syncthing may also be stopped in the middle of a cycle; that is no failure,
+// the first one after the pause does the rest.
 func (m *Manager) Tick(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.ready() != nil {
+		return nil
+	}
+	if err := m.tick(ctx); !syncthing.IsNotReady(err) {
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) tick(ctx context.Context) error {
 	pendingDev, err := m.d.API.PendingDevices(ctx)
 	if err != nil {
 		return err
@@ -56,6 +70,9 @@ func (m *Manager) Tick(ctx context.Context) error {
 	want := Desire(m.settings(), views, m.guard.Candidates())
 	want.Hold = hold
 	plan, err := Reconcile(ctx, m.d.API, want, m.d.Log)
+	if syncthing.IsNotReady(err) {
+		return err
+	}
 	if plan.Empty() && err == nil {
 		m.d.Log.Debug("reconcile: Syncthing configuration already as wanted")
 	}
@@ -129,7 +146,7 @@ func (m *Manager) settings() Settings {
 // forgotten: without the ledger we cannot see who acknowledged the leave.
 func (m *Manager) views(ctx context.Context, pendingFld map[string]syncthing.PendingFolder) ([]PoolView, map[string]bool, error) {
 	conns := m.connections(ctx)
-	stats, err := m.d.API.DeviceStats(ctx)
+	stats, err := m.queryDeviceStats(ctx)
 	if err != nil {
 		stats = map[string]syncthing.DeviceStat{}
 	}
@@ -166,7 +183,7 @@ func (m *Manager) views(ctx context.Context, pendingFld map[string]syncthing.Pen
 			err = errNoPoolLog
 		}
 		if err != nil {
-			if p.Status == store.StatusLeaving && now.Sub(p.LeftAt) >= m.cfg.LeaveNotifyTimeout() {
+			if p.Status == store.StatusLeaving && now.Sub(m.waitingSince(p.LeftAt)) >= m.cfg.LeaveNotifyTimeout() {
 				m.d.Log.Error("cannot read pool ledger; leave notify timeout passed, forgetting the pool", "pool", p.Name, "err", err)
 				m.forgetLogged(p)
 				continue
@@ -289,7 +306,7 @@ func (m *Manager) views(ctx context.Context, pendingFld map[string]syncthing.Pen
 				}
 				m.d.Log.Info("the reported removal did not take effect (a concurrent removal won); pool active again", "pool", p.Name, "id", p.ID)
 				v.Paused = paused(p)
-			case now.Sub(p.RemovedNoticeAt) >= m.cfg.RemovalNotice():
+			case now.Sub(m.waitingSince(p.RemovedNoticeAt)) >= m.cfg.RemovalNotice():
 				// Nobody refuted the notice in time: stop offering the
 				// control folder to members that no longer share it.
 				p.RemovedNotice, p.RemovedNoticeAt = 0, time.Time{}
@@ -398,7 +415,7 @@ func (m *Manager) nudgeJoin(ctx context.Context, p store.Pool, inviting []string
 		f.Paused = false
 		err = m.d.API.PutFolder(ctx, f)
 	}
-	if err != nil {
+	if err != nil && !syncthing.IsNotReady(err) {
 		m.logOnce(slog.LevelWarn, key, "cannot announce the join again", "pool", p.Name, "id", p.ID, "err", err)
 	}
 }
@@ -529,7 +546,7 @@ func (m *Manager) leaveDone(ctx context.Context, p store.Pool, st ledger.PoolSta
 	if len(peers) == 0 {
 		return true
 	}
-	elapsed := m.d.Now().Sub(p.LeftAt)
+	elapsed := m.d.Now().Sub(m.waitingSince(p.LeftAt))
 	if elapsed >= m.cfg.LeaveNotifyTimeout() {
 		return true
 	}

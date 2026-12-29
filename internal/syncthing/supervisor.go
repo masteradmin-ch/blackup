@@ -146,6 +146,7 @@ type State struct {
 	Running   bool
 	PID       int
 	Restarts  int
+	Kills     int // how often Suspend had to kill it because it did not stop
 	LastError string
 	// APIKey is the current child's API key: freshly generated on every
 	// (re)start (see runOnce), never reused across restarts.
@@ -162,8 +163,94 @@ type Supervisor struct {
 	MinBackoff time.Duration // default 1s
 	MaxBackoff time.Duration // default 60s
 
-	mu    sync.Mutex
-	state State
+	mu        sync.Mutex
+	state     State
+	suspended bool               // wanted by Suspend
+	active    bool               // Run may have a child or is about to start one
+	stopChild context.CancelFunc // ends the current child or the wait before a restart
+	change    chan struct{}      // closed at the next change of suspended or active
+}
+
+// changedLocked wakes those who wait for a change. The caller holds mu.
+func (s *Supervisor) changedLocked() {
+	if s.change != nil {
+		close(s.change)
+		s.change = nil
+	}
+}
+
+// changeLocked is closed at the next change. The caller holds mu.
+func (s *Supervisor) changeLocked() <-chan struct{} {
+	if s.change == nil {
+		s.change = make(chan struct{})
+	}
+	return s.change
+}
+
+// Suspend stops the child on purpose, which is no restart, and keeps it
+// stopped until Resume. It returns once no child is left; if ctx ends first
+// the stop goes on without it, and a Resume meanwhile overrules it. Before
+// Run it makes Run start without a child.
+func (s *Supervisor) Suspend(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.suspended {
+		s.suspended = true
+		s.changedLocked()
+		if s.stopChild != nil {
+			s.stopChild()
+		}
+	}
+	for s.active && s.suspended {
+		ch := s.changeLocked()
+		s.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+		if err := ctx.Err(); err != nil && s.active && s.suspended {
+			return err
+		}
+	}
+	return nil
+}
+
+// Resume starts the child again after Suspend, at once, without waiting for it.
+func (s *Supervisor) Resume() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.suspended {
+		s.suspended = false
+		s.changedLocked()
+	}
+}
+
+// next waits while suspended and returns the context of the next child,
+// which Suspend ends; ok is false once ctx has ended.
+func (s *Supervisor) next(ctx context.Context) (child context.Context, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for s.suspended && ctx.Err() == nil {
+		s.active = false
+		s.changedLocked()
+		ch := s.changeLocked()
+		s.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+	}
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	s.active = true
+	if s.stopChild != nil { // the previous child is gone
+		s.stopChild()
+	}
+	child, s.stopChild = context.WithCancel(ctx)
+	return child, true
 }
 
 // State returns a snapshot of the supervisor's current status.
@@ -189,7 +276,7 @@ func (s *Supervisor) GUISocket() string { return GUISocketPath(s.Home) }
 // already uses the new key.
 func (s *Supervisor) APIKey() string { return s.State().APIKey }
 
-// Run blocks until ctx is cancelled. It never returns an error for a crashing
+// Run blocks until ctx is cancelled, also while suspended. It never returns an error for a crashing
 // child; crashes are recorded in State and retried.
 func (s *Supervisor) Run(ctx context.Context) error {
 	if s.Log == nil {
@@ -202,13 +289,23 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	if maxB <= 0 {
 		maxB = time.Minute
 	}
+	s.setActive(true) // a stale process counts as ours
+	defer s.setActive(false)
 	killStale(s.Home, s.Log, func(pid int) bool { return isOurProcess(pid, s.Home) })
 	backoff := minB
 	for {
+		child, ok := s.next(ctx)
+		if !ok {
+			return nil
+		}
 		started := time.Now()
-		err := s.runOnce(ctx)
+		err := s.runOnce(child)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if child.Err() != nil { // suspended
+			backoff = minB
+			continue
 		}
 		var restarts int
 		s.update(func(st *State) {
@@ -223,12 +320,23 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		s.Log.Warn("syncthing exited, restarting", "err", err, "restarts", restarts, "backoff", backoff)
 		select {
-		case <-ctx.Done():
-			return nil
+		case <-child.Done():
+			backoff = minB
+			continue
 		case <-time.After(backoff):
 		}
 		backoff = min(backoff*2, maxB)
 	}
+}
+
+func (s *Supervisor) setActive(on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active = on
+	if !on && s.stopChild != nil {
+		s.stopChild()
+	}
+	s.changedLocked()
 }
 
 func (s *Supervisor) runOnce(ctx context.Context) error {
@@ -306,6 +414,8 @@ func (s *Supervisor) runOnce(ctx context.Context) error {
 		case <-time.After(StopGrace):
 			cmd.Process.Kill()
 			<-done
+			s.update(func(st *State) { st.Kills++ })
+			s.Log.Warn("syncthing did not stop in time and was killed", "pid", pid)
 		}
 		exitErr = nil
 	}

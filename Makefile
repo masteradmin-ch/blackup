@@ -33,7 +33,7 @@ doc-links:
 integration:
 	@if [ -d test/integration ]; then \
 		count=$${COUNT:-1}; \
-		timeout=$${TIMEOUT:-$$(( count * 60 ))}; \
+		timeout=$${TIMEOUT:-$$(( count * 90 ))}; \
 		go test -tags integration -race -count=$$count -timeout $${timeout}m ./test/integration/... ; \
 	else echo "no integration tests yet"; fi
 
@@ -46,7 +46,7 @@ integration-prev:
 	curl -fsSL --proto '=https' --proto-redir '=https' -o bin/blackup-prev https://github.com/masteradmin-ch/blackup/releases/download/$(PREV_VERSION)/blackup-linux-amd64
 	echo "$(PREV_SHA256)  bin/blackup-prev" | sha256sum -c --quiet
 	chmod 755 bin/blackup-prev
-	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 10m -run '^TestPreviousReleaseReadsOurData$$' ./test/integration
+	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 10m -run '^(TestPreviousReleaseReadsOurData|TestPauseRollback)$$' ./test/integration
 
 # GUI (Phase 4). npm ci only when the lock file changed.
 gui/node_modules/.package-lock.json: gui/package-lock.json

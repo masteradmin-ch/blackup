@@ -11,19 +11,24 @@ import (
 // ListPools returns them), the cached number of conflicts per pool ID
 // and this device's own active alarms. Only unacknowledged, unresolved
 // alarms of severity "alarm" count; hints never make the overall state
-// "problem". Problems come in a fixed order: rejected, folder errors,
-// conflicts, alarms per pool, device-wide alarms.
-func Summarize(pools []model.PoolSummary, conflicts map[string]model.ConflictCount, alarms []model.AlarmView) model.WatchSummary {
-	s := model.WatchSummary{Pools: len(pools), Problems: []model.WatchProblem{}}
+// "problem". Problems come in a fixed order: Syncthing, rejected, folder errors,
+// conflicts, alarms per pool, device-wide alarms. While paused the overall
+// state is "paused" and no pool is syncing; the problems stay listed. Until
+// Syncthing is back after a pause it is never "ok".
+func Summarize(pools []model.PoolSummary, conflicts map[string]model.ConflictCount, alarms []model.AlarmView, pause model.PauseView) model.WatchSummary {
+	s := model.WatchSummary{PauseView: pause, Pools: len(pools), Problems: []model.WatchProblem{}}
 	names := make(map[string]string, len(pools))
 	for _, p := range pools {
 		names[p.ID] = p.Name
-		if syncing(p) {
+		if !pause.Paused && syncing(p) {
 			s.SyncingPools++
 		}
 	}
 	add := func(kind string, p model.PoolSummary, count int) {
 		s.Problems = append(s.Problems, model.WatchProblem{Kind: kind, PoolID: p.ID, Pool: p.Name, Count: count})
+	}
+	if pause.Change == model.PauseFailed {
+		s.Problems = append(s.Problems, model.WatchProblem{Kind: model.ProblemSyncthing})
 	}
 	for _, p := range pools {
 		if p.Status == "rejected" {
@@ -62,9 +67,11 @@ func Summarize(pools []model.PoolSummary, conflicts map[string]model.ConflictCou
 		s.Problems = append(s.Problems, model.WatchProblem{Kind: model.ProblemAlarm, Count: device})
 	}
 	switch {
+	case pause.Paused:
+		s.Overall = model.OverallPaused
 	case len(s.Problems) > 0:
 		s.Overall = model.OverallProblem
-	case s.SyncingPools > 0:
+	case s.SyncingPools > 0 || pause.Change == model.PauseStarting:
 		s.Overall = model.OverallSyncing
 	default:
 		s.Overall = model.OverallOK

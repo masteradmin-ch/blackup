@@ -243,6 +243,16 @@ func (c *Client) UpdateSettings(ctx context.Context, req model.UpdateSettingsReq
 	return
 }
 
+func (c *Client) Pause(ctx context.Context, until *time.Time) (out model.PauseView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/pause", model.PauseRequest{Until: until}, &out)
+	return
+}
+
+func (c *Client) Resume(ctx context.Context) (out model.PauseView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/resume", nil, &out)
+	return
+}
+
 func (c *Client) GitSettings(ctx context.Context) (out model.GitSettingsView, err error) {
 	err = c.call(ctx, http.MethodGet, "/v1/device/git-settings", nil, &out)
 	return

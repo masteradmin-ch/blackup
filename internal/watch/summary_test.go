@@ -14,12 +14,12 @@ func pool(id, name, status, state string, completion float64) model.PoolSummary 
 }
 
 func TestSummarizeEmptyIsOK(t *testing.T) {
-	s := Summarize(nil, nil, nil)
+	s := Summarize(nil, nil, nil, model.PauseView{})
 	if s.Overall != model.OverallOK || s.Pools != 0 || s.Problems == nil || len(s.Problems) != 0 {
 		t.Fatalf("summary = %+v", s)
 	}
 	b, _ := json.Marshal(s)
-	if string(b) != `{"overall":"ok","pools":0,"syncing_pools":0,"conflicts":0,"conflict_files":0,"alarms_unacked":0,"problems":[]}` {
+	if string(b) != `{"paused":false,"overall":"ok","pools":0,"syncing_pools":0,"conflicts":0,"conflict_files":0,"alarms_unacked":0,"problems":[]}` {
 		t.Fatalf("json %s", b)
 	}
 }
@@ -39,7 +39,7 @@ func TestSummarizeSyncingRules(t *testing.T) {
 		{pool("a", "a", "leaving", "leaving", 0), true},
 		{pool("a", "a", "removed", "removed", 0), false},
 	} {
-		s := Summarize([]model.PoolSummary{c.p}, nil, nil)
+		s := Summarize([]model.PoolSummary{c.p}, nil, nil, model.PauseView{})
 		if got := s.SyncingPools == 1; got != c.syncing {
 			t.Errorf("%+v: syncing = %v, want %v", c.p, got, c.syncing)
 		}
@@ -69,7 +69,7 @@ func TestSummarizeProblemsOrderAndPrecedence(t *testing.T) {
 		{ID: "a5", Severity: model.SeverityAlarm, PoolID: "p1", Resolved: &now}, // resolved
 		{ID: "a6", Severity: model.SeverityHint, PoolID: "p1"},                  // hint
 	}
-	s := Summarize(pools, conflicts, alarms)
+	s := Summarize(pools, conflicts, alarms, model.PauseView{})
 	want := []model.WatchProblem{
 		{Kind: model.ProblemRejected, PoolID: "p3", Pool: "neu"},
 		{Kind: model.ProblemFolderError, PoolID: "p2", Pool: "docs"},
@@ -86,8 +86,38 @@ func TestSummarizeProblemsOrderAndPrecedence(t *testing.T) {
 }
 
 func TestSummarizeAlarmOfUnknownPoolKeepsID(t *testing.T) {
-	s := Summarize(nil, nil, []model.AlarmView{{ID: "a", Severity: model.SeverityAlarm, PoolID: "old"}})
+	s := Summarize(nil, nil, []model.AlarmView{{ID: "a", Severity: model.SeverityAlarm, PoolID: "old"}}, model.PauseView{})
 	if len(s.Problems) != 1 || s.Problems[0] != (model.WatchProblem{Kind: model.ProblemAlarm, PoolID: "old", Count: 1}) {
 		t.Fatalf("problems = %+v", s.Problems)
+	}
+}
+
+func TestSummarizePaused(t *testing.T) {
+	since := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	pv := model.PauseView{Paused: true, Since: &since}
+	pools := []model.PoolSummary{{ID: "p", Name: "a", Status: "member", State: "syncing", Completion: 50, Error: "boom"}}
+	s := Summarize(pools, nil, nil, pv)
+	if s.Overall != model.OverallPaused || s.SyncingPools != 0 || len(s.Problems) != 1 || s.PauseView != pv || s.Pools != 1 {
+		t.Fatalf("summary = %+v", s)
+	}
+	if s := Summarize(nil, nil, nil, pv); s.Overall != model.OverallPaused {
+		t.Fatalf("summary = %+v", s)
+	}
+}
+
+// While Syncthing is not back after a pause nothing syncs: never "ok".
+func TestSummarizeAfterPause(t *testing.T) {
+	pools := []model.PoolSummary{{ID: "a", Name: "docs", Status: "member", State: "unknown"}}
+	s := Summarize(pools, nil, nil, model.PauseView{Change: model.PauseStarting})
+	if s.Overall != model.OverallSyncing || len(s.Problems) != 0 {
+		t.Fatalf("starting: %+v", s)
+	}
+	s = Summarize(pools, nil, nil, model.PauseView{Change: model.PauseFailed, Error: "why"})
+	if s.Overall != model.OverallProblem || len(s.Problems) != 1 || s.Problems[0].Kind != model.ProblemSyncthing || s.Error != "why" {
+		t.Fatalf("failed: %+v", s)
+	}
+	s = Summarize(pools, nil, nil, model.PauseView{Paused: true, Change: model.PauseStopping})
+	if s.Overall != model.OverallPaused || len(s.Problems) != 0 {
+		t.Fatalf("stopping: %+v", s)
 	}
 }

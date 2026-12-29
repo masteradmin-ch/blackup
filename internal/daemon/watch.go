@@ -17,6 +17,15 @@ func newConflictCounts(count func(context.Context) (map[string]model.ConflictCou
 	return watch.NewThrottled(count, conflictMinInterval, changed)
 }
 
+// pokeConflicts asks for a fresh count after a tick, but while paused only
+// for the first one: walking every file each minute would cost what the
+// pause is meant to save. The tick after the resume counts again.
+func pokeConflicts(c *watch.Throttled[map[string]model.ConflictCount], paused func() bool) {
+	if _, counted := c.Value(); !counted || !paused() {
+		c.Poke()
+	}
+}
+
 // watchDeps are the cheap reads one watch evaluation is made of. None of
 // them walks the file system or asks the hub.
 type watchDeps struct {
@@ -61,7 +70,7 @@ func watchSource(d watchDeps) watch.Source {
 				status.NewVersion = u.Latest
 			}
 		}
-		sum := watch.Summarize(pools, conflicts, alarms)
+		sum := watch.Summarize(pools, conflicts, alarms, sv.PauseView)
 		sum.ConflictsPending = !ok
 		return watch.Snapshot{
 			Summary: sum,

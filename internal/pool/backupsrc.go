@@ -35,7 +35,7 @@ func (m *Manager) BackupPools(ctx context.Context) ([]model.BackupPool, error) {
 	slices.SortFunc(out, func(a, b model.BackupPool) int { return strings.Compare(a.Name+"\x00"+a.ID, b.Name+"\x00"+b.ID) })
 	var conns map[string]syncthing.Connection // asked once, only for a waiting pool
 	for i := range out {
-		if !out[i].Member {
+		if !out[i].Member || m.ready() != nil { // nobody sees whether it is complete
 			continue
 		}
 		fs, err := m.d.API.FolderStatus(ctx, DataFolderID(out[i].ID))
@@ -97,6 +97,8 @@ func (m *Manager) DeviceName(device string) string {
 
 // DevicesSeen lists the other members of all member pools with when
 // Syncthing last saw them (spec §6.1 hint).
+//
+// While paused it is refused: this device then sees nobody.
 func (m *Manager) DevicesSeen(ctx context.Context) ([]model.SeenDevice, error) {
 	m.mu.Lock()
 	byID := map[string]*model.SeenDevice{}
@@ -123,6 +125,9 @@ func (m *Manager) DevicesSeen(ctx context.Context) ([]model.SeenDevice, error) {
 		}
 	}
 	m.mu.Unlock()
+	if err := m.ready(); err != nil {
+		return nil, err
+	}
 	stats, err := m.d.API.DeviceStats(ctx)
 	if err != nil {
 		return nil, err

@@ -22,6 +22,7 @@ type Input struct {
 	LastChange time.Time
 	Status     Status
 	Settings   Settings
+	ResumedAt  time.Time // when the last pause of this device ended, zero: never
 }
 
 // Decision says what to do now. Next is when to look again (zero: on the
@@ -68,6 +69,11 @@ func Decide(in Input) Decision {
 		// Uninitialised status: count from now, so an incomplete pool
 		// waits the full interval instead of getting a partial run at once.
 		base = in.Now
+	}
+	// A pause is not time the pool was left without a backup: one still
+	// catching up after it gets no partial archive at once.
+	if in.ResumedAt.After(base) && !in.ResumedAt.After(in.Now) { // later: the clock was set back
+		base = in.ResumedAt
 	}
 	changed := st.LastSuccess.IsZero() || st.State == StateFailing || in.LastChange.After(st.LastSuccess)
 	if !changed {
