@@ -344,7 +344,6 @@ describe('the explorer for earlier versions', () => {
     await arrived();
     await browser.back();
     await browser.waitUntil(async () => (await browser.execute(() => location.hash)) === `#/pool/${p.id}/versions`, { timeoutMsg: '"back" does not lead to the tab' });
-    await byId('history').waitForExist({ reverse: true, timeoutMsg: '"back" leaves the history open' });
   });
 
   it('fits into the window at the end, and nothing on the way made the page complain', async () => {

@@ -58,7 +58,10 @@ func TestRunKilledAnywhere(t *testing.T) {
 			if unit {
 				b.fakeUnitIn()
 				env = append(env, "KILL_TEST_UNIT=1")
-				exec.Command(b.o.systemctlBin, "--user", "start", unitName).Run()
+				if out, err := exec.Command(b.o.systemctlBin, "--user", "start", unitName).CombinedOutput(); err != nil {
+					t.Errorf("start: %v %s", err, out)
+					return
+				}
 				for b.o.Socket() == "" {
 					time.Sleep(10 * time.Millisecond)
 				}
