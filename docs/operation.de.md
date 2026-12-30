@@ -34,7 +34,7 @@ scripts/install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--
 | Option | Wirkung |
 |---|---|
 | (keine) | neuestes Release, Daemon und GUI |
-| `--version v0.7.0` | ein bestimmtes Release-Tag |
+| `--version v0.8.0` | ein bestimmtes Release-Tag |
 | `--no-gui` | nur der Daemon (Client ohne Bildschirm) |
 | `--no-service` | die systemd-Unit nicht anfassen und den Daemon nicht neu starten |
 | `--from DIR` | die Release-Dateien aus `DIR` nehmen statt herunterladen (offline, siehe 1.4) |
@@ -101,15 +101,15 @@ Jedes Release (Tag `v*`) enthält diese Dateien:
 Ohne Checkout kannst du `install.sh` selbst holen und wie in 1.1 verwenden:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.7.0/scripts/install.sh
-bash install.sh --version v0.7.0
+curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.8.0/scripts/install.sh
+bash install.sh --version v0.8.0
 ```
 
 Oder seine Schritte von Hand ausführen (nur der Daemon):
 
 ```bash
 mkdir -p ~/blackup-release && cd ~/blackup-release
-gh release download v0.7.0 -R masteradmin-ch/blackup
+gh release download v0.8.0 -R masteradmin-ch/blackup
 sha256sum -c SHA256SUMS                              # every line must say OK
 install -Dm755 blackup-linux-amd64 ~/.local/bin/blackup
 mkdir -p ~/.config/systemd/user
@@ -204,7 +204,7 @@ letzte Ergebnis. Abschalten mit `blackup update --auto-check off`.
    Tag ausgecheckt sein:
 
    ```bash
-   git fetch --tags && git checkout v0.7.0
+   git fetch --tags && git checkout v0.8.0
    scripts/hub/setup.sh <service-user>@<hub> [--jump <host>]
    git checkout main
    ```
@@ -637,7 +637,7 @@ Paused until 14:30.
 Resume with: blackup resume
 
 Device:    desktop (…)
-Version:   blackup 0.7.0
+Version:   blackup v0.8.0
 Syncthing: v2.2.0 stopped while paused
 
 NAME      STATUS  STATE   MEMBERS  ONLINE  SYNCED  UP-TO-DATE  PATH
