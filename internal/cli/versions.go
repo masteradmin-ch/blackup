@@ -166,6 +166,20 @@ func parseAt(s string, now time.Time) (time.Time, error) {
 	return time.Date(by, bm, bd, h, mi, 0, 0, now.Location()), nil
 }
 
+// endsInMinuteRE matches a time that was typed to the minute, without seconds.
+var endsInMinuteRE = regexp.MustCompile(`(^|[ T])[0-9]{1,2}:[0-9]{2}$`)
+
+// parseAtEnd is parseAt for --at of pool browse and pool restore, which take
+// what was there at or before a time. Times are shown to the minute, so one
+// typed like that includes the whole minute.
+func parseAtEnd(s string, now time.Time) (time.Time, error) {
+	t, err := parseAt(s, now)
+	if err == nil && endsInMinuteRE.MatchString(s) {
+		t = t.Add(time.Minute - time.Nanosecond) // versions.TimeText shows it as typed
+	}
+	return t, err
+}
+
 func (a *App) poolVersionsCmd() *cobra.Command {
 	return &cobra.Command{Use: "versions <pool> <path>", Short: "List earlier versions of a file or folder (also deleted ones)", Args: nArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -216,7 +230,11 @@ func printVersions(w io.Writer, v model.VersionsView) {
 					where = "in the backup of " + localMinute(f.First)
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", escapeControl(f.ID), localMinute(f.Mtime), humanBytes(f.Size), where)
+			changed := "-" // a time that no answer can hold
+			if !f.Mtime.IsZero() {
+				changed = localMinute(f.Mtime)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", escapeControl(f.ID), changed, humanBytes(f.Size), where)
 		}
 	}
 	tw.Flush()
@@ -274,16 +292,36 @@ func (a *App) hintWait(ctx context.Context, s api.Full) (stop func()) {
 
 func (a *App) poolRestoreCmd() *cobra.Command {
 	var at, version, to string
-	var inPlace bool
-	cmd := &cobra.Command{Use: "restore <pool> <path>... (--at <time> | --version <id>) [--to <dir> | --in-place]",
+	var inPlace, beside, dryRun, yes bool
+	cmd := &cobra.Command{Use: "restore <pool> <path>... (--at <time> | --version <id>) [--to <dir> | --in-place | --beside] [--dry-run]",
 		Short: "Bring files or folders back to an earlier state", Args: minArgs(2),
+		Long: `Without --to, --in-place or --beside the files go into a new folder below the
+restore folder, outside the pool.
+
+--at goes by the changed time of each file, across everything that is known of
+it: the version that was in place then. For a folder it is the newest backup
+taken at or before that time. (pool browse --at always picks a backup.) As
+there, a time given to the minute counts that whole minute.
+
+--beside puts a copy of one file or folder next to the original, with the
+version's time in its name. The copy goes to every device of the pool, so from
+1 GB on it asks first; --yes answers that.
+
+--dry-run writes nothing and tells what the restore would do.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			req := model.RestoreRequest{Pool: args[0], Paths: args[1:], Version: version, InPlace: inPlace}
+			req := model.RestoreRequest{Pool: args[0], Paths: args[1:], Version: version, InPlace: inPlace, Beside: beside}
 			if (at == "") == (version == "") {
 				return usagef("give exactly one of --at and --version (see blackup pool versions)")
 			}
+			// what the daemon refuses too, but --at is resolved before it is asked
+			switch {
+			case beside && (inPlace || to != ""):
+				return usagef("a copy beside the original excludes --to and --in-place")
+			case beside && len(req.Paths) != 1:
+				return usagef("a copy beside the original is made of exactly one file or folder")
+			}
 			if at != "" {
-				t, err := parseAt(at, time.Now())
+				t, err := parseAtEnd(at, time.Now())
 				if err != nil {
 					return err
 				}
@@ -300,8 +338,39 @@ func (a *App) poolRestoreCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if beside || dryRun { // an older daemon would restore elsewhere instead
+				if err := needExplorer(cmd.Context(), s); err != nil {
+					return err
+				}
+			}
+			// note is what a dry run says of the choice --at made
+			note := ""
+			switch {
+			case req.At == nil:
+			case beside || dryRun && len(req.Paths) == 1:
+				id, err := versionAt(cmd.Context(), s, req)
+				if err != nil {
+					return err
+				}
+				note = "--at chooses " + escapeControl(id)
+				// The current file is no version that can be restored in place: with
+				// the time the daemon says what the restore would.
+				if !inPlace || id != model.SourceCurrent {
+					req.Version, req.At = id, nil
+				}
+			case dryRun:
+				note = "For several paths, what --at chooses comes from the list on this device; the restore may choose differently."
+			}
+			if dryRun {
+				return a.previewRestore(cmd.Context(), s, req, note)
+			}
+			if beside && !yes {
+				if err := a.confirmCopy(cmd, s, req); err != nil {
+					return err
+				}
+			}
 			stop := func() {}
-			if version == "" || strings.HasPrefix(version, model.SourceBackup+":") {
+			if req.Version == "" || strings.HasPrefix(req.Version, model.SourceBackup+":") {
 				stop = a.hintWait(cmd.Context(), s)
 			}
 			sum, err := s.Restore(cmd.Context(), req)
@@ -310,20 +379,49 @@ func (a *App) poolRestoreCmd() *cobra.Command {
 				return err
 			}
 			sum.Skipped = nonNil(sum.Skipped)
-			return a.out(sum, func(w io.Writer) {
-				fmt.Fprintf(w, "Restored %d files, %d folders, %d links (%s) from %s to %s\n", sum.Files, sum.Dirs, sum.Links,
-					humanBytes(sum.Bytes), escapeControl(sum.Source), escapeControl(sum.Target))
-				if sum.Replaced > 0 {
-					fmt.Fprintf(w, "%d replaced files were kept in .stversions\n", sum.Replaced)
-				}
-				for _, s := range sum.Skipped {
-					fmt.Fprintln(w, "skipped:", escapeControl(s))
-				}
-			})
+			return a.out(sum, func(w io.Writer) { printRestored(w, sum, beside) })
 		}}
-	cmd.Flags().StringVar(&at, "at", "", "the state at that time (2h, 3d, \"yesterday 18:00\", 2026-10-08 18:00)")
+	cmd.Flags().StringVar(&at, "at", "", "the state at that time, by each file's changed time (2h, 3d, \"yesterday 18:00\", 2026-10-08 18:00)")
 	cmd.Flags().StringVar(&version, "version", "", "a version id from blackup pool versions")
 	cmd.Flags().StringVar(&to, "to", "", "restore into this (new or empty) folder")
 	cmd.Flags().BoolVar(&inPlace, "in-place", false, "write back into the pool (replaced files are kept in .stversions)")
+	cmd.Flags().BoolVar(&beside, "beside", false, "put a copy next to the original, on every device of the pool")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "write nothing, tell what would happen")
+	cmd.Flags().BoolVar(&yes, "yes", false, "with --beside: do not ask before a large copy")
 	return cmd
+}
+
+func printRestored(w io.Writer, sum model.RestoreSummary, beside bool) {
+	switch {
+	case beside && sum.Target == "":
+		fmt.Fprintln(w, "No copy was made.")
+	case beside:
+		fmt.Fprintf(w, "Copied next to the original: %s\n", escapeControl(sum.Target))
+		fmt.Fprintf(w, "%s, %s, %s (%s) from %s\n", filesText(sum.Files), countText(sum.Dirs, "folder"), countText(sum.Links, "link"),
+			humanBytes(sum.Bytes), escapeControl(sum.Source))
+	default:
+		fmt.Fprintf(w, "Restored %d files, %d folders, %d links (%s) from %s to %s\n", sum.Files, sum.Dirs, sum.Links,
+			humanBytes(sum.Bytes), escapeControl(sum.Source), escapeControl(sum.Target))
+	}
+	if sum.Replaced > 0 {
+		fmt.Fprintf(w, "%d replaced files were kept in .stversions\n", sum.Replaced)
+	}
+	if sum.Unchanged > 0 {
+		fmt.Fprintf(w, "%s already the same\n", filesAre(sum.Unchanged, "was", "were"))
+	}
+	for _, s := range sum.Skipped {
+		fmt.Fprintln(w, "skipped:", escapeControl(s))
+	}
+	if more := sum.SkippedCount() - len(sum.Skipped); more > 0 {
+		fmt.Fprintf(w, "skipped: and %d more\n", more)
+	}
+}
+
+// filesAre is "1 file is" or "2 files are", with the verb in both numbers.
+func filesAre(n int, one, many string) string {
+	verb := many
+	if n == 1 {
+		verb = one
+	}
+	return filesText(n) + " " + verb
 }

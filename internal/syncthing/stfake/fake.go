@@ -24,10 +24,11 @@ type Fake struct {
 	PendingDev  map[string]syncthing.PendingDevice
 	PendingFld  map[string]syncthing.PendingFolder
 	StatusM     map[string]syncthing.FolderStatus
-	CompletionM map[string]syncthing.Completion // key folder + "/" + device
-	NeedM       map[string]syncthing.NeedPage   // key folder
-	RemoteNeedM map[string][]syncthing.NeedFile // key folder + "/" + device
-	LocalFileM  map[string]syncthing.FileInfo   // key folder + "/" + file
+	CompletionM map[string]syncthing.Completion  // key folder + "/" + device
+	NeedM       map[string]syncthing.NeedPage    // key folder
+	RemoteNeedM map[string][]syncthing.NeedFile  // key folder + "/" + device
+	LocalFileM  map[string]syncthing.FileInfo    // key folder + "/" + file
+	TreeM       map[string][]syncthing.TreeEntry // key folder
 	Conns       map[string]syncthing.Connection
 	Stats       map[string]syncthing.DeviceStat
 	Options     map[string]any
@@ -52,6 +53,7 @@ func New(myID string) *Fake {
 		NeedM:       map[string]syncthing.NeedPage{},
 		RemoteNeedM: map[string][]syncthing.NeedFile{},
 		LocalFileM:  map[string]syncthing.FileInfo{},
+		TreeM:       map[string][]syncthing.TreeEntry{},
 		Conns:       map[string]syncthing.Connection{},
 		Stats:       map[string]syncthing.DeviceStat{},
 		Options:     map[string]any{},
@@ -370,6 +372,20 @@ func (f *Fake) RemoteNeed(_ context.Context, folder, device string, page, perPag
 	all := f.RemoteNeedM[folder+"/"+device]
 	lo, hi := window(len(all), page, perPage)
 	return slices.Clone(all[lo:hi]), nil
+}
+
+// Browse returns TreeM[folder]. Like real Syncthing, an unknown folder and a
+// paused one are an error, with status 500.
+func (f *Fake) Browse(_ context.Context, folder string) ([]syncthing.TreeEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("Browse"); err != nil {
+		return nil, err
+	}
+	if fl, ok := f.FoldersM[folder]; !ok || fl.Paused {
+		return nil, &syncthing.HTTPError{Status: 500, Body: "no such folder"}
+	}
+	return f.TreeM[folder], nil
 }
 
 func (f *Fake) LocalFile(_ context.Context, folder, file string) (syncthing.FileInfo, bool, error) {

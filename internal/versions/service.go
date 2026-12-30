@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
-	"github.com/masteradmin-ch/blackup/internal/capped"
+	"github.com/masteradmin-ch/blackup/internal/catalogue"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/syncname"
+	"github.com/masteradmin-ch/blackup/internal/syncthing"
 )
 
 // Pools lists the pools of this device (pool.Manager).
@@ -26,21 +28,37 @@ type Pools interface {
 	BackupPools(ctx context.Context) ([]model.BackupPool, error)
 }
 
-// Archives is this device's backup (backup.Manager): the archive index and
-// export-tar.
+// Archives is this device's backup (backup.Manager): the archive index, the
+// catalogue made of it and export-tar.
 type Archives interface {
 	HasBackup(poolID string) bool
 	IndexedArchives(poolID string) ([]borg.Archive, error)
 	IndexedItems(poolID, archive string) ([]borg.Item, error)
+	// Catalogue is shared: do not change it.
+	Catalogue(poolID string) (*catalogue.Catalogue, error)
 	Export(ctx context.Context, poolID, archive string, paths []string, w io.Writer) error
 }
 
 type Deps struct {
-	Pools      Pools
-	Backup     Archives // nil: this device keeps no backup
+	Pools  Pools
+	Backup Archives // nil: this device keeps no backup
+	// Tree and File ask Syncthing for the explorer (pool.Manager's PoolTree
+	// and PoolFile); nil: Syncthing cannot be asked.
+	Tree       func(ctx context.Context, poolID string) (Tree, error)
+	File       func(ctx context.Context, poolID, path string) (info syncthing.FileInfo, ok bool, err error)
 	RestoreDir string
-	Now        func() time.Time
-	Log        *slog.Logger
+	// FreeSpace is how many bytes can be written to the file system of a
+	// folder; nil: a restore does not check it.
+	FreeSpace func(dir string) (int64, error)
+	// Paused reports whether syncing is paused, Conflicts how many conflict
+	// copies a pool had when they were last counted; for the preview of a
+	// restore. nil: not known, which counts as no and none.
+	Paused    func() bool
+	Conflicts func(poolID string) int
+	// JobEnded is called when a restore that ran as a job has ended; may be nil.
+	JobEnded func()
+	Now      func() time.Time
+	Log      *slog.Logger
 
 	// Asking a hub (spec §7a.6): Self is this device's ID, DeviceName its
 	// name (for the key comment), RemoteDir holds remote.json, KeyFile is
@@ -49,7 +67,10 @@ type Deps struct {
 	DeviceName string
 	RemoteDir  string
 	KeyFile    string
-	KeyGen     func(ctx context.Context, keyFile, comment string) error
+	// CatalogueDir holds the copies of the hub's lists of versions ("": they
+	// are lost when the daemon ends).
+	CatalogueDir string
+	KeyGen       func(ctx context.Context, keyFile, comment string) error
 	// Dial builds the call to a hub (remote.Client in the daemon); nil:
 	// this device cannot ask a hub.
 	Dial func(target, keyFile string) func(ctx context.Context, req model.RemoteRequest, w io.Writer) error
@@ -64,6 +85,11 @@ type Service struct {
 	// poolsTimeout bounds each pool listing (it asks Syncthing); tests
 	// shorten it.
 	poolsTimeout time.Duration
+	started      time.Time // when it was made
+	copies       *hubCopies
+	contents     contents
+	jobs         restoreJobs
+	served       served
 }
 
 // poolsTimeout bounds a pool listing like the backup's (spec §12p).
@@ -88,7 +114,7 @@ func NewService(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &Service{d: d, poolsTimeout: poolsTimeout}
+	s := &Service{d: d, poolsTimeout: poolsTimeout, started: d.Now(), copies: newHubCopies()}
 	s.hub = s.HubCall
 	return s
 }
@@ -147,6 +173,9 @@ func poolRel(p model.BackupPool, in string) (string, error) {
 		}
 		in = r
 	}
+	if !syncname.Fits(in) {
+		return "", errors.New("the path is too long or too deep")
+	}
 	return CleanRel(in)
 }
 
@@ -204,11 +233,11 @@ func (s *Service) local(p model.BackupPool, rel string) (model.VersionsView, err
 	}
 	v.Files = append(v.Files, kept...)
 	if s.hasBackup(p.ID) {
-		as, err := s.d.Backup.IndexedArchives(p.ID)
+		c, err := s.d.Backup.Catalogue(p.ID)
 		if err != nil {
 			return v, err
 		}
-		files, points, dir, ferr := FromArchives(as, func(a string) ([]borg.Item, error) { return s.d.Backup.IndexedItems(p.ID, a) }, rel)
+		files, points, dir, ferr := FromCatalogue(c, rel)
 		if ferr != nil {
 			v.Notes = append(v.Notes, ferr.Error())
 		}
@@ -269,32 +298,23 @@ func (s *Service) Versions(ctx context.Context, req model.VersionsRequest) (mode
 	if err != nil {
 		return model.VersionsView{}, model.WithKind(model.KindUsage, err)
 	}
-	return s.find(ctx, p, rel)
+	return find(ctx, s.lookup, p, rel)
 }
 
-// view is everything this device can tell about rel: its own versions, its
-// backup and, if it keeps no backup itself, the hub's (spec §7a.4). A hub
-// that cannot be asked is a note; the local versions come all the same.
-func (s *Service) view(ctx context.Context, p model.BackupPool, rel string) (model.VersionsView, error) {
-	v, _, err := s.lookup(ctx, p, rel)
-	return v, err
-}
+// finder gathers what is known of the versions of rel. hubErr is why the hub's
+// are not among them (nil if they are, or no hub is set up), for callers that
+// must not go on without them; for the others it is also a note.
+type finder func(ctx context.Context, p model.BackupPool, rel string) (v model.VersionsView, hubErr, err error)
 
-// lookup is view that also returns why the hub could not be asked (nil if
-// it answered or no hub is set up), for callers that must not go on
-// without the hub's versions.
+// lookup is everything this device can tell about rel: its own versions, its
+// backup and, if it keeps no backup itself, the hub's (spec §7a.4), which is
+// asked for them.
 func (s *Service) lookup(ctx context.Context, p model.BackupPool, rel string) (model.VersionsView, error, error) {
 	v, err := s.local(p, rel)
 	if err != nil || s.hasBackup(p.ID) || s.remoteTarget() == "" {
 		return v, nil, err
 	}
-	buf := capped.New(maxHubAnswer)
-	hctx, cancel := context.WithTimeout(ctx, hubListTimeout)
-	err = s.hub(hctx, model.RemoteRequest{Op: "versions", Pool: p.ID, Path: rel}, buf)
-	if err != nil && ctx.Err() == nil && errors.Is(hctx.Err(), context.DeadlineExceeded) {
-		err = slowHub() // reached, but too slow: not "not reachable"
-	}
-	cancel()
+	answer, err := s.askList(ctx, model.RemoteRequest{Op: "versions", Pool: p.ID, Path: rel})
 	if errors.Is(err, ErrNoHub) {
 		return v, nil, nil
 	}
@@ -302,12 +322,14 @@ func (s *Service) lookup(ctx context.Context, p model.BackupPool, rel string) (m
 	v.Notes = slices.DeleteFunc(v.Notes, func(n string) bool { return n == noHubNote })
 	if err != nil {
 		v.Notes = append(v.Notes, err.Error())
+		v.HubUnknown = hubUnknown(err).Error()
 		return v, err, nil
 	}
 	var hv model.VersionsView
-	if err := json.Unmarshal(buf.Bytes(), &hv); err != nil {
+	if err := json.Unmarshal(answer, &hv); err != nil {
 		herr := fmt.Errorf("the hub answered nonsense: %v", err)
 		v.Notes = append(v.Notes, herr.Error())
+		v.HubUnknown = hubUnknown(herr).Error()
 		return v, herr, nil
 	}
 	for _, n := range hv.Notes {
@@ -316,8 +338,14 @@ func (s *Service) lookup(ctx context.Context, p model.BackupPool, rel string) (m
 	// Only what the hub may contribute: its kept versions and its backups.
 	files := slices.DeleteFunc(hv.Files, func(f model.FileVersion) bool { return f.Source != model.SourceHub && f.Source != model.SourceBackup })
 	points := slices.DeleteFunc(hv.Points, func(pt model.FolderPoint) bool { return pt.Source != model.SourceBackup })
+	addHubVersions(&v, hv.Kind == model.KindDir, files, points)
+	return v, nil, nil
+}
+
+// addHubVersions adds what the hub has of a path to what is known here.
+func addHubVersions(v *model.VersionsView, dir bool, files []model.FileVersion, points []model.FolderPoint) {
 	switch {
-	case hv.Kind == model.KindDir || v.Kind == model.KindDir:
+	case dir || v.Kind == model.KindDir:
 		v.Kind, v.Files = model.KindDir, []model.FileVersion{}
 		v.Points = append(v.Points, points...)
 		slices.SortStableFunc(v.Points, func(a, b model.FolderPoint) int { return b.Time.Compare(a.Time) })
@@ -326,18 +354,17 @@ func (s *Service) lookup(ctx context.Context, p model.BackupPool, rel string) (m
 		v.Files = append(v.Files, files...)
 		Sort(v.Files)
 	}
-	return v, nil, nil
 }
 
-// find is view, trying rel's other Unicode normalization form (see
+// find is look, trying rel's other Unicode normalization form (see
 // unicode.go) when rel itself is unknown everywhere.
-func (s *Service) find(ctx context.Context, p model.BackupPool, rel string) (model.VersionsView, error) {
-	v, err := s.view(ctx, p, rel)
+func find(ctx context.Context, look finder, p model.BackupPool, rel string) (model.VersionsView, error) {
+	v, _, err := look(ctx, p, rel)
 	if err != nil || v.Kind != model.KindMissing {
 		return v, err
 	}
 	for _, f := range otherForms(rel) {
-		if w, err := s.view(ctx, p, f); err == nil && w.Kind != model.KindMissing {
+		if w, _, err := look(ctx, p, f); err == nil && w.Kind != model.KindMissing {
 			return w, nil
 		}
 	}
@@ -346,11 +373,11 @@ func (s *Service) find(ctx context.Context, p model.BackupPool, rel string) (mod
 
 // spelling is rel as the pool stores it: rel, or its other normalization
 // form if only that one is known.
-func (s *Service) spelling(ctx context.Context, p model.BackupPool, rel string) (string, error) {
+func spelling(ctx context.Context, look finder, p model.BackupPool, rel string) (string, error) {
 	if len(otherForms(rel)) == 0 {
 		return rel, nil
 	}
-	v, err := s.find(ctx, p, rel)
+	v, err := find(ctx, look, p, rel)
 	if err != nil {
 		return "", err
 	}
@@ -358,7 +385,8 @@ func (s *Service) spelling(ctx context.Context, p model.BackupPool, rel string) 
 }
 
 // group is one source of a restore: everything from one archive, or the
-// local files to pack into a tar.
+// local files to pack into a tar. An archive or a hub gives everything at or
+// below paths, local entries come under their own names.
 type group struct {
 	archive    string       // backup:<archive> of this device
 	hubVersion string       // a version the hub exports (hub:… or backup:…)
@@ -378,13 +406,26 @@ func overlap(ps []string) bool {
 	return false
 }
 
+// Restore brings back one version, or what was there at a time. It is tied to
+// ctx; see RestoreStart for one that is not.
 func (s *Service) Restore(ctx context.Context, req model.RestoreRequest) (model.RestoreSummary, error) {
-	usage := func(f string, a ...any) (model.RestoreSummary, error) {
-		return model.RestoreSummary{}, model.Errorf(model.KindUsage, f, a...)
-	}
+	nothing := model.RestoreSummary{Skipped: []string{}}
 	p, err := s.pool(ctx, req.Pool)
 	if err != nil {
-		return model.RestoreSummary{}, err
+		return nothing, err
+	}
+	if !s.jobs.enter(p.ID) {
+		return nothing, errRestoring
+	}
+	defer s.jobs.leave(p.ID)
+	return s.restore(ctx, p, req, nil)
+}
+
+// restorePaths checks what a request tells by itself, and returns its paths
+// below the pool folder.
+func restorePaths(p model.BackupPool, req model.RestoreRequest) ([]string, error) {
+	usage := func(f string, a ...any) ([]string, error) {
+		return nil, model.Errorf(model.KindUsage, f, a...)
 	}
 	switch {
 	case len(req.Paths) == 0:
@@ -393,6 +434,12 @@ func (s *Service) Restore(ctx context.Context, req model.RestoreRequest) (model.
 		return usage("give exactly one of --at and --version")
 	case req.InPlace && req.To != "":
 		return usage("--to and --in-place exclude each other")
+	case req.Beside && (req.InPlace || req.To != ""):
+		return usage("a copy beside the original excludes --to and --in-place")
+	case req.Beside && len(req.Paths) != 1:
+		return usage("a copy beside the original is made of exactly one file or folder")
+	case req.Beside && req.Version == "":
+		return usage("a copy beside the original needs --version")
 	case req.InPlace && req.Version == model.SourceCurrent:
 		return usage("restoring the current state in place changes nothing")
 	case req.To != "" && !filepath.IsAbs(req.To):
@@ -409,51 +456,116 @@ func (s *Service) Restore(ctx context.Context, req model.RestoreRequest) (model.
 	if len(rels) > 1 && slices.Contains(rels, "") {
 		return usage("the pool root (.) must be the only path to restore")
 	}
+	if req.Beside && rels[0] == "" {
+		return usage("the whole pool cannot be copied beside itself")
+	}
+	return rels, nil
+}
+
+// choose decides where each path of a request comes from, see plan. look must
+// not be nil.
+func (s *Service) choose(ctx context.Context, p model.BackupPool, req model.RestoreRequest, look finder) ([]group, time.Time, []string, error) {
+	rels, err := restorePaths(p, req)
+	if err != nil {
+		return nil, time.Time{}, nil, err
+	}
 	for i, rel := range rels {
-		if rels[i], err = s.spelling(ctx, p, rel); err != nil {
-			return model.RestoreSummary{}, err
+		if rels[i], err = spelling(ctx, look, p, rel); err != nil {
+			return nil, time.Time{}, nil, err
 		}
 	}
 	if overlap(rels) {
-		return usage("paths overlap; name each file or folder once")
+		return nil, time.Time{}, nil, model.Errorf(model.KindUsage, "paths overlap; name each file or folder once")
 	}
-	groups, when, skipped, err := s.plan(ctx, p, rels, req, true)
+	return s.plan(ctx, p, rels, req, look)
+}
+
+// restore does what Restore says. written, if not nil, counts the files as they
+// are written.
+func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.RestoreRequest, written *atomic.Int64) (sum model.RestoreSummary, err error) {
+	defer func() {
+		if sum.Skipped == nil { // also with an error it is a list
+			sum.Skipped = []string{}
+		}
+	}()
+	if needsFolder(req) {
+		if err := folderThere(p); err != nil {
+			return model.RestoreSummary{}, err
+		}
+	}
+	look := s.lookup
+	if req.Version != "" { // it says where to go, the hub need not be asked first
+		look = s.listedFirst
+	}
+	groups, when, skipped, err := s.choose(ctx, p, req, look)
 	if err != nil {
 		return model.RestoreSummary{}, err
+	}
+	if req.Beside {
+		return s.restoreBeside(ctx, p, groups[0], s.stateTime(ctx, p, req.Version, when), written)
 	}
 	target, made, err := s.target(p, req, when)
 	if err != nil {
 		return model.RestoreSummary{}, err
 	}
-	total := model.RestoreSummary{Target: target, Skipped: skipped}
+	if err := s.checkSpace(ctx, p, groups, target, req.InPlace); err != nil {
+		removeEmpty(made)
+		return model.RestoreSummary{}, err
+	}
+	total := model.RestoreSummary{Target: target}
+	total.Skip(len(skipped), skipped...)
 	var labels []string
 	for _, g := range groups {
-		sum, err := s.runGroup(ctx, p, g, target, req.InPlace)
+		sum, err := s.runGroup(ctx, p, g, func(r io.Reader, opt ExtractOptions) (model.RestoreSummary, error) {
+			if req.InPlace { // finding out what to write can take long
+				if err := folderThere(p); err != nil {
+					return model.RestoreSummary{}, err
+				}
+			}
+			opt.InPlace, opt.written = req.InPlace, written
+			return Extract(r, target, opt)
+		})
 		total.Files += sum.Files
 		total.Dirs += sum.Dirs
 		total.Links += sum.Links
 		total.Replaced += sum.Replaced
+		total.Unchanged += sum.Unchanged
 		total.Bytes += sum.Bytes
-		total.Skipped = append(total.Skipped, sum.Skipped...)
+		total.Skip(sum.SkippedCount(), sum.Skipped...)
 		labels = append(labels, g.label)
 		total.Source = strings.Join(labels, ", ")
 		if err != nil {
-			for _, d := range made {
-				_ = os.Remove(d) // only folders that stayed empty
+			removeEmpty(made)
+			if n := total.Files + total.Links; req.InPlace && n > 0 {
+				err = brokenOff(err, n)
 			}
 			return total, err
 		}
 	}
-	s.d.Log.Info("restored", "pool", p.Name, "target", target, "source", total.Source, "files", total.Files, "replaced", total.Replaced)
+	s.d.Log.Info("restored", "pool", p.Name, "target", target, "source", total.Source, "files", total.Files, "replaced", total.Replaced, "unchanged", total.Unchanged)
 	return total, nil
 }
 
-// runGroup streams one group through Extract. The producer (borg's export
+// brokenOff adds to err that n files are restored already: what is the same
+// version is not written once more.
+func brokenOff(err error, n int) error {
+	were := "files were"
+	if n == 1 {
+		were = "file was"
+	}
+	msg := fmt.Errorf("%w; %d %s already restored; run it again to finish", err, n, were)
+	return model.WithCode(model.KindOf(err), model.CodeOf(err), msg)
+}
+
+// runGroup streams one group through extract (Extract, with options that pick
+// what belongs to the group), until ctx ends. The producer (borg's export
 // or the local tar) writes into a pipe; after Extract has read the end
 // marker the rest (borg's padding) is read too, so the producer can finish,
 // and its error reaches the restore through the pipe.
-func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, target string, inPlace bool) (model.RestoreSummary, error) {
+func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, extract func(io.Reader, ExtractOptions) (model.RestoreSummary, error)) (model.RestoreSummary, error) {
 	pr, pw := io.Pipe()
+	// Not every producer looks at ctx: the restore ends with it all the same.
+	defer context.AfterFunc(ctx, func() { pw.CloseWithError(ctx.Err()) })()
 	done := make(chan error, 1)
 	var localSkipped []string // written before done is sent
 	go func() {
@@ -462,6 +574,9 @@ func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, tar
 		case g.hubVersion != "":
 			// The pool root goes as [""] (F12); the hub exports it whole.
 			err = s.hub(ctx, model.RemoteRequest{Op: "export", Pool: p.ID, Version: g.hubVersion, Paths: g.paths}, pw)
+			if errors.Is(err, model.ErrHubUnreachable) {
+				err = model.WithCode(model.KindConflict, model.CodeHubUnreachable, err)
+			}
 		case g.archive != "":
 			var paths []string
 			if !slices.Contains(g.paths, "") {
@@ -482,21 +597,40 @@ func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, tar
 	for _, e := range g.local {
 		only = append(only, e.name)
 	}
-	opt := ExtractOptions{InPlace: inPlace, Now: s.d.Now()}
+	opt := ExtractOptions{Now: s.d.Now()}
 	if !slices.Contains(only, "") {
 		opt.Only = func(rel string) bool {
 			return slices.ContainsFunc(only, func(o string) bool { return rel == o || strings.HasPrefix(rel, o+"/") })
 		}
 	}
-	sum, err := Extract(pr, target, opt)
+	sum, err := extract(untilDone{ctx, pr}, opt)
 	if err == nil {
 		if _, derr := io.Copy(io.Discard, io.LimitReader(pr, drainLimit)); derr != nil {
 			err = derr
 		}
 	}
 	pr.CloseWithError(errRestoreEnded)
-	perr := <-done
-	sum.Skipped = append(localSkipped, sum.Skipped...)
+	var perr error
+	select {
+	case perr = <-done:
+	case <-ctx.Done():
+		select {
+		case perr = <-done:
+		case <-time.After(producerGrace): // localSkipped is not ours yet
+			if err == nil {
+				err = ctx.Err()
+			}
+			return sum, err
+		}
+	}
+	// What could not be read here, or was replaced while it was read, is named
+	// like everything else that is left out. That does not stop a copy beside
+	// either: the rest is worth having. (A file that shrinks while it is read
+	// breaks the stream.)
+	all := model.RestoreSummary{Skipped: []string{}}
+	all.Skip(len(localSkipped), localSkipped...)
+	all.Skip(sum.SkippedCount(), sum.Skipped...)
+	sum.Skipped, sum.SkippedTotal = all.Skipped, all.SkippedTotal
 	// The producer's error is the cause when the stream broke because of it.
 	if perr != nil && (err == nil || errors.Is(err, perr)) {
 		err = perr
@@ -504,58 +638,103 @@ func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, tar
 	return sum, err
 }
 
-// target prepares the folder to restore into (spec §7a.5): the pool itself,
-// --to (new or empty), or a new folder <RestoreDir>/<pool>-<time>. A target
-// that is not the pool must lie outside it (it would sync, and a restore of
-// the current state would copy into itself). made are the folders the
-// restore created, deepest first.
+// producerGrace is how long a restore whose ctx has ended waits for the end of
+// what gives it the data: borg may need a while to stop. A var for tests.
+var producerGrace = 3 * time.Second
+
+// untilDone is r until ctx ends: not every producer looks at ctx.
+type untilDone struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (u untilDone) Read(b []byte) (int, error) {
+	if err := u.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return u.r.Read(b)
+}
+
+// targetDir is the folder of a restore (spec §7a.5): the pool itself, --to (new
+// or empty), or the restore folder, in which target makes a new one. A target
+// that is not the pool must lie outside it (it would sync, and a restore of the
+// current state would copy into itself). It may not exist yet.
+func (s *Service) targetDir(p model.BackupPool, req model.RestoreRequest) (string, error) {
+	if req.InPlace || req.Beside {
+		return p.Path, nil
+	}
+	if req.To == "" {
+		if s.d.RestoreDir == "" {
+			return "", model.Errorf(model.KindUsage, "no restore folder is configured; name one with --to")
+		}
+		if _, inside := within(p.Path, s.d.RestoreDir); inside {
+			return "", model.Errorf(model.KindUsage, "the restore folder %s lies inside the pool; name a target outside it with --to", s.d.RestoreDir)
+		}
+		return s.d.RestoreDir, nil
+	}
+	to := filepath.Clean(req.To)
+	if _, inside := within(p.Path, to); inside {
+		return "", model.Errorf(model.KindUsage, "restore target must be outside the pool; use --in-place to write into the pool")
+	}
+	fi, err := os.Stat(to)
+	switch {
+	case err == nil && !fi.IsDir():
+		return "", model.Errorf(model.KindUsage, "target %s is not a folder", to)
+	case err == nil:
+		es, err := os.ReadDir(to)
+		if err != nil {
+			return "", err
+		}
+		if len(es) > 0 {
+			return "", model.Errorf(model.KindUsage, "target %s is not empty", to)
+		}
+		return to, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", err
+	}
+	if link := danglingLink(to); link != "" {
+		return "", model.Errorf(model.KindUsage, "target %s: %s is a symlink to a missing folder", to, link)
+	}
+	return to, nil
+}
+
+// typed is the time as somebody typed it: one to the minute stands for the whole
+// minute, and is sent as its last nanosecond.
+func typed(t time.Time) time.Time {
+	if isWholeMinute(t) {
+		return t.Add(time.Nanosecond - time.Minute)
+	}
+	return t
+}
+
+func isWholeMinute(t time.Time) bool {
+	return t.Second() == 59 && t.Nanosecond() == 999_999_999
+}
+
+// TimeText writes the time of a restore as it was typed, in local time.
+func TimeText(t time.Time) string {
+	if isWholeMinute(t) {
+		return t.Local().Format("2006-01-02 15:04")
+	}
+	return t.Local().Format(time.DateTime)
+}
+
+// target makes targetDir ready to restore into; without --to and in place it is
+// a new folder <RestoreDir>/<pool>-<time>. made are the folders the restore
+// created, deepest first.
 func (s *Service) target(p model.BackupPool, req model.RestoreRequest, when time.Time) (dir string, made []string, err error) {
-	if req.InPlace {
-		return p.Path, nil, nil
+	if dir, err = s.targetDir(p, req); err != nil || req.InPlace {
+		return dir, nil, err
 	}
-	if req.To != "" {
-		to := filepath.Clean(req.To)
-		if _, inside := within(p.Path, to); inside {
-			return "", nil, model.Errorf(model.KindUsage, "restore target must be outside the pool; use --in-place to write into the pool")
-		}
-		fi, err := os.Stat(to)
-		switch {
-		case err == nil && !fi.IsDir():
-			return "", nil, model.Errorf(model.KindUsage, "target %s is not a folder", to)
-		case err == nil:
-			es, err := os.ReadDir(to)
-			if err != nil {
-				return "", nil, err
-			}
-			if len(es) > 0 {
-				return "", nil, model.Errorf(model.KindUsage, "target %s is not empty", to)
-			}
-			return to, nil, nil
-		case !errors.Is(err, fs.ErrNotExist):
-			return "", nil, err
-		}
-		if link := danglingLink(to); link != "" {
-			return "", nil, model.Errorf(model.KindUsage, "target %s: %s is a symlink to a missing folder", to, link)
-		}
-		made := missingFolders(to)
-		if err := os.MkdirAll(to, 0o700); err != nil {
-			removeEmpty(made)
-			return "", nil, err
-		}
-		return to, made, nil
-	}
-	if s.d.RestoreDir == "" {
-		return "", nil, model.Errorf(model.KindUsage, "no restore folder is configured; name one with --to")
-	}
-	if _, inside := within(p.Path, s.d.RestoreDir); inside {
-		return "", nil, model.Errorf(model.KindUsage, "the restore folder %s lies inside the pool; name a target outside it with --to", s.d.RestoreDir)
-	}
-	made = missingFolders(s.d.RestoreDir)
-	if err := os.MkdirAll(s.d.RestoreDir, 0o700); err != nil {
+	made = missingFolders(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		removeEmpty(made)
 		return "", nil, err
 	}
-	base := filepath.Join(s.d.RestoreDir, strings.ReplaceAll(p.Name, "/", "_")+"-"+when.Local().Format("2006-01-02T15-04-05"))
+	if req.To != "" {
+		return dir, made, nil
+	}
+	base := filepath.Join(s.d.RestoreDir, strings.ReplaceAll(p.Name, "/", "_")+"-"+typed(when).Local().Format("2006-01-02T15-04-05"))
 	for i := 1; i <= 100; i++ {
 		t := base
 		if i > 1 {
@@ -612,11 +791,12 @@ func removeEmpty(dirs []string) {
 }
 
 // plan decides where each path comes from (spec §7a.5): this device's
-// files, its own backup or, if useHub, the hub (spec §7a.6). It returns the
+// files, its own backup or the hub (spec §7a.6). It returns the
 // groups, the time that names the default target, and the paths it leaves
-// out (with the reason). The hub side (ServeExport) plans without the hub,
-// so a request is never passed on to a hub of the hub.
-func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, req model.RestoreRequest, useHub bool) ([]group, time.Time, []string, error) {
+// out (with the reason). look finds the version for a time. The hub side
+// (ServeExport), which has no such request, plans with nil and without the
+// hub, so a request is never passed on to a hub of the hub.
+func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, req model.RestoreRequest, look finder) ([]group, time.Time, []string, error) {
 	skipped := []string{}
 	byKey := map[string]int{} // "archive:<a>" or "hub:<version>" -> index in groups
 	var groups []group
@@ -635,7 +815,7 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 	addHub := func(version, rel string) {
 		add("hub:"+version, group{hubVersion: version, label: version + " (hub)"}, rel)
 	}
-	hub := useHub && s.remoteTarget() != ""
+	hub := look != nil && s.remoteTarget() != ""
 	when := s.d.Now()
 	if req.At != nil {
 		when = *req.At
@@ -680,8 +860,8 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 		if len(rels) != 1 {
 			return fail(model.Errorf(model.KindUsage, "a hub version belongs to exactly one file"))
 		}
-		name, at, ok := versionTarget(id, rels[0])
-		if c, err := CleanRel(id); err != nil || c != id || !ok {
+		name, at, ok := hubVersionTarget(id, rels[0])
+		if !ok {
 			return fail(model.Errorf(model.KindUsage, "%s is not a version of %s", req.Version, rels[0]))
 		}
 		addHub(req.Version, name)
@@ -720,11 +900,11 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 		return fail(model.Errorf(model.KindUsage, "unknown version %q (see blackup pool versions)", req.Version))
 	}
 	notAt := func(rel string) error {
-		return model.Errorf(model.KindNotFound, "no version of %s at or before %s", orRoot(rel), req.At.Local().Format(time.DateTime))
+		return model.Errorf(model.KindNotFound, "no version of %s at or before %s", orRoot(rel), TimeText(*req.At))
 	}
 	var local []localEntry
 	for _, rel := range rels {
-		v, hubErr, err := s.lookup(ctx, p, rel)
+		v, hubErr, err := look(ctx, p, rel)
 		if err != nil {
 			return fail(err)
 		}
@@ -733,25 +913,17 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 			// this device than the hub has (I1): refuse instead.
 			return fail(hubUnknown(hubErr))
 		}
-		if v.Kind == model.KindDir {
-			// A consistent state of the whole folder: archives only.
-			pts := slices.DeleteFunc(slices.Clone(v.Points), func(pt model.FolderPoint) bool { return pt.Source != model.SourceBackup })
-			pt, ok := PickPoint(pts, *req.At)
-			if !ok {
-				return fail(notAt(rel))
-			}
-			if s.hasBackup(p.ID) {
-				addArchive(strings.TrimPrefix(pt.ID, model.SourceBackup+":"), rel)
-			} else {
-				addHub(pt.ID, rel) // only the hub's points are listed then
-			}
-			continue
-		}
-		// A kept conflict copy was never rel's state: --at does not pick it.
-		own := slices.DeleteFunc(slices.Clone(v.Files), func(f model.FileVersion) bool { return f.Name != "" })
-		f, ok := PickAt(own, *req.At)
+		f, ok := PickVersion(v, *req.At)
 		if !ok {
 			return fail(notAt(rel))
+		}
+		if v.Kind == model.KindDir {
+			if s.hasBackup(p.ID) {
+				addArchive(strings.TrimPrefix(f.ID, model.SourceBackup+":"), rel)
+			} else {
+				addHub(f.ID, rel) // only the hub's points are listed then
+			}
+			continue
 		}
 		switch {
 		case f.Source == model.SourceBackup && s.hasBackup(p.ID):
@@ -794,6 +966,15 @@ func versionTarget(id, rel string) (string, time.Time, bool) {
 	return "", time.Time{}, false
 }
 
+// hubVersionTarget is versionTarget for a version of the hub, whose id must
+// also be a clean path.
+func hubVersionTarget(id, rel string) (string, time.Time, bool) {
+	if c, err := CleanRel(id); err != nil || c != id {
+		return "", time.Time{}, false
+	}
+	return versionTarget(id, rel)
+}
+
 // poolLstat looks at a pool-relative path without following its last name.
 func poolLstat(p model.BackupPool) func(string) (fs.FileInfo, error) {
 	return func(rel string) (fs.FileInfo, error) {
@@ -829,7 +1010,7 @@ func (s *Service) archive(p model.BackupPool, name string) (borg.Archive, error)
 			return a, nil
 		}
 	}
-	return borg.Archive{}, model.Errorf(model.KindNotFound, "backup %q of pool %s not found (see blackup pool versions)", name, p.Name)
+	return borg.Archive{}, model.ErrorWithCode(model.KindNotFound, model.CodeStateGone, "backup %q of pool %s not found (see blackup pool versions)", name, p.Name)
 }
 
 // inArchive reports which paths the archive holds, or nil if its items are

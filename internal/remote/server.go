@@ -13,11 +13,13 @@ import (
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/version"
+	"github.com/masteradmin-ch/blackup/internal/versions"
 )
 
 // HubVersions is versions.Service on the hub.
 type HubVersions interface {
 	ServeVersions(ctx context.Context, poolID, rel string) (model.VersionsView, error)
+	ServeCatalogue(ctx context.Context, poolID, revision string) (model.CatalogueAnswer, error)
 	ServeExport(ctx context.Context, poolID, version string, paths []string, w io.Writer) error
 }
 
@@ -62,7 +64,7 @@ type Server struct {
 	// may see (its settings files, its pause, the disk of its state folder).
 	HubKeys []string
 	Log     *slog.Logger
-	// MaxBusy bounds how many listings and exports run at once (0:
+	// MaxBusy bounds how many listings, catalogues and exports run at once (0:
 	// DefaultMaxBusy); more are refused with "busy" (security review L2).
 	MaxBusy int
 
@@ -70,8 +72,8 @@ type Server struct {
 	busy     chan struct{}
 }
 
-// DefaultMaxBusy: a listing parses a whole archive index, an export streams
-// for long; a few at once serve every real client of a hub.
+// DefaultMaxBusy: a listing or catalogue may parse a whole archive index, an
+// export streams for long; a few at once serve every real client of a hub.
 const DefaultMaxBusy = 3
 
 // enter takes one of the MaxBusy places or refuses at once.
@@ -169,7 +171,7 @@ func (s *Server) Serve(ctx context.Context, device string, req model.RemoteReque
 		return err
 	}
 	switch req.Op {
-	case "versions", "export":
+	case "versions", "catalogue", "export":
 		if s.Members == nil || !s.Members.IsMember(req.Pool, device) {
 			s.logf(slog.LevelWarn, "remote request refused: not a member", "device", device, "op", req.Op, "pool", req.Pool)
 			return refuse("this device is not a member of that pool")
@@ -199,7 +201,7 @@ func (s *Server) Serve(ctx context.Context, device string, req model.RemoteReque
 		}
 	}
 	s.logf(slog.LevelInfo, "remote request", "device", device, "op", req.Op, "pool", req.Pool, "version", req.Version)
-	if req.Op == "versions" || req.Op == "export" {
+	if req.Op == "versions" || req.Op == "catalogue" || req.Op == "export" {
 		leave, err := s.enter()
 		if err != nil {
 			s.logf(slog.LevelWarn, "remote request refused: busy", "device", device, "op", req.Op)
@@ -220,6 +222,22 @@ func (s *Server) Serve(ctx context.Context, device string, req model.RemoteReque
 			return err
 		}
 		return json.NewEncoder(w).Encode(v)
+	case "catalogue":
+		a, err := s.Versions.ServeCatalogue(ctx, req.Pool, req.Revision)
+		if err != nil {
+			return err
+		}
+		// The client reads no more than this; it is to learn why, instead of
+		// giving up in the middle of the answer.
+		b, err := json.Marshal(a)
+		if err != nil {
+			return err
+		}
+		if len(b) > versions.MaxHubAnswer {
+			return versions.ErrTooLarge
+		}
+		_, err = w.Write(b)
+		return err
 	case "export":
 		paths := req.Paths
 		if len(paths) == 1 && paths[0] == "" {

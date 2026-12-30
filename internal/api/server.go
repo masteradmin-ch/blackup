@@ -12,7 +12,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -333,6 +335,51 @@ func (s *Server) versionRoutes(mux *http.ServeMux) {
 		}
 		return s.svc.Versions.Restore(r.Context(), req)
 	}))
+	mux.Handle("POST "+previewPath, vs(func(r *http.Request) (any, error) {
+		var req model.RestoreRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Versions.RestorePreview(r.Context(), req)
+	}))
+	mux.Handle("POST /v1/restore/start", vs(func(r *http.Request) (any, error) {
+		var req model.RestoreRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Versions.RestoreStart(r.Context(), req)
+	}))
+	mux.Handle("GET /v1/restore/job", vs(func(r *http.Request) (any, error) {
+		return s.svc.Versions.RestoreJob(r.Context(), r.URL.Query().Get("pool"))
+	}))
+	mux.Handle("POST /v1/restore/cancel", vs(func(r *http.Request) (any, error) {
+		var req model.RestoreCancelRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Versions.RestoreCancel(r.Context(), req.Pool)
+	}))
+	mux.Handle("POST "+explorerPath+"states", vs(func(r *http.Request) (any, error) {
+		var req model.StatesRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Versions.States(r.Context(), req)
+	}))
+	mux.Handle("POST "+explorerPath+"browse", vs(func(r *http.Request) (any, error) {
+		var req model.BrowseRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Versions.Browse(r.Context(), req)
+	}))
+	mux.Handle("POST "+explorerPath+"history", vs(func(r *http.Request) (any, error) {
+		var req model.PathHistoryRequest
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.svc.Versions.PathHistory(r.Context(), req)
+	}))
 	mux.Handle("GET /v1/remote", vs(func(r *http.Request) (any, error) { return s.svc.Versions.RemoteShow(r.Context()) }))
 	mux.Handle("GET /v1/remote/info", vs(func(r *http.Request) (any, error) { return s.svc.Versions.HubInfo(r.Context()) }))
 	mux.Handle("PUT /v1/remote", vs(func(r *http.Request) (any, error) {
@@ -365,7 +412,14 @@ func (s *Server) versionRoutes(mux *http.ServeMux) {
 			return
 		}
 		sw := &startWriter{w: w, rc: http.NewResponseController(w), log: s.log}
-		err := s.svc.Versions.RemoteServe(r.Context(), r.URL.Query().Get("device"), req, sw)
+		ctx := r.Context()
+		if req.Op == "catalogue" {
+			sw.until = time.Now().Add(remoteList)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, sw.until)
+			defer cancel()
+		}
+		err := s.svc.Versions.RemoteServe(ctx, r.URL.Query().Get("device"), req, sw)
 		switch {
 		case err != nil && !sw.started:
 			s.writeErr(w, r, err)
@@ -387,9 +441,14 @@ func (s *Server) versionRoutes(mux *http.ServeMux) {
 // (and its borg slot) forever (I3).
 var remoteStall = 2 * time.Minute
 
+// remoteList is how long the answer to catalogue may take in all: a client that
+// reads slowly must not hold one of the few places for listings. Its own limit is
+// 2 min (versions.hubListTimeout).
+var remoteList = 3 * time.Minute
+
 // startWriter sends the 200 header with the first byte, so that an error
-// before any output can still become a JSON error response. Every write
-// must finish within remoteStall.
+// before any output can still become a JSON error response. Every
+// remoteChunk must be written within remoteStall.
 type startWriter struct {
 	w       http.ResponseWriter
 	rc      *http.ResponseController
@@ -397,6 +456,7 @@ type startWriter struct {
 	started bool
 	guarded bool // a write deadline was set
 	warned  bool
+	until   time.Time // the end of the whole answer; zero: none
 }
 
 // deadline sets the write deadline; if that is not possible (a wrapped
@@ -418,12 +478,28 @@ func (s *startWriter) start() {
 	s.started = true
 }
 
+// remoteChunk is how much must get through within remoteStall: a large answer
+// written at once may take longer as a whole.
+const remoteChunk = 256 << 10
+
 func (s *startWriter) Write(p []byte) (int, error) {
 	if !s.started {
 		s.start()
 	}
-	s.deadline(time.Now().Add(remoteStall))
-	return s.w.Write(p)
+	written := 0
+	for chunk := range slices.Chunk(p, remoteChunk) {
+		stall := time.Now().Add(remoteStall)
+		if !s.until.IsZero() && s.until.Before(stall) {
+			stall = s.until
+		}
+		s.deadline(stall)
+		n, err := s.w.Write(chunk)
+		written += n
+		if err != nil {
+			return written, err
+		}
+	}
+	return written, nil
 }
 
 // noteHeader carries the request's notes (model.AddNote), each one
@@ -470,6 +546,20 @@ func (s *Server) pauseRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/resume", ps(func(r *http.Request) (any, error) { return s.svc.Pause.Resume(r.Context()) }))
 }
 
+// explorerPath starts the paths of the explorer, whose requests change nothing
+// though they are POST (a path in a pool does not fit into every URL). The same
+// goes for previewPath.
+const (
+	explorerPath = "/v1/explorer/"
+	previewPath  = "/v1/restore/preview"
+)
+
+// onlyReads reports whether a request changes nothing, so that the watchers need
+// not be told.
+func onlyReads(r *http.Request) bool {
+	return r.Method == http.MethodGet || strings.HasPrefix(r.URL.Path, explorerPath) || r.URL.Path == previewPath
+}
+
 // h adapts a handler function to JSON responses and typed errors; the
 // notes the handler adds become response headers.
 func (s *Server) h(fn func(*http.Request) (any, error)) http.Handler {
@@ -483,7 +573,7 @@ func (s *Server) h(fn func(*http.Request) (any, error)) http.Handler {
 			s.writeErr(w, r, err)
 			return
 		}
-		if r.Method != http.MethodGet && s.svc.OnChange != nil {
+		if !onlyReads(r) && s.svc.OnChange != nil {
 			s.svc.OnChange()
 		}
 		writeJSON(w, http.StatusOK, out)

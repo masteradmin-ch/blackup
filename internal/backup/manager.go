@@ -36,7 +36,7 @@ type Deps struct {
 	NewBorg func(Config) borg.Borg
 	BorgBin string
 	SSHPath string
-	Runner  Runner // timeouts; Borg, Index, Now and Log are filled in
+	Runner  Runner // timeouts; Borg, Index, Catalogues, Now and Log are filled in
 	// Paused reports whether this device is paused: no new run starts then,
 	// because changes are not seen (nil: never). ResumedAt is when the last
 	// pause ended (nil: never paused).
@@ -53,7 +53,8 @@ type Deps struct {
 }
 
 // BorgJob is what currently holds this device's borg slot (spec §3.1: one
-// borg run at a time). Op is "backup", "enable", "reindex" or "export".
+// borg run at a time). Op is "backup", "enable", "reindex",
+// "list" or "export".
 type BorgJob struct {
 	Op     string
 	PoolID string
@@ -107,6 +108,7 @@ const poolsTimeout = 30 * time.Second
 //     ever held while taking remoteMu).
 //   - mu also protects statusErrs and missing (leaf use, never while
 //     statusMu is held).
+//   - Catalogues has its own locks (leaf use).
 //
 // Order: mu and statusMu are never held while waiting for slot; mu is
 // never taken while statusMu is held.
@@ -133,6 +135,7 @@ type Manager struct {
 	status     *StatusStore
 	runs       *RunLog
 	index      *Index
+	cats       *Catalogues
 	reqs       chan runReq
 	// stopped is closed when Loop returns: no manual run is served any
 	// more, so BackupRun answers at once instead of waiting.
@@ -173,8 +176,101 @@ func NewManager(d Deps) (*Manager, error) {
 	m := &Manager{d: d, cfg: cfg, cfgErr: cfgErr, slot: make(chan struct{}, 1), status: NewStatusStore(d.Files.StatusDir()), runs: runs,
 		index: &Index{Dir: d.Files.IndexDir(), Logf: func(format string, args ...any) { log.Warn(fmt.Sprintf(format, args...)) }},
 		reqs:  make(chan runReq, 8), stopped: make(chan struct{}), poolsTimeout: poolsTimeout, alarmEvery: alarmEvery, sleep: sleepCtx}
+	m.cats = NewCatalogues(d.Files.CatalogueDir(), m.index, log)
+	m.distrustCatalogues()
 	m.bg = m.newBorg(cfg)
 	return m, nil
+}
+
+// distrustCatalogues marks the catalogues incomplete whose pool may have an
+// archive that is in no list: the last run did not finish, or a list was
+// missing then (possibly in a version without catalogues), or its status, which
+// would say so, cannot be read. The next run looks.
+func (m *Manager) distrustCatalogues() {
+	all, bad, err := m.status.All()
+	if err != nil {
+		m.d.Log.Warn("cannot read the backup states for the catalogues", "err", err)
+	}
+	for _, st := range all {
+		if st.InRun || st.IndexStale {
+			m.cats.MarkIncomplete(st.PoolID)
+		}
+	}
+	for id := range bad {
+		m.cats.MarkIncomplete(id)
+	}
+}
+
+// warmCatalogues brings the catalogues of all pools with a backup up to date,
+// one after the other: after an update they do not exist yet, and whoever asks
+// first would wait for the build. It lets a running borg job finish before each
+// pool, so a job that starts meanwhile shares the machine with one build only.
+func (m *Manager) warmCatalogues(ctx context.Context) {
+	cfg, _ := m.snapshot()
+	if !cfg.Initialized() {
+		return
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.Pools)) {
+		select {
+		case m.slot <- struct{}{}:
+			<-m.slot // nobody waits for a build
+		case <-ctx.Done():
+			return
+		}
+		if err := m.cats.Warm(ctx, id); err != nil && ctx.Err() == nil {
+			m.d.Log.Warn("cannot prepare the catalogue", "pool_id", id, "err", err)
+		}
+	}
+}
+
+// listTimeout bounds one listing by completeCatalogues.
+const listTimeout = 5 * time.Minute
+
+// completeCatalogues asks the repository once which archives it has, for each
+// pool whose catalogue is Incomplete: a quiet pool would otherwise stay so until
+// its next backup, days after an update perhaps. A backup that runs is waited
+// for, and may have settled it. A failure is only logged: the next backup does
+// the same.
+func (m *Manager) completeCatalogues(ctx context.Context) {
+	cfg, _ := m.snapshot()
+	if !cfg.Initialized() {
+		return
+	}
+	for _, id := range slices.Sorted(maps.Keys(cfg.Pools)) {
+		if err := m.completeCatalogue(ctx, id); err != nil && ctx.Err() == nil {
+			m.d.Log.Warn("cannot list the archives for the catalogue", "pool_id", id, "err", err)
+		}
+	}
+}
+
+func (m *Manager) completeCatalogue(ctx context.Context, id string) error {
+	incomplete := func() bool {
+		c, err := m.cats.Get(id)
+		return err == nil && c.Incomplete && !m.paused()
+	}
+	if !incomplete() {
+		return nil
+	}
+	release, err := m.acquire(ctx, "list", model.BackupPool{ID: id, Name: m.poolName(id)})
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := ctx.Err(); err != nil { // acquire does not prefer it
+		return err
+	}
+	cfg, bg := m.snapshot() // it may have waited for long
+	if _, ok := cfg.Pools[id]; !ok || !cfg.Initialized() || !incomplete() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, listTimeout)
+	defer cancel()
+	as, err := bg.Archives(ctx, repoOf(cfg, id))
+	if err != nil {
+		return err
+	}
+	m.cats.Reconciled(id, as)
+	return nil
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {
@@ -321,12 +417,16 @@ func repoOf(cfg Config, poolID string) string {
 // Loop ticks every interval and serves manual runs until ctx ends. It runs
 // once per Manager; afterwards BackupRun fails at once. Next to it the
 // alarms are re-evaluated every alarmEvery, also while a run blocks the
-// loop for hours (final review I3).
+// loop for hours (final review I3), and the catalogues are prepared once.
 func (m *Manager) Loop(ctx context.Context, every time.Duration) {
 	defer m.stopOnce.Do(func() { close(m.stopped) })
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { m.alarmLoop(ctx) })
+	wg.Go(func() {
+		m.warmCatalogues(ctx)
+		m.completeCatalogues(ctx)
+	})
 	t := time.NewTicker(every)
 	defer t.Stop()
 	m.Tick(ctx)
@@ -577,7 +677,7 @@ func (m *Manager) runPool(ctx context.Context, p model.BackupPool, cfg Config, o
 	}
 	r := m.d.Runner
 	_, bg := m.snapshot()
-	r.Borg, r.Index, r.Now, r.Log = bg, m.index, m.d.Now, m.d.Log
+	r.Borg, r.Index, r.Catalogues, r.Now, r.Log = bg, m.index, m.cats, m.d.Now, m.d.Log
 	job := Job{PoolID: p.ID, PoolName: p.Name, Dir: p.Path, Repo: repoOf(cfg, p.ID), Settings: cfg.Effective(p.ID), Partial: partial, AcceptShrink: accept}
 	m.d.Log.Info("backup started", "pool", p.Name, "partial", partial)
 	res, entry := r.Run(ctx, job, prev)

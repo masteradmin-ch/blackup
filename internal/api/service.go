@@ -95,9 +95,24 @@ type NotifyService interface {
 type VersionService interface {
 	// Versions lists a file's versions or a folder's points in time.
 	Versions(ctx context.Context, req model.VersionsRequest) (model.VersionsView, error)
+	// The explorer (API level 6): States lists the points in time at which the
+	// whole pool is known, Browse a folder or the hits of a search, now or at
+	// such a point, and PathHistory the versions of a file or the states in
+	// which a folder changed.
+	States(ctx context.Context, req model.StatesRequest) (model.StatesView, error)
+	Browse(ctx context.Context, req model.BrowseRequest) (model.BrowseView, error)
+	PathHistory(ctx context.Context, req model.PathHistoryRequest) (model.PathHistoryView, error)
 	// Restore brings paths back to an earlier state (waits for a running
 	// backup as long as ctx allows).
 	Restore(ctx context.Context, req model.RestoreRequest) (model.RestoreSummary, error)
+	// API level 6: RestorePreview says what Restore would do. RestoreStart
+	// starts one that does not end with its request; RestoreJob is the one of a
+	// pool that runs now, or the last one, and RestoreCancel ends it. In a pool
+	// only one restore runs at a time, started either way.
+	RestorePreview(ctx context.Context, req model.RestoreRequest) (model.RestorePreview, error)
+	RestoreStart(ctx context.Context, req model.RestoreRequest) (model.RestoreJob, error)
+	RestoreJob(ctx context.Context, pool string) (model.RestoreJob, error)
+	RestoreCancel(ctx context.Context, pool string) (model.RestoreJob, error)
 	// RemoteShow, RemoteSet and RemoteClear manage the hub this device asks
 	// (spec §7a.6, `blackup backup remote`).
 	RemoteShow(ctx context.Context) (model.RemoteView, error)

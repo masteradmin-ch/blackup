@@ -41,6 +41,7 @@ type API interface {
 	Completion(ctx context.Context, folder, device string) (Completion, error)
 	Need(ctx context.Context, folder string, page, perPage int) (NeedPage, error)
 	RemoteNeed(ctx context.Context, folder, device string, page, perPage int) ([]NeedFile, error)
+	Browse(ctx context.Context, folder string) ([]TreeEntry, error)
 	LocalFile(ctx context.Context, folder, file string) (info FileInfo, ok bool, err error)
 	Connections(ctx context.Context) (map[string]Connection, error)
 	DeviceStats(ctx context.Context) (map[string]DeviceStat, error)
@@ -409,6 +410,21 @@ func (c *Client) RemoteNeed(ctx context.Context, folder, device string, page, pe
 	q := pageQ(url.Values{"folder": {folder}, "device": {device}}, page, perPage)
 	err := c.do(ctx, http.MethodGet, "/rest/db/remoteneed", q, nil, &out)
 	return out.Files, err
+}
+
+// Browse returns everything that exists in folder according to all devices
+// together (Syncthing's global state), as a tree. So it also has what this
+// device has not received yet, and what it ignores while another one does not;
+// deleted files, and those every device ignores, are left out. Syncthing has no
+// tree of a paused folder, and none if a file is shared while a folder above
+// it is ignored ("!/a/b" before "/a"): both are errors.
+func (c *Client) Browse(ctx context.Context, folder string) ([]TreeEntry, error) {
+	var out []TreeEntry
+	if err := c.do(ctx, http.MethodGet, "/rest/db/browse", folderQ(folder), nil, &out); err != nil {
+		return nil, err
+	}
+	mapTypes(out)
+	return out, nil
 }
 
 // LocalFile returns this device's own record of file (relative,

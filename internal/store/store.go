@@ -60,6 +60,10 @@ type Pool struct {
 	// in the pool's .stversions (seconds, 0 = no versions); nil means the
 	// default (Phase-3 spec §7a.1). Local to this device.
 	KeepVersionsS *int `json:"keep_versions_s,omitempty"`
+	// MarkerPending is set from the creation or join until the marker that
+	// Syncthing puts into the pool folder was seen for the first time. After
+	// that a missing marker means that the folder is not there.
+	MarkerPending bool `json:"marker_pending,omitempty"`
 }
 
 type file struct {

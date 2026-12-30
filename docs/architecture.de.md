@@ -71,7 +71,8 @@ Ausweichorte: `daemon.lock` verhindert schon einen zweiten Daemon.
 | `gui/` | die GUI: Tauri-2-Hülle (`gui/src-tauri`, Rust) und Svelte-5-Oberfläche (`gui/src`, TypeScript); siehe [`gui.de.md`](gui.de.md) und §11 |
 
 Phase 3 fügt `internal/borg`, `internal/backup`, `internal/notify`,
-`internal/versions`, `internal/remote` und `internal/capped` hinzu (§10).
+`internal/versions`, `internal/remote` und `internal/capped` hinzu (§10); v0.8
+ergänzt `internal/catalogue`.
 
 `pool` hängt nur vom Syncthing-**Interface** ab; Reconciler, Beitrittswächter
 und Anwendungsfälle lassen sich daher mit einem Fake ohne echtes Syncthing
@@ -515,9 +516,10 @@ Abschnitt 8.
 | Paket | Verantwortung |
 |---|---|
 | `internal/borg` | Interface `Borg` und `Exec` (ruft borg 1.4.5 auf: Umgebung, `--log-json`, Rückgabecodes, Fehlerklassen "configuration"/"lock"/"transient"), Archivnamen, Ziel-URLs, Ausschlüsse (`Excludes`, `IsInternal`); `borgfake` als In-Memory-borg für Tests mit echter Prune-Semantik |
-| `internal/backup` | `backup.json`, Passphrase, Status und Lauf-Log pro Pool; `Decide` (reiner Zustandsautomat: jetzt sichern / warten / pausieren); `Runner` (ein Durchlauf create → prune → compact mit Leer-/Schwund-Schutz und Lock-Regel); `Index` (Dateiliste pro Archiv); `Manager` (Tick-Schleife, API, Alarme, borg-Slot) |
+| `internal/backup` | `backup.json`, Passphrase, Status und Lauf-Log pro Pool; `Decide` (reiner Zustandsautomat: jetzt sichern / warten / pausieren); `Runner` (ein Durchlauf create → prune → compact mit Leer-/Schwund-Schutz und Lock-Regel); `Index` (Dateiliste pro Archiv); `Manager` (Tick-Schleife, API, Alarme, borg-Slot); `Catalogues` (hält pro Pool einen Katalog passend zum Index) |
+| `internal/catalogue` | die zusammengeführte Liste aller Archive eines Pools: Aufbau, schrittweises Nachführen, kompakte Kodierung mit Obergrenzen, Revision; kennt weder Index noch Versionen |
 | `internal/notify` | `notify.json`; `Center` (Alarme, `alarms.jsonl`, einmal melden, quittieren, lösen, Verlauf); `Outbox` (Zustellung mit Wiederholung, je Kanal unabhängig); Kanäle ntfy, Mail, Kuma; Prüfungen von Speicherplatz und "nicht gesehen"; `Service` (Tick, Kuma-Zustand, API) |
-| `internal/versions` | Versionslisten aus `.stversions`, Index und Hub; `--at`-Auswahl; `Extract` (gehärteter tar-Extraktor über `os.Root`); `Service` für `pool versions`/`pool restore`, Hub-Verbindung (`remote.json`, `HubCall`) und die Hub-Seite von `remote-serve` |
+| `internal/versions` | Versionslisten aus `.stversions`, Katalog und Hub; der Explorer (Stände, Ordner, Suche, Verlauf); die Kopie des Hub-Katalogs auf dem Gerät; `--at`-Auswahl; Vorschau der Wiederherstellung, Wiederherstellungs-Jobs, Kopie neben dem Original; `Extract` (gehärteter tar-Extraktor über `os.Root`); `Service` für all das, Hub-Verbindung (`remote.json`, `HubCall`) und die Hub-Seite von `remote-serve` |
 | `internal/remote` | Protokoll Client ↔ Hub: Anfragen kodieren/prüfen (`Encode`, `Decode`, `Validate`), ssh-Client, `Server` mit Mitgliedschaftsprüfung und Alarmfilter |
 | `internal/capped` | Puffer mit Obergrenze für Antworten vom Hub |
 
@@ -538,10 +540,11 @@ backup.Manager.Loop (every minute, backup_tick_s)
                  ├─ empty guard → SUSPICIOUS, no borg
                  ├─ InRun from an aborted run → break-lock
                  ├─ borg create  (archive <pool>-<UTC>, exclusions)
-                 ├─ Index.Write  (file list of the new archive)
+                 ├─ Index.Write  (file list of the new archive) → Catalogues.Added
                  ├─ shrink guard → suspend prune, SUSPICIOUS
-                 ├─ borg prune   → Index.Remove for deleted archives
-                 └─ borg compact (at most every 7 days)
+                 ├─ borg prune   → Index.Remove → Catalogues.Dropped
+                 ├─ borg compact (at most every 7 days)
+                 └─ borg list    → Catalogues.Reconciled (archives without a list)
             └─ status, run log, alarms (Center.Sync "backup:")
 ```
 
@@ -587,23 +590,103 @@ Ein Kanal, der hängt oder fehlschlägt, hält die anderen nicht auf.
 ### Datenfluss Versionen und Wiederherstellen
 
 `pool versions` sammelt Versionen aus `.stversions` (lokal), aus dem
-**Archivindex** (`backup/index/<pool-id>/`, nur auf dem sichernden Gerät, also
-ohne Storage-Box-Zugriff beim Auflisten) und, auf einem Client mit Hub, vom
-Hub. `FromArchives` fasst identische Dateiversionen über mehrere Archive zu
-einer Zeile zusammen. `pool restore` plant pro Pfad eine Quelle (lokale
-Datei, Archiv, Hub) und schickt jede als **tar-Strom** durch `Extract`:
-lokale Versionen über `archive/tar` (durch das `os.Root` des Pools, Symlinks
-als Symlinks, nie durch Symlink-Ordner), Archive über `borg export-tar`, Hub-
-und Archivversionen auf dem Client über ssh.
+**Katalog** (auf dem sichernden Gerät, also ohne Storage-Box-Zugriff beim
+Auflisten) und, auf einem Client mit Hub, vom Hub. Gleiche Dateiversionen aus
+mehreren Archiven sind eine Zeile; "gleich" heisst Grösse und Änderungszeit,
+wobei eine Abweichung von bis zu 1 µs (borg rundet in seinen Listen) oder
+abgeschnittene Sekunden (in dem, was borg exportiert) nicht zählen.
+`pool restore` plant pro Pfad eine Quelle (lokale Datei, Archiv, Hub) und
+schickt jede als **tar-Strom** durch `Extract`: lokale Versionen über
+`archive/tar` (durch das `os.Root` des Pools, Symlinks als Symlinks, nie durch
+Symlink-Ordner), Archive über `borg export-tar`, Hub- und Archivversionen auf
+dem Client über ssh.
+
+### Der Katalog
+
+Der Archivindex hat pro Archiv eine vollständige Dateiliste, meist mit
+demselben Inhalt. Der Katalog führt sie zusammen: jede unterschiedliche Version
+eines Pfads mit den Archiven, in denen sie vorkommt, dazu die Archive mit ihren
+Zeiten. Er liegt auf dem sichernden Gerät in
+`<state>/backup/catalogue/<pool-id>.cat` und ist **abgeleitet**: Fehlt er, ist
+er beschädigt oder hat er ein anderes Format, wird er aus dem Index neu gebaut,
+nie repariert. Jeder Zugriff vergleicht ihn mit dem Index; Sicherung, Prune und
+Reindex führen ihn nach, nach einer gewöhnlichen Sicherung ohne alle Listen neu
+zu lesen. Während eines Reindex wird der bisherige ausgeliefert. Nach einem
+Update baut der Daemon fehlende Kataloge im Hintergrund. Ein Fehler dabei wird
+protokolliert und lässt nie eine Sicherung scheitern.
+
+Ein Archiv ohne lesbare Liste gilt als *unbekannt*: Sein Stand wird nicht
+angeboten, und seine Lücke datiert nie eine Löschung. Kann es Archive geben, die
+nirgends aufgeführt sind (nach einem Neuaufbau, einem abgebrochenen Lauf oder
+einer Überraschung im Index), ist der Katalog als *unvollständig* markiert, bis er
+mit dem Repository verglichen ist; solange ein Archiv unbekannt ist, gilt die
+Liste ebenfalls als unvollständig. Jeder Sicherungslauf vergleicht ihn; nach dem
+Start holt der Daemon das für jeden unvollständigen Katalog einmal nach, sobald
+kein borg-Job läuft.
+
+Obergrenzen gelten überall, wo eine Liste entsteht, verschickt oder empfangen
+wird: Pfade und Link-Ziele 4096 Bytes, 512 Ebenen, Archivnamen 200 Bytes, 2
+Millionen Versionen, 2 Millionen Ordner und 256 MiB entpackt. Einzelne Einträge
+darüber werden weggelassen (und protokolliert), eine Liste darüber wird als zu
+gross abgelehnt. Im Arbeitsspeicher braucht eine Liste an der Obergrenze rund
+1 GiB; so viel braucht der Daemon auch für einen Pool mit 500 000 Dateien.
+
+### Die Kopie auf dem Gerät
+
+Ein Client eines Hubs fragt diesen mit der Operation `catalogue` (Pool und die
+Revision, die er schon hat). Die Antwort ist "unverändert" oder der ganze
+Katalog, komprimiert, und in beiden Fällen die Versionen, die der Hub in
+`.stversions` aufbewahrt, je mit der Angabe, ob die Datei dort noch existiert.
+Der Client prüft die Antwort wie jede andere vom Hub (saubere Pfade,
+Obergrenzen; höchstens 64 MiB); eine fehlerhafte wird verworfen, und die alte
+Kopie bleibt. Die Kopie ist `<state>/catalogue/<pool-id>.json` und nennt den
+Hub, von dem sie stammt. Gefragt wird der Hub nur auf Anlass (`pool browse`,
+die Liste der Stände des Explorers, eine Vorschau, die den Hub betrifft), pro
+Pool höchstens einmal pro Minute; `pool versions` und `pool restore` fragen
+`versions` und `export` des Hubs direkt.
+
+### Explorer, Vorschau und Wiederherstellungen
+
+`pool browse` und die Routen des Explorers antworten aus dem Katalog (bzw. der
+Kopie) und den hier aufbewahrten Versionen: `POST /v1/explorer/states`,
+`browse` und `history`. "Jetzt" ist die Platte dieses Geräts, zusammen mit
+Syncthings Baum des Pools, um Gelöschtes von noch nicht Empfangenem zu
+unterscheiden. Syncthing verweigert den Baum (HTTP 500), solange der Ordner
+pausiert ist, und hat das auch schon aus unbekannten Gründen getan; dann
+entscheidet allein die Platte. Fehlt der Pool-Ordner oder sein `.stfolder`,
+werden "jetzt", der Verlauf und jede Wiederherstellung in den Pool mit dem Code
+`pool_folder_missing` abgelehnt. `POST /v1/restore/preview` wendet die Regeln von `Extract` an,
+ohne zu schreiben. `POST /v1/restore/start` startet eine Wiederherstellung als
+Job, der dem Daemon gehört und nicht der Anfrage; `GET /v1/restore/job` und
+`POST /v1/restore/cancel` verfolgen und beenden ihn (der Zustand eines Jobs
+gehört nicht zum Watch-Strom). Pro Pool läuft nur eine Wiederherstellung, ob als
+Job oder über `POST /v1/restore`. Der letzte Job eines Pools bleibt bis zum
+Neustart des Daemons abrufbar.
+
+Eine **Kopie neben dem Original** wird in
+`.stversions/.blackup-restore-<random>/` innerhalb des Pools entpackt: Syncthing
+scannt `.stversions` nicht, und die Sicherung schliesst es aus. Normalerweise
+liegt es auf dem Dateisystem des Pools, sodass die fertige Kopie ihren Namen
+durch ein einziges Umbenennen bekommt, das nichts ersetzt; sonst wird die Kopie
+abgelehnt. Weil Syncthing beim Aufräumen alter
+Versionen auch diesen Ordner besucht, behalten Dateien, deren Pfad wie eine
+aufbewahrte Version aussieht, einen temporären Namen, bis die Kopie vollständig
+ist, und Ordner enthalten einen Platzhalter. Eine Prüfung, bevor die Kopie ihren
+Namen bekommt, lässt die Wiederherstellung scheitern, falls etwas entfernt
+wurde; eine letzte nach dem Umbenennen nennt nur noch, was fehlt. Beim Start
+entfernt der Daemon die Arbeitsordner, die älter sind als er selbst: Eine
+Wiederherstellung gehört zu genau einem Daemon, also ist keiner davon in
+Gebrauch. Als solcher zählt nur ein Ordner mit genau dem Namen, den blackup
+vergibt, und mit dem Platzhalter darin.
 
 ### Client über den Hub: Client → ssh → remote-serve → Daemon
 
 ```
-Client (pool versions/restore, notify status/history/ack)
+Client (pool versions/browse/restore, notify status/history/ack)
   └─ ssh -i <restore-key> -T <hub> "blackup-remote-v1 <base64url-JSON>"
        Hub: authorized_keys command="… blackup remote-serve --device <id>",restrict
          └─ remote-serve: reads only SSH_ORIGINAL_COMMAND, validates, calls the local daemon
-              └─ remote.Server.Serve: member? → versions | export | alarms | alarm-history | ack | info | backup-info | backup-set
+              └─ remote.Server.Serve: member? → versions | catalogue | export | alarms | alarm-history | ack | info | backup-info | backup-set
                    └─ export: borg export-tar or tar from .stversions → stdout → client → Extract
 ```
 
@@ -623,12 +706,14 @@ Operationen `backup-info` und `backup-set` sind in §11 beschrieben.
 | `backup/passphrase` | Passphrase (32 Zufallsbytes, base64url) |
 | `backup/status/<pool-id>.json` | Zustand, letzter Lauf/Erfolg, Fehler, Archive, Grösse, Marker (`in_run`, `shrink_hold`, `index_stale`, `next_attempt`, `last_compact`) |
 | `backup/runs/<pool-id>.jsonl` | Lauf-Log (letzte 2000 Läufe) |
+| `backup/catalogue/<pool-id>.cat` | Katalog eines Pools, aus dem Index abgeleitet ([oben](#der-katalog)) |
 | `backup/index/<pool-id>/<16 hex>.jsonl.gz` | Dateiliste eines Archivs: Name = erste 16 Hex-Zeichen von sha256(Archivname); Kopfzeile mit Archivname und Zeit, Prüfzeile `#blackup-index-end items=… gz=…` am Ende |
 | `backup/borg/` | `BORG_BASE_DIR` (Cache, Sicherheitsordner) |
 | `notify/notify.json` | Kanäle, Ereignisauswahl, `alarm_after`, `disk_min_free`, Erinnerung, "nicht gesehen" pro Gerät; Geheimnisse nur als Dateipfade |
 | `notify/alarms.jsonl` | Alarmereignisse, nur anhängen; gelöste Alarme älter als 365 Tage werden beim Start verdichtet |
 | `notify/ntfy-topic` | mit `--generate-topic` erzeugtes Topic |
 | `remote/remote.json` | das Hub-Ziel eines Clients (`backup remote set`) |
+| `catalogue/<pool-id>.json` | Kopie eines Clients von der Liste früherer Versionen eines Pools auf dem Hub (samt Dateinamen), mit dem Hub, von dem sie stammt; wird mit der Hub-Einstellung oder beim Verlassen des Pools gelöscht |
 | `remote/id_ed25519` | Wiederherstellungs-Schlüssel, nur mit `BLACKUP_HOME`; sonst `~/.ssh/blackup_restore` |
 | `backup/remote-settings.json` | nur Hub: der Schalter für Remote-Einstellungen und seine unteren Grenzen (§11) |
 
@@ -651,13 +736,13 @@ an (Alarm `backup:<pool-id>:status`), die anderen laufen weiter.
   Format der Pool-ID, Pfade exakt `CleanRel`-sauber (kein `..`, nichts
   Absolutes, nicht `.stversions`/`.stfolder`), Versions-IDs gegen ein festes
   Muster, `--at` wird abgewiesen (der Client löst es auf).
-- **Mitgliedschaftsprüfung bei jeder Anfrage:** `versions`/`export` nur für
+- **Mitgliedschaftsprüfung bei jeder Anfrage:** `versions`/`catalogue`/`export` nur für
   Pools, in denen das Gerät laut Ledger des Hubs **aktuell** Mitglied ist; der
   Pool wird über die exakte ID gesucht (kein Namensvergleich). Ein Client sieht
   Alarme nur für seine Pools, seinen eigenen "nicht gesehen"-Hinweis und eine
   feste Liste allgemeiner Hub-Alarme; `ack` betrifft nur sichtbare Alarme und
   nur lokal (wird nie an den Hub des Hubs weitergegeben).
-- **Last:** höchstens 3 gleichzeitige `versions`/`export` pro Hub; weitere
+- **Last:** höchstens 3 gleichzeitige `versions`/`catalogue`/`export` pro Hub, eine Antwort auf `catalogue` höchstens 3 Minuten; weitere
   werden sofort mit "busy" abgewiesen.
 - **Kanäle nur verschlüsselt:** ntfy- und Kuma-URLs nur `https://` (`http://`
   nur zu Loopback); Kanaltitel (ntfy) enthalten keine Pfade.
@@ -764,7 +849,9 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
 nicht, was als Stufe 1 gilt. Phase 4 setzt Stufe 2 (`/v1/watch`,
 Remote-Einstellungen, `model.APILevel`), v0.5 Stufe 3 (Konflikte auflösen),
 v0.6 Stufe 4 (Angaben pro Konfliktdatei, Git-Einstellungen, Updates,
-Hub-Version), v0.7 Stufe 5 (Pause). Die GUI kennt die Mindeststufe, die
+Hub-Version), v0.7 Stufe 5 (Pause), v0.8 Stufe 6 (Explorer für frühere
+Versionen: `/v1/explorer/states`, `browse`, `history`; Wiederherstellungen, die im
+Daemon laufen: `/v1/restore/preview`, `start`, `job`, `cancel`). Die GUI kennt die Mindeststufe, die
 sie braucht, und zeigt bei einem älteren Daemon "blackup ist älter als
 dieses Fenster", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
 die GUI stützt, erhöht die Stufe; Endpunkte werden nie stillschweigend
@@ -784,7 +871,7 @@ JSON-Antwort und die Hinweis-Header zurückgibt. Er erlaubt:
 - einen Anfragekörper von höchstens 1 MiB, eine Daemon-Antwort von höchstens
   64 MiB (eine Fehlerantwort auf `/v1/watch` wird bis 64 KiB gelesen);
 - ein Timeout von 30 s; lange Anfragen (`POST /v1/restore`, `POST
-  /v1/backup/run`, `POST /v1/versions`, `GET|POST /v1/backup/hub-settings`,
+  /v1/restore/preview`, `POST /v1/explorer/states`, `POST /v1/backup/run`, `POST /v1/versions`, `GET|POST /v1/backup/hub-settings`,
   `POST /v1/notify/test`) bekommen 30 min.
 
 Das `watch`-Abonnement und die anderen eigenen Befehle (Tray,

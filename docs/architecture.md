@@ -68,7 +68,8 @@ daemon.
 | `gui/` | the GUI: Tauri 2 shell (`gui/src-tauri`, Rust) and Svelte 5 interface (`gui/src`, TypeScript); see [`gui.md`](gui.md) and §11 |
 
 Phase 3 adds `internal/borg`, `internal/backup`, `internal/notify`,
-`internal/versions`, `internal/remote` and `internal/capped` (§10).
+`internal/versions`, `internal/remote` and `internal/capped` (§10); v0.8
+adds `internal/catalogue`.
 
 `pool` depends only on the Syncthing **interface**; reconciler, join guard
 and use cases can therefore be unit-tested with a fake, without a real
@@ -482,9 +483,10 @@ operation: [`hub.md`](hub.md) section 8.
 | Package | Responsibility |
 |---|---|
 | `internal/borg` | interface `Borg` and `Exec` (calls borg 1.4.5: environment, `--log-json`, return codes, error classes "configuration"/"lock"/"transient"), archive names, target URLs, exclusions (`Excludes`, `IsInternal`); `borgfake` as in-memory borg for tests with real prune semantics |
-| `internal/backup` | `backup.json`, passphrase, status and run log per pool; `Decide` (pure state machine: back up now / wait / pause); `Runner` (one pass create → prune → compact with empty/shrink guard and lock rule); `Index` (file list per archive); `Manager` (tick loop, API, alarms, borg slot) |
+| `internal/backup` | `backup.json`, passphrase, status and run log per pool; `Decide` (pure state machine: back up now / wait / pause); `Runner` (one pass create → prune → compact with empty/shrink guard and lock rule); `Index` (file list per archive); `Manager` (tick loop, API, alarms, borg slot); `Catalogues` (keeps one catalogue per pool in step with the index) |
+| `internal/catalogue` | the merged list of all archives of a pool: structure, incremental update, compact encoding with limits, revision; knows neither index nor versions |
 | `internal/notify` | `notify.json`; `Center` (alarms, `alarms.jsonl`, report once, acknowledge, resolve, history); `Outbox` (delivery with retry, independent per channel); channels ntfy, mail, Kuma; disk space and "not seen" checks; `Service` (tick, Kuma state, API) |
-| `internal/versions` | version lists from `.stversions`, index and hub; `--at` selection; `Extract` (hardened tar extractor via `os.Root`); `Service` for `pool versions`/`pool restore`, hub connection (`remote.json`, `HubCall`) and the hub side of `remote-serve` |
+| `internal/versions` | version lists from `.stversions`, catalogue and hub; the explorer (states, folders, search, history); the device's copy of the hub's catalogue; `--at` selection; restore preview, restore jobs, copy beside the original; `Extract` (hardened tar extractor via `os.Root`); `Service` for all of this, hub connection (`remote.json`, `HubCall`) and the hub side of `remote-serve` |
 | `internal/remote` | client ↔ hub protocol: encode/validate requests (`Encode`, `Decode`, `Validate`), ssh client, `Server` with membership check and alarm filter |
 | `internal/capped` | buffer with an upper limit for answers from the hub |
 
@@ -505,10 +507,11 @@ backup.Manager.Loop (every minute, backup_tick_s)
                  ├─ empty guard → SUSPICIOUS, no borg
                  ├─ InRun from an aborted run → break-lock
                  ├─ borg create  (archive <pool>-<UTC>, exclusions)
-                 ├─ Index.Write  (file list of the new archive)
+                 ├─ Index.Write  (file list of the new archive) → Catalogues.Added
                  ├─ shrink guard → suspend prune, SUSPICIOUS
-                 ├─ borg prune   → Index.Remove for deleted archives
-                 └─ borg compact (at most every 7 days)
+                 ├─ borg prune   → Index.Remove → Catalogues.Dropped
+                 ├─ borg compact (at most every 7 days)
+                 └─ borg list    → Catalogues.Reconciled (archives without a list)
             └─ status, run log, alarms (Center.Sync "backup:")
 ```
 
@@ -553,23 +556,95 @@ hold up the others.
 ### Data flow versions and restore
 
 `pool versions` collects versions from `.stversions` (local), from the
-**archive index** (`backup/index/<pool-id>/`, only on the backing-up device,
-so no Storage Box access while listing) and, on a client with a hub, from
-the hub. `FromArchives` merges identical file versions across several
-archives into one row. `pool restore` plans one source per path (local
-file, archive, hub) and sends each as a **tar stream** through `Extract`:
-local versions via `archive/tar` (through the pool's `os.Root`, symlinks as
-symlinks, never through symlinked folders), archives via `borg export-tar`,
-hub and archive versions on the client via ssh.
+**catalogue** (on the backing-up device, so no Storage Box access while
+listing) and, on a client with a hub, from the hub. Identical file versions
+in several archives are one row; "identical" is size and changed time, where
+a difference of up to 1 µs (borg rounds in its lists) or cut-off seconds (in
+what borg exports) do not count. `pool restore` plans one source per path
+(local file, archive, hub) and sends each as a **tar stream** through
+`Extract`: local versions via `archive/tar` (through the pool's `os.Root`,
+symlinks as symlinks, never through symlinked folders), archives via `borg
+export-tar`, hub and archive versions on the client via ssh.
+
+### The catalogue
+
+The archive index has one full file list per archive, mostly with the same
+content. The catalogue merges them: every distinct version of a path, with
+the archives it occurs in, and the archives with their times. It lives in
+`<state>/backup/catalogue/<pool-id>.cat` on the device that makes the backup
+and is **derived**: if it is missing, damaged or of another format it is
+built again from the index, never repaired. Every access compares it with the
+index; a backup, prune or reindex updates it, without reading all lists again
+after an ordinary backup. During a reindex the previous one is served. After
+an update the daemon builds missing catalogues in the background. A failure
+here is logged and never makes a backup fail.
+
+An archive without a readable list is *unknown*: its state is not offered,
+and its gap never dates a deletion. If archives may exist that nothing names
+(after a rebuild, an aborted run or a surprise in the index), the catalogue
+is marked *incomplete* until it has been compared with the repository, and the
+list counts as incomplete for as long as any archive is unknown. Every backup
+run compares it; after its start the daemon does so once for each incomplete
+catalogue, as soon as no borg job runs.
+
+Limits hold wherever a list is made, sent or received: paths and link targets of
+4096 bytes, 512 levels, archive names of 200 bytes, 2 million versions, 2 million
+folders and 256 MiB unpacked. Single entries over them are left out (and logged),
+a list over them is refused as too large. In memory a list at the limit takes
+about 1 GiB; that is also what the daemon needs for a pool with 500 000 files.
+
+### The device's copy
+
+A client of a hub asks it with the operation `catalogue` (pool and the
+revision it already has). The answer is "unchanged" or the whole catalogue,
+compressed, and in both cases the versions the hub keeps in `.stversions`,
+each with whether the file still exists there. The client checks the answer
+like any other from the hub (clean paths, limits; 64 MiB at most); a bad one
+is dropped and the old copy stays. The copy is
+`<state>/catalogue/<pool-id>.json` and names the hub it came from. The hub is
+asked only on request (`pool browse`, the explorer's state list, a restore
+preview that concerns the hub), at most once a minute per pool;
+`pool versions` and `pool restore` ask the hub's `versions` and `export`
+directly.
+
+### Explorer, preview and restores
+
+`pool browse` and the explorer's routes answer from the catalogue (or the
+copy) and the versions kept here: `POST /v1/explorer/states`, `browse` and
+`history`. "Now" is this device's disk, together with Syncthing's tree of the
+pool to tell deleted from not yet received. Syncthing refuses the tree (HTTP
+500) while the folder is paused, and has done so at other times for reasons that
+are not known; then the disk alone decides. If the pool folder or its
+`.stfolder` is missing, "now", history and every restore into the pool are
+refused with the code `pool_folder_missing`. `POST /v1/restore/preview` runs
+the rules of `Extract` without writing. `POST /v1/restore/start` runs a
+restore as a job that belongs to the daemon, not to the request; `GET
+/v1/restore/job` and `POST /v1/restore/cancel` follow and end it (the state
+of a job is not part of the watch stream). Per pool only one restore runs,
+whether as a job or through `POST /v1/restore`. The last job of a pool is
+kept until the daemon restarts.
+
+A **copy beside the original** is unpacked in
+`.stversions/.blackup-restore-<random>/` inside the pool: Syncthing does not
+scan `.stversions` and the backup excludes it. It is normally on the pool's
+file system, so the finished copy gets its name by one rename that replaces
+nothing; otherwise the copy is refused. Because Syncthing's cleanup of old versions also visits this folder,
+files whose path looks like a kept version keep a temporary name until the
+copy is complete and folders hold a placeholder. A check before the copy gets
+its name fails the restore if something was removed; a last one after the
+rename only names what is missing. At its start the daemon removes the
+working folders that are older than itself: a restore belongs to one daemon, so
+none of them is in use. Only a folder with the exact name blackup makes and its
+placeholder file in it counts as one.
 
 ### Client via the hub: client → ssh → remote-serve → daemon
 
 ```
-Client (pool versions/restore, notify status/history/ack)
+Client (pool versions/browse/restore, notify status/history/ack)
   └─ ssh -i <restore-key> -T <hub> "blackup-remote-v1 <base64url-JSON>"
        Hub: authorized_keys command="… blackup remote-serve --device <id>",restrict
          └─ remote-serve: reads only SSH_ORIGINAL_COMMAND, validates, calls the local daemon
-              └─ remote.Server.Serve: member? → versions | export | alarms | alarm-history | ack | info | backup-info | backup-set
+              └─ remote.Server.Serve: member? → versions | catalogue | export | alarms | alarm-history | ack | info | backup-info | backup-set
                    └─ export: borg export-tar or tar from .stversions → stdout → client → Extract
 ```
 
@@ -589,12 +664,14 @@ borg slot; `remote-serve` ends after 3 min at the latest. The operations
 | `backup/passphrase` | passphrase (32 random bytes, base64url) |
 | `backup/status/<pool-id>.json` | state, last run/success, error, archives, size, markers (`in_run`, `shrink_hold`, `index_stale`, `next_attempt`, `last_compact`) |
 | `backup/runs/<pool-id>.jsonl` | run log (last 2000 runs) |
+| `backup/catalogue/<pool-id>.cat` | catalogue of a pool, derived from the index ([above](#the-catalogue)) |
 | `backup/index/<pool-id>/<16 hex>.jsonl.gz` | file list of one archive: name = first 16 hex characters of sha256(archive name); header line with archive name and time, check line `#blackup-index-end items=… gz=…` at the end |
 | `backup/borg/` | `BORG_BASE_DIR` (cache, security folder) |
 | `notify/notify.json` | channels, event selection, `alarm_after`, `disk_min_free`, reminder, "not seen" per device; secrets only as file paths |
 | `notify/alarms.jsonl` | alarm events, append only; resolved alarms older than 365 days are compacted at startup |
 | `notify/ntfy-topic` | topic generated with `--generate-topic` |
 | `remote/remote.json` | a client's hub target (`backup remote set`) |
+| `catalogue/<pool-id>.json` | a client's copy of its hub's list of earlier versions of a pool (file names included), with the hub it came from; deleted with the hub setting or when the pool is left |
 | `remote/id_ed25519` | restore key, only with `BLACKUP_HOME`; otherwise `~/.ssh/blackup_restore` |
 | `backup/remote-settings.json` | hub only: the remote-settings switch and its lower limits (§11) |
 
@@ -616,13 +693,13 @@ keep running.
   operation, pool ID format, paths exactly `CleanRel`-clean (no `..`,
   nothing absolute, not `.stversions`/`.stfolder`), version IDs against a
   fixed pattern, `--at` is rejected (the client resolves it).
-- **Membership check on every request:** `versions`/`export` only for pools
+- **Membership check on every request:** `versions`/`catalogue`/`export` only for pools
   of which the device is **currently** a member according to the hub's
   ledger; the pool is looked up by exact ID (no name comparison). A client
   sees alarms only for its pools, its own "not seen" hint and a fixed list
   of general hub alarms; `ack` affects only visible alarms and only locally
   (never passed on to the hub's hub).
-- **Load:** at most 3 `versions`/`export` at the same time per hub; more are
+- **Load:** at most 3 `versions`/`catalogue`/`export` at the same time per hub, a `catalogue` answer for 3 minutes at most; more are
   rejected immediately with "busy".
 - **Channels encrypted only:** ntfy and Kuma URLs only `https://` (`http://`
   only to loopback); channel titles (ntfy) contain no paths.
@@ -726,7 +803,9 @@ Rust shell: SSE connection ─→ Tauri channel ─→ Svelte stores (reload the
 send the field, which counts as level 1. Phase 4 sets level 2 (`/v1/watch`,
 remote settings, `model.APILevel`), v0.5 level 3 (resolving conflicts), v0.6
 level 4 (facts per conflicted file, Git settings, updates, hub version), v0.7
-level 5 (pause). The GUI knows the minimum level it needs
+level 5 (pause), v0.8 level 6 (explorer for earlier versions:
+`/v1/explorer/states`, `browse`, `history`; restores that run in the daemon:
+`/v1/restore/preview`, `start`, `job`, `cancel`). The GUI knows the minimum level it needs
 and shows "blackup is older than this window" for an older daemon, instead
 of individual errors. Every later API extension the GUI relies on raises the
 level; endpoints are never silently redefined.
@@ -744,7 +823,7 @@ JSON response and the note headers. It allows:
 - a request body of at most 1 MiB, a daemon answer of at most 64 MiB (an
   error answer on `/v1/watch` is read up to 64 KiB);
 - a timeout of 30 s; long requests (`POST /v1/restore`, `POST
-  /v1/backup/run`, `POST /v1/versions`, `GET|POST /v1/backup/hub-settings`,
+  /v1/restore/preview`, `POST /v1/explorer/states`, `POST /v1/backup/run`, `POST /v1/versions`, `GET|POST /v1/backup/hub-settings`,
   `POST /v1/notify/test`) get 30 min.
 
 The `watch` subscription and the other own commands (tray, notifications,

@@ -6,12 +6,15 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
+	"github.com/masteradmin-ch/blackup/internal/catalogue"
+	"github.com/masteradmin-ch/blackup/internal/catalogue/cataloguetest"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
@@ -49,7 +52,14 @@ func TestLocalVersions(t *testing.T) {
 	}
 }
 
-func archivesAndItems() ([]borg.Archive, ItemsFunc) {
+type itemsFunc func(archive string) ([]borg.Item, error)
+
+// fromLists asks a catalogue of the archives.
+func fromLists(as []borg.Archive, items itemsFunc, rel string) ([]model.FileVersion, []model.FolderPoint, bool, error) {
+	return FromCatalogue(catalogue.Build(as, items), rel)
+}
+
+func archivesAndItems() ([]borg.Archive, itemsFunc) {
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	m1, m2 := base.Add(-time.Hour), base.Add(70*time.Hour)
 	var as []borg.Archive
@@ -77,7 +87,7 @@ func archivesAndItems() ([]borg.Archive, ItemsFunc) {
 
 func TestMergeArchiveVersions(t *testing.T) {
 	as, items := archivesAndItems()
-	files, points, isDir, err := FromArchives(as, items, "a.txt")
+	files, points, isDir, err := fromLists(as, items, "a.txt")
 	if isDir || len(points) != 0 || err == nil {
 		t.Fatalf("%v %v %v (p-c missing must be reported, not fatal)", isDir, points, err)
 	}
@@ -95,11 +105,11 @@ func TestMergeArchiveVersions(t *testing.T) {
 
 func TestFolderPoints(t *testing.T) {
 	as, items := archivesAndItems()
-	_, points, isDir, _ := FromArchives(as, items, "sub")
+	_, points, isDir, _ := fromLists(as, items, "sub")
 	if !isDir || len(points) != 5 || points[0].ID != "backup:p-f" || points[0].Files != 1 || points[0].Bytes != 60 {
 		t.Fatalf("%v %+v", isDir, points)
 	}
-	_, root, isDir, _ := FromArchives(as, items, "")
+	_, root, isDir, _ := fromLists(as, items, "")
 	if !isDir || root[0].Files != 1 || root[len(root)-1].Files != 2 {
 		t.Fatalf("%+v", root)
 	}
@@ -166,12 +176,12 @@ func TestLocalSpecialNamesAndEntries(t *testing.T) {
 	}
 }
 
-func TestFromArchivesGroups(t *testing.T) {
+func TestFromCatalogueGroups(t *testing.T) {
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	mx, my := base.Add(-time.Hour), base.Add(-2*time.Hour)
 	x := borg.Item{Path: "a.txt", Type: "-", Size: 5, Mtime: mx}
 	other := borg.Item{Path: "b.txt", Type: "-", Size: 1, Mtime: mx}
-	build := func(cols ...[]borg.Item) ([]borg.Archive, ItemsFunc) {
+	build := func(cols ...[]borg.Item) ([]borg.Archive, itemsFunc) {
 		var as []borg.Archive
 		items := map[string][]borg.Item{}
 		for i, c := range cols {
@@ -192,7 +202,7 @@ func TestFromArchivesGroups(t *testing.T) {
 
 	t.Run("unindexed archive keeps the group open", func(t *testing.T) {
 		as, items := build([]borg.Item{x}, []borg.Item{x}, nil, []borg.Item{x})
-		files, _, _, err := FromArchives(as, items, "a.txt")
+		files, _, _, err := fromLists(as, items, "a.txt")
 		if err == nil || !strings.Contains(err.Error(), "p-2") {
 			t.Fatalf("unindexed archive must be reported: %v", err)
 		}
@@ -202,7 +212,7 @@ func TestFromArchivesGroups(t *testing.T) {
 	})
 	t.Run("disappearing and reappearing gives two groups", func(t *testing.T) {
 		as, items := build([]borg.Item{x}, []borg.Item{other}, []borg.Item{x})
-		files, _, _, err := FromArchives(as, items, "a.txt")
+		files, _, _, err := fromLists(as, items, "a.txt")
 		if err != nil || len(files) != 2 || files[0].Archives != 1 || files[1].Archives != 1 || files[0].ID != "backup:p-2" || files[1].ID != "backup:p-0" {
 			t.Fatalf("%+v %v", files, err)
 		}
@@ -211,7 +221,7 @@ func TestFromArchivesGroups(t *testing.T) {
 		y := x
 		y.Mtime = my
 		as, items := build([]borg.Item{x}, []borg.Item{y}, []borg.Item{x})
-		if files, _, _, _ := FromArchives(as, items, "a.txt"); len(files) != 3 {
+		if files, _, _, _ := fromLists(as, items, "a.txt"); len(files) != 3 {
 			t.Fatalf("%+v", files)
 		}
 	})
@@ -219,7 +229,7 @@ func TestFromArchivesGroups(t *testing.T) {
 		fifo := borg.Item{Path: "a.txt", Type: "p"}
 		link := borg.Item{Path: "a.txt", Type: "l", Size: 3, Mtime: mx}
 		as, items := build([]borg.Item{fifo}, []borg.Item{link})
-		files, _, isDir, _ := FromArchives(as, items, "a.txt")
+		files, _, isDir, _ := fromLists(as, items, "a.txt")
 		if isDir || len(files) != 1 || files[0].ID != "backup:p-1" {
 			t.Fatalf("%+v %v", files, isDir)
 		}
@@ -228,17 +238,17 @@ func TestFromArchivesGroups(t *testing.T) {
 		for _, name := range []string{"d/ä b~c 'q'.txt", "d/ä.txt"} {
 			it := borg.Item{Path: name, Type: "-", Size: 1, Mtime: mx}
 			as, items := build([]borg.Item{{Path: "d", Type: "d"}, it})
-			files, points, _, err := FromArchives(as, items, name)
+			files, points, _, err := fromLists(as, items, name)
 			if err != nil || len(files) != 1 || len(points) != 0 {
 				t.Fatalf("%q: %+v %v", name, files, err)
 			}
-			if _, points, isDir, _ := FromArchives(as, items, "d"); !isDir || len(points) != 1 || points[0].Files != 1 {
+			if _, points, isDir, _ := fromLists(as, items, "d"); !isDir || len(points) != 1 || points[0].Files != 1 {
 				t.Fatalf("folder with %q: %+v", name, points)
 			}
 		}
 		// NFC and NFD spellings are different names.
 		as, items := build([]borg.Item{{Path: "ä.txt", Type: "-", Size: 1, Mtime: mx}})
-		if files, _, _, _ := FromArchives(as, items, "ä.txt"); len(files) != 0 {
+		if files, _, _, _ := fromLists(as, items, "ä.txt"); len(files) != 0 {
 			t.Fatalf("NFD must not match NFC: %+v", files)
 		}
 	})
@@ -298,9 +308,127 @@ func TestLocalVersionsIncludeKeptConflictCopies(t *testing.T) {
 	if fmt.Sprint(names) != fmt.Sprint(want) {
 		t.Fatalf("names %v, want %v", names, want)
 	}
+	// of the copy itself: its own version without a name, and its copy's
+	_, kept, _, err = Local(pool, "sub/"+c1+".txt", model.SourceLocal)
+	if err != nil || len(kept) != 2 || kept[0].Name+kept[1].Name != "sub/"+c1+".sync-conflict-20261001-100000-ABCDEFG.txt" {
+		t.Fatalf("%+v %v", kept, err)
+	}
 	// at the pool root the name has no folder
 	touch(t, filepath.Join(pool, ".stversions/r.sync-conflict-20261001-080000-ABCDEFG~20261003-100000"), "r", t1)
 	if _, kept, _, _ = Local(pool, "r", model.SourceLocal); len(kept) != 1 || kept[0].Name != "r.sync-conflict-20261001-080000-ABCDEFG" {
 		t.Fatalf("root: %+v", kept)
+	}
+}
+
+// The listing from the catalogue is the one from the archive lists.
+func TestSameAsFromArchives(t *testing.T) {
+	for seed := range uint64(8) {
+		l := cataloguetest.Random(seed, 40)
+		delete(l.Items, l.Archives[7].Name)
+		delete(l.Items, l.Archives[20].Name)
+		as := slices.Clone(l.Archives)
+		slices.Reverse(as) // the index lists the newest first
+		c := catalogue.Build(as, l.Read)
+		rels := map[string]bool{"": true, "never": true, "a/never": true}
+		for _, items := range l.Items {
+			for _, it := range items {
+				rels[it.Path] = it.Type != "p" // the catalogue has no pipes
+			}
+		}
+		files, points := 0, 0
+		for rel, ok := range rels {
+			if !ok {
+				continue
+			}
+			wantFiles, wantPoints, wantDir, wantErr := fromArchives(as, l.Read, rel)
+			gotFiles, gotPoints, gotDir, gotErr := FromCatalogue(c, rel)
+			if !reflect.DeepEqual(gotFiles, wantFiles) || !reflect.DeepEqual(gotPoints, wantPoints) || gotDir != wantDir || gotErr.Error() != wantErr.Error() {
+				t.Fatalf("seed %d, %q:\n got %+v %+v %v %v\nwant %+v %+v %v %v", seed, rel,
+					gotFiles, gotPoints, gotDir, gotErr, wantFiles, wantPoints, wantDir, wantErr)
+			}
+			files, points = files+len(gotFiles), points+len(gotPoints)
+		}
+		if files < 100 || points < 100 {
+			t.Errorf("seed %d compared only %d files and %d points", seed, files, points)
+		}
+	}
+}
+
+// fromArchives is what FromCatalogue must match: it lists rel's versions in the
+// archives (newest first). Archives whose items cannot be read are skipped and
+// named in the returned error.
+func fromArchives(archives []borg.Archive, items itemsFunc, rel string) ([]model.FileVersion, []model.FolderPoint, bool, error) {
+	var missing []string
+	files := []model.FileVersion{}
+	points := []model.FolderPoint{}
+	isDir := rel == ""
+	var cur *model.FileVersion
+	for i := len(archives) - 1; i >= 0; i-- { // oldest to newest
+		a := archives[i]
+		its, err := items(a.Name)
+		if err != nil {
+			// Presence in this archive is unknown, not absent: the merge
+			// group stays open (a version is unique by size, mtime, source).
+			missing = append(missing, a.Name)
+			continue
+		}
+		var hit *borg.Item
+		pt := model.FolderPoint{ID: model.SourceBackup + ":" + a.Name, Source: model.SourceBackup, Time: a.Time}
+		inDir := false
+		for k := range its {
+			it := &its[k]
+			switch {
+			case it.Path == rel && it.Type == "d":
+				isDir, inDir = true, true
+			case it.Path == rel:
+				if it.Type == "-" || it.Type == "l" {
+					hit = it
+				}
+			case rel == "" || strings.HasPrefix(it.Path, rel+"/"):
+				inDir = true
+				if it.Type == "-" {
+					pt.Files++
+					pt.Bytes += it.Size
+				}
+			}
+		}
+		if inDir {
+			points = append(points, pt)
+		}
+		if hit == nil {
+			cur = nil
+			continue
+		}
+		if cur != nil && cur.Size == hit.Size && SameTime(cur.Mtime, hit.Mtime) {
+			cur.ID, cur.Last = model.SourceBackup+":"+a.Name, a.Time
+			cur.Archives++
+			continue
+		}
+		files = append(files, model.FileVersion{ID: model.SourceBackup + ":" + a.Name, Source: model.SourceBackup,
+			Mtime: hit.Mtime, Size: hit.Size, First: a.Time, Last: a.Time, Archives: 1})
+		cur = &files[len(files)-1]
+	}
+	slices.Reverse(files)
+	slices.Reverse(points)
+	var err error
+	if len(missing) > 0 {
+		err = fmt.Errorf("not in the local index (run blackup backup reindex): %s", strings.Join(missing, ", "))
+	}
+	return files, points, isDir, err
+}
+
+// A file that was restored has whole seconds and is still the same version; one
+// that changed is not.
+func TestFromCatalogueMergesSameTimes(t *testing.T) {
+	l := &cataloguetest.Lists{}
+	f := cataloguetest.File("a", 5, 0)
+	for _, d := range []time.Duration{123457 * time.Microsecond, 123456 * time.Microsecond, 0, 2 * time.Second} {
+		g := f
+		g.Mtime = f.Mtime.Truncate(time.Second).Add(d)
+		l.Add(g)
+	}
+	files, _, _, err := FromCatalogue(catalogue.Build(l.Archives, l.Read), "a")
+	if err != nil || len(files) != 2 || files[1].Archives != 3 || files[1].ID != "backup:"+l.Archives[2].Name {
+		t.Fatalf("%+v %v", files, err)
 	}
 }

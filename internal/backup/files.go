@@ -18,19 +18,20 @@ import (
 // Files are the backup state below <state>/backup.
 type Files struct{ Dir string }
 
-func (f Files) Config() string     { return filepath.Join(f.Dir, "backup.json") }
-func (f Files) Passphrase() string { return filepath.Join(f.Dir, "passphrase") }
-func (f Files) StatusDir() string  { return filepath.Join(f.Dir, "status") }
-func (f Files) RunsDir() string    { return filepath.Join(f.Dir, "runs") }
-func (f Files) IndexDir() string   { return filepath.Join(f.Dir, "index") }
-func (f Files) BorgBase() string   { return filepath.Join(f.Dir, "borg") }
+func (f Files) Config() string       { return filepath.Join(f.Dir, "backup.json") }
+func (f Files) Passphrase() string   { return filepath.Join(f.Dir, "passphrase") }
+func (f Files) StatusDir() string    { return filepath.Join(f.Dir, "status") }
+func (f Files) RunsDir() string      { return filepath.Join(f.Dir, "runs") }
+func (f Files) IndexDir() string     { return filepath.Join(f.Dir, "index") }
+func (f Files) CatalogueDir() string { return filepath.Join(f.Dir, "catalogue") }
+func (f Files) BorgBase() string     { return filepath.Join(f.Dir, "borg") }
 
 // RemoteSettings is remote-settings.json, the members' switch (Phase-4 spec §4.3).
 func (f Files) RemoteSettings() string { return filepath.Join(f.Dir, "remote-settings.json") }
 
 // Ensure creates all directories with mode 0700 (also tightening existing ones).
 func (f Files) Ensure() error {
-	for _, d := range []string{f.Dir, f.StatusDir(), f.RunsDir(), f.IndexDir(), f.BorgBase()} {
+	for _, d := range []string{f.Dir, f.StatusDir(), f.RunsDir(), f.IndexDir(), f.CatalogueDir(), f.BorgBase()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}

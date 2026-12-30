@@ -1426,3 +1426,32 @@ func mustLeave(t *testing.T, e *env, ref string) {
 	_, err := e.m.LeavePool(context.Background(), ref)
 	noErr(t, err)
 }
+
+// A missing marker means a missing disk only after Syncthing has made it once.
+func TestMarkerPending(t *testing.T) {
+	e, dir, id := recoveredEnv(t)
+	pending := func() bool {
+		t.Helper()
+		ps, err := e.m.BackupPools(context.Background())
+		noErr(t, err)
+		return ps[0].MarkerPending
+	}
+	tick(t, e)
+	if !pending() {
+		t.Fatal("Syncthing has not made it yet")
+	}
+	setMarker(t, dir, true)
+	tick(t, e)
+	if pending() {
+		t.Fatal("it is there")
+	}
+	setMarker(t, dir, false)
+	tick(t, e)
+	if pending() {
+		t.Fatal("the folder is gone, not new")
+	}
+	p, ok := e.m.d.Store.Get(strings.TrimPrefix(id, "bk-"))
+	if s, err := store.Open(e.paths.StateFile); !ok || err != nil || s.Pools()[0].MarkerPending || p.MarkerPending {
+		t.Fatalf("not stored: %+v %v", p, err)
+	}
+}

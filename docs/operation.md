@@ -266,7 +266,7 @@ Example (a device whose own pools live under `~/sync`, with Syncthing from
 | `disable_relays` | `false` | never connect through Syncthing relays |
 | `disable_nat` | `false` | no UPnP/NAT-PMP port mapping |
 | `default_pool_dir` | `~/blackup` | parent folder for `pool join` without `--path` (the pool goes to `<default_pool_dir>/<pool name>`, which must be empty or missing) |
-| `restore_dir` | `~/blackup-restore` | default target of `pool restore` without `--to`/`--in-place` |
+| `restore_dir` | `~/blackup-restore` | default target of `pool restore` without `--to`/`--in-place`/`--beside` |
 | `borg_path` | `borg` | the borg binary (backups, normally only on the hub) |
 | `ssh_path` | `ssh` | the ssh binary used for borg and for asking the hub |
 | `update_check` | `true` | look for a new release once a day; set it with `blackup update --auto-check on\|off` |
@@ -537,6 +537,47 @@ GNOME tray icon, "blackup is older than this window", an AppImage that does not 
 daemon runs means the GUI looks for the socket elsewhere
 ([3.3](#33-environment-variables)).
 
+### 5.8 Earlier versions
+
+How to browse and restore: [backup.md, section 6](backup.md#6-versions-and-restore).
+
+`pool browse` writes one line on standard error if its list is not complete
+or current:
+
+| Line | What to do |
+|---|---|
+| `no hub is set up, so only what is kept on this device is listed; …` | set the hub: `blackup backup remote set <hub>`. A device that never asked it also has to be authorized and know the hub's host key ([hub.md, section 8.2](hub.md#82-authorizing-clients-for-restores)) |
+| `the hub runs an older blackup and does not list its versions; …` | update the hub first ([hub.md, section 5](hub.md#5-updating-blackup-and-syncthing)) |
+| `the hub does not answer; …` or `the hub gave no answer in time; …` | try again later; a list fetched before stays usable. If it never worked, authorize this device and confirm the hub's host key ([hub.md, section 8.2](hub.md#82-authorizing-clients-for-restores)) |
+| `the hub's list is too large to fetch; …` | ask for single paths with `blackup pool versions <pool> <path>` |
+| `the hub refused to send its list; …` | a busy hub reads like this, too: try again in a minute. If it stays, look at the [log](#51-where-the-logs-are), here and on the hub |
+| `the hub's list cannot be read; …` | bring this device and the hub to the same release |
+| `the list is incomplete, more versions may exist; …` | a backup has no file list, or something in the pool's `.stversions` cannot be read. Right after an update or a restart of the device that makes the backup it is normal: the list is compared with the repository first, once no backup runs. If that fails (its log says `cannot list the archives for the catalogue`), the next backup does it. Otherwise, on the device that makes the backup: `blackup backup reindex <pool>`; `blackup pool versions <pool> .` names the backups concerned ("not in the local index"). If the note stays after that, check the permissions in `.stversions`. On a client: do the same on the hub, and check `.stversions` on this device, too |
+
+`error: the running daemon is older; restart it`: the `blackup` program was
+replaced, but the daemon still runs the old one. `systemctl --user restart
+blackup`.
+
+**Files** (below the state folder, `~/.local/state/blackup/`, or
+`$BLACKUP_HOME`):
+
+| Location | Content |
+|---|---|
+| `catalogue/<pool-id>.json` | on a client: the copy of the hub's list of earlier versions |
+| `backup/catalogue/<pool-id>.cat` | on the device that makes the backup: the merged list of all its backups |
+
+Both hold names, sizes and times, including those of deleted files, but no
+contents, and grow with the number of different file versions. Both are safe
+to delete with the daemon stopped: the copy is fetched again with the next
+`pool browse` (which needs the hub), the catalogue is built again from the
+archive index (and counts as incomplete until it has been compared with the
+repository, soon after the start). The copy is
+also deleted when the hub setting changes or the pool is left.
+
+In a pool folder, `.stversions/.blackup-restore-*` are working folders of a
+running `--beside` restore. blackup removes them itself; what a crash leaves
+behind goes at the next start of the daemon.
+
 ## 6. Pausing
 
 ```bash
@@ -597,7 +638,7 @@ error: syncing is paused on this device; resume it first
 ```
 
 Reading (`status`, `pool list`, `show`, `history`, `events`, `conflicts`,
-`stats`), `pool versions`, `pool restore`, `pool set`, the exclude list and the
+`stats`), `pool versions`, `pool browse`, `pool restore`, `pool set`, the exclude list and the
 other notification settings keep working. New exclusions apply before Syncthing scans
 again; if the pool folder's `.stignore` was not the list blackup wrote, it is
 first copied to `ignore-backups/` in the state folder. If the list cannot be

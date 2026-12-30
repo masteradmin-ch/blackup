@@ -156,7 +156,8 @@ in the window).
 | `blackup update --check \| --auto-check on\|off` | look for a new version, or switch the daily check |
 | `blackup device git-settings [--apply]` | show or set the Git settings that synced repositories need |
 | `blackup pool versions <pool> <path>` | earlier versions of a file / states of a folder (also deleted ones) |
-| `blackup pool restore <pool> <path>... (--at <time>\|--version <id>) [--to <folder>\|--in-place]` | bring back an earlier state (default: new folder under `~/blackup-restore`) |
+| `blackup pool browse <pool> [folder] [--at <time>] [--search <text>]` | look through a pool, also as it was, with what was deleted |
+| `blackup pool restore <pool> <path>... (--at <time>\|--version <id>) [--to <folder>\|--in-place\|--beside] [--dry-run]` | bring back an earlier state (default: new folder under `~/blackup-restore`; `--beside`: a copy next to the original; `--dry-run`: only show what would happen) |
 | `blackup backup init\|enable\|disable\|set\|status\|run\|log\|env\|reindex …` | backup with borg on this device (normally only on the hub) |
 | `blackup backup status\|set <pool> --via-hub …` | on a client: show or change the hub's backup settings of this device's pools, if the hub allows it |
 | `blackup backup remote-settings allow\|deny\|status` | on the hub: let pool members change their pools' backup settings, within limits |
@@ -209,7 +210,7 @@ access directly with borg: [docs/backup.md](docs/backup.md).
 | What | Default location | With `BLACKUP_HOME` set |
 |---|---|---|
 | settings (`config.json`) | `~/.config/blackup/` | `$BLACKUP_HOME/` |
-| state: `state.json`, Syncthing home `syncthing/`, pool control data `pools/`, history, `backup/`, `notify/`, `remote/` (0700) | `~/.local/state/blackup/` | `$BLACKUP_HOME/` |
+| state: `state.json`, Syncthing home `syncthing/`, pool control data `pools/`, history, `backup/`, `notify/`, `remote/`, `catalogue/` (0700) | `~/.local/state/blackup/` | `$BLACKUP_HOME/` |
 | daemon socket `blackup.sock` | `$XDG_RUNTIME_DIR/` (usually `/run/user/<uid>`) if it is the user's private folder; else `/run/user/<uid>/` if it is the user's private folder, else the state folder | `$BLACKUP_HOME/` |
 | GUI settings `gui.json` / `gui-state.json` | `~/.config/blackup/` / `~/.local/state/blackup/` | `$BLACKUP_HOME/gui/` |
 | key for restores via the hub | `~/.ssh/blackup_restore` | `$BLACKUP_HOME/remote/id_ed25519` |

@@ -78,6 +78,10 @@ type FolderStatus struct {
 	// NeedTotalItems also counts needed deletes and directories, which
 	// NeedFiles and NeedBytes miss.
 	NeedTotalItems int `json:"needTotalItems"`
+	// What this device has, without what it ignores.
+	LocalFiles       int `json:"localFiles"`
+	LocalDirectories int `json:"localDirectories"`
+	LocalSymlinks    int `json:"localSymlinks"`
 }
 
 // Completion is /rest/db/completion for one folder and device.
@@ -137,6 +141,23 @@ func fileType(t string) string {
 	return strings.ToLower(s)
 }
 
+// TreeEntry is one name in a folder's tree (db/browse). Type is as in
+// NeedFile. Modified has nanoseconds; for a symlink it is 1970 and Size 0.
+type TreeEntry struct {
+	Name     string      `json:"name"`
+	Modified time.Time   `json:"modTime"`
+	Size     int64       `json:"size"`
+	Type     string      `json:"type"`
+	Children []TreeEntry `json:"children"`
+}
+
+func mapTypes(es []TreeEntry) {
+	for i := range es {
+		es[i].Type = fileType(es[i].Type)
+		mapTypes(es[i].Children)
+	}
+}
+
 // NeedPage is one page of db/need. Syncthing pages over the concatenation
 // progress, queued, rest.
 type NeedPage struct {
@@ -176,6 +197,7 @@ type FileInfo struct {
 	Size       int64     `json:"size"`
 	Deleted    bool      `json:"deleted"`
 	Invalid    bool      `json:"invalid"`
+	Ignored    bool      `json:"ignored"`
 	// Version is the file's version vector, "<short ID>:<counter>" per
 	// device that ever changed it.
 	Version []string `json:"version"`

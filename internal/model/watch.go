@@ -3,7 +3,7 @@ package model
 // APILevel is the level of the local API this daemon serves (Phase-4 spec
 // §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
 // Raise it whenever the GUI starts to rely on a new endpoint or field.
-const APILevel = 5
+const APILevel = 6
 
 // Overall states of WatchSummary; "daemon down" exists only in the GUI.
 const (

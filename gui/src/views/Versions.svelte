@@ -126,6 +126,9 @@
       {#if result.skipped.length > 0}
         <p>{t('versions.skipped')}</p>
         <ul>{#each result.skipped as s (s)}<li class="wrap">{s}</li>{/each}</ul>
+        {#if (result.skipped_total ?? 0) > result.skipped.length}
+          <p>{t('versions.skippedMore', { count: (result.skipped_total ?? 0) - result.skipped.length })}</p>
+        {/if}
       {/if}
     </section>
   {/if}

@@ -280,7 +280,7 @@ Syncthing aus `~/.local/bin`):
 | `disable_relays` | `false` | nie über Syncthing-Relays verbinden |
 | `disable_nat` | `false` | keine Portweiterleitung per UPnP/NAT-PMP |
 | `default_pool_dir` | `~/blackup` | Elternordner für `pool join` ohne `--path` (der Pool kommt nach `<default_pool_dir>/<Poolname>`, der leer sein oder fehlen muss) |
-| `restore_dir` | `~/blackup-restore` | Standardziel von `pool restore` ohne `--to`/`--in-place` |
+| `restore_dir` | `~/blackup-restore` | Standardziel von `pool restore` ohne `--to`/`--in-place`/`--beside` |
 | `borg_path` | `borg` | das borg-Binary (Sicherungen, normalerweise nur auf dem Hub) |
 | `ssh_path` | `ssh` | das ssh-Binary für borg und für Anfragen an den Hub |
 | `update_check` | `true` | einmal am Tag nach einem neuen Release suchen; setzen mit `blackup update --auto-check on\|off` |
@@ -565,6 +565,50 @@ startet: [gui.de.md, Fehlersuche](gui.de.md#fehlersuche). Ein graues
 Tray-Symbol, obwohl der Daemon läuft, heisst: Die GUI sucht den Socket
 anderswo ([3.3](#33-umgebungsvariablen)).
 
+### 5.8 Frühere Versionen
+
+Durchsehen und Wiederherstellen:
+[backup.de.md, Abschnitt 6](backup.de.md#6-versionen-und-wiederherstellen).
+
+Ist die Liste nicht vollständig oder nicht aktuell, schreibt `pool browse` eine
+Zeile auf die Fehlerausgabe:
+
+| Zeile | Was tun |
+|---|---|
+| `no hub is set up, so only what is kept on this device is listed; …` | den Hub eintragen: `blackup backup remote set <hub>`. Ein Gerät, das ihn noch nie gefragt hat, muss ausserdem berechtigt sein und den Host-Schlüssel des Hubs kennen ([hub.de.md, Abschnitt 8.2](hub.de.md#82-clients-für-wiederherstellungen-berechtigen)) |
+| `the hub runs an older blackup and does not list its versions; …` | zuerst den Hub aktualisieren ([hub.de.md, Abschnitt 5](hub.de.md#5-blackup-und-syncthing-aktualisieren)) |
+| `the hub does not answer; …` oder `the hub gave no answer in time; …` | später nochmals versuchen; eine früher geholte Liste bleibt nutzbar. Hat es noch nie geklappt: dieses Gerät berechtigen und den Host-Schlüssel des Hubs bestätigen ([hub.de.md, Abschnitt 8.2](hub.de.md#82-clients-für-wiederherstellungen-berechtigen)) |
+| `the hub's list is too large to fetch; …` | einzelne Pfade mit `blackup pool versions <pool> <path>` abfragen |
+| `the hub refused to send its list; …` | so meldet sich auch ein ausgelasteter Hub: nach einer Minute nochmals versuchen. Bleibt die Meldung, ins [Log](#51-wo-die-logs-liegen) schauen, hier und auf dem Hub |
+| `the hub's list cannot be read; …` | dieses Gerät und den Hub auf denselben Release bringen |
+| `the list is incomplete, more versions may exist; …` | zu einer Sicherung fehlt die Dateiliste, oder etwas in `.stversions` des Pools lässt sich nicht lesen. Kurz nach einem Update oder Neustart des sichernden Geräts ist die Meldung normal: Die Liste wird zuerst mit dem Repository verglichen, sobald keine Sicherung läuft. Scheitert das (im Log steht `cannot list the archives for the catalogue`), holt es die nächste Sicherung nach. Sonst auf dem Gerät, das sichert: `blackup backup reindex <pool>`; `blackup pool versions <pool> .` nennt die betroffenen Sicherungen ("not in the local index"). Bleibt die Meldung danach, die Rechte in `.stversions` prüfen. Auf einem Client: auf dem Hub ebenso vorgehen und auch `.stversions` auf diesem Gerät prüfen |
+
+`error: the running daemon is older; restart it`: Das Programm `blackup` wurde
+ersetzt, aber der Daemon läuft noch mit dem alten. `systemctl --user restart
+blackup`.
+
+**Dateien** (im Zustandsordner, `~/.local/state/blackup/` oder
+`$BLACKUP_HOME`):
+
+| Ort | Inhalt |
+|---|---|
+| `catalogue/<pool-id>.json` | auf einem Client: die Kopie der Liste früherer Versionen vom Hub |
+| `backup/catalogue/<pool-id>.cat` | auf dem Gerät, das sichert: die zusammengeführte Liste all seiner Sicherungen |
+
+Beide enthalten Namen, Grössen und Zeiten, auch von gelöschten Dateien, aber
+keine Inhalte, und wachsen mit der Zahl der unterschiedlichen Dateiversionen.
+Beide darfst du bei gestopptem Daemon löschen: Die Kopie wird beim nächsten
+`pool browse` neu geholt (dafür braucht es den Hub), der Katalog aus dem
+Archivindex neu gebaut (er gilt als unvollständig, bis er kurz nach dem Start mit
+dem Repository verglichen ist).
+Die Kopie wird auch gelöscht, wenn sich die Hub-Einstellung ändert oder du den
+Pool verlässt.
+
+In einem Pool-Ordner sind `.stversions/.blackup-restore-*` die Arbeitsordner
+einer laufenden Wiederherstellung mit `--beside`. blackup entfernt sie selbst;
+was nach einem Absturz liegen bleibt, verschwindet beim nächsten Start des
+Daemons.
+
 ## 6. Pausieren
 
 ```bash
@@ -626,7 +670,7 @@ error: syncing is paused on this device; resume it first
 ```
 
 Lesen (`status`, `pool list`, `show`, `history`, `events`, `conflicts`,
-`stats`), `pool versions`, `pool restore`, `pool set`, die Ausschlussliste und
+`stats`), `pool versions`, `pool browse`, `pool restore`, `pool set`, die Ausschlussliste und
 die übrigen Einstellungen der Benachrichtigungen gehen weiter. Neue Ausschlüsse gelten,
 bevor Syncthing wieder scannt; war die `.stignore` im Pool-Ordner nicht die von
 blackup geschriebene Liste, wird sie vorher nach `ignore-backups/` im

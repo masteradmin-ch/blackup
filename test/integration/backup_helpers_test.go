@@ -18,14 +18,20 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
+// needBorg skips a test without borg 1.4, except in `make integration-prev`: that
+// is to show something, so it fails.
 func needBorg(t *testing.T) {
 	t.Helper()
+	skip := t.Skipf
+	if os.Getenv("BLACKUP_PREV_BIN") != "" {
+		skip = t.Fatalf
+	}
 	bin, err := exec.LookPath("borg")
 	if err != nil {
-		t.Skip("borg not installed (see docs/backup.md)")
+		skip("borg not installed (see docs/backup.md)")
 	}
 	if v, _ := exec.Command(bin, "--version").Output(); !strings.HasPrefix(string(v), "borg 1.4.") {
-		t.Skipf("needs borg 1.4.x, found %q", strings.TrimSpace(string(v)))
+		skip("needs borg 1.4.x, found %q", strings.TrimSpace(string(v)))
 	}
 }
 
@@ -174,4 +180,14 @@ func killLockHolder(hangFlag string) {
 	exec.Command("kill", append([]string{"-KILL"}, pids...)...).Run()
 	// A second call must not kill a recycled PID.
 	os.Remove(hangFlag + ".pid")
+}
+
+// borgProgram is the real borg, for scripts that stand in for it.
+func borgProgram(t *testing.T) string {
+	t.Helper()
+	p, err := exec.LookPath("borg")
+	if err != nil {
+		t.Skip("borg not installed")
+	}
+	return p
 }

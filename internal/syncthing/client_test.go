@@ -506,3 +506,34 @@ func TestLocalFile(t *testing.T) {
 		t.Fatalf("500: %v %v", ok, err)
 	}
 }
+
+// As Syncthing 2.1.3 answers: a folder without children has no such field, and
+// a symlink neither time nor size.
+func TestBrowse(t *testing.T) {
+	status, query := http.StatusOK, ""
+	body := `[
+  {"name": "docs \u0026 more", "modTime": "2026-12-29T20:58:19.384413546+01:00", "size": 0, "type": "FILE_INFO_TYPE_DIRECTORY", "children": [
+    {"name": "f.txt", "modTime": "2026-12-01T10:00:00.123456789+01:00", "size": 6, "type": "FILE_INFO_TYPE_FILE"},
+    {"name": "empty", "modTime": "2026-12-29T20:58:19.381413491+01:00", "size": 0, "type": "FILE_INFO_TYPE_DIRECTORY"}]},
+  {"name": "link", "modTime": "1970-01-01T01:00:00+01:00", "size": 0, "type": "FILE_INFO_TYPE_SYMLINK"}]`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Path + "?" + r.URL.RawQuery
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "k")
+	es, err := c.Browse(context.Background(), "bk-x")
+	if err != nil || query != "/rest/db/browse?folder=bk-x" || len(es) != 2 || len(es[0].Children) != 2 {
+		t.Fatalf("%s %+v %v", query, es, err)
+	}
+	f := es[0].Children[0]
+	if es[0].Name != "docs & more" || es[0].Type != "dir" || es[1].Type != "symlink" || es[0].Children[1].Type != "dir" ||
+		f.Name != "f.txt" || f.Type != "file" || f.Size != 6 || f.Modified.Nanosecond() != 123456789 {
+		t.Fatalf("%+v", es)
+	}
+	status, body = http.StatusInternalServerError, "no such folder" // a paused one
+	if _, err := c.Browse(context.Background(), "bk-x"); err == nil {
+		t.Fatal("no error")
+	}
+}

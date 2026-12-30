@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
+	"github.com/masteradmin-ch/blackup/internal/catalogue"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
@@ -598,7 +599,8 @@ func (m *Manager) BackupEnv(ctx context.Context, ref string) (model.BackupEnvVie
 
 // BackupReindex rebuilds the pool's archive index from the repository:
 // damaged index files are removed first (so they count as missing),
-// missing archives are listed, vanished ones dropped.
+// missing archives are listed, vanished ones dropped. The catalogue is then
+// built anew from it.
 func (m *Manager) BackupReindex(ctx context.Context, ref string) (model.BackupStatusView, error) {
 	if m.cfgErr != nil {
 		return model.BackupStatusView{}, m.cfgErr
@@ -617,6 +619,7 @@ func (m *Manager) BackupReindex(ctx context.Context, ref string) (model.BackupSt
 		return model.BackupStatusView{}, err
 	}
 	defer release()
+	defer m.cats.Freeze(p.ID)()
 	if _, err := m.index.Cleanup(p.ID); err != nil {
 		return model.BackupStatusView{}, fmt.Errorf("cleaning up the index: %w", err)
 	}
@@ -655,6 +658,8 @@ func (m *Manager) BackupReindex(ctx context.Context, ref string) (model.BackupSt
 			return model.BackupStatusView{}, err
 		}
 	}
+	m.cats.Forget(p.ID)
+	m.cats.Reconciled(p.ID, as)
 	st, err := m.updateStatus(p.ID, func(st *Status) bool {
 		st.PoolName, st.Archives, st.IndexStale = p.Name, len(as), false
 		return true
@@ -679,6 +684,12 @@ func (m *Manager) IndexedArchives(poolID string) ([]borg.Archive, error) {
 
 func (m *Manager) IndexedItems(poolID, archive string) ([]borg.Item, error) {
 	return m.index.Items(poolID, archive)
+}
+
+// Catalogue is what all indexed archives of the pool contain. It is shared:
+// do not change it.
+func (m *Manager) Catalogue(poolID string) (*catalogue.Catalogue, error) {
+	return m.cats.Get(poolID)
 }
 
 // exportTail is how much output Export still accepts (and discards) after

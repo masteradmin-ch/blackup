@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,9 @@ import (
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
+	"github.com/masteradmin-ch/blackup/internal/fsmove"
+	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
 
 type entry struct {
@@ -165,9 +169,10 @@ func TestExtractInPlaceKeepsCollidingVersion(t *testing.T) {
 	if err != nil || sum.Replaced != 1 || sum.Files != 1 {
 		t.Fatalf("%+v %v", sum, err)
 	}
-	// A second in-place restore in the same second collides twice.
+	// A second in-place restore in the same second collides twice. (With the
+	// same size it would be the same version.)
 	sum, err = Extract(mkTar(t, []entry{
-		{name: "sub/a.txt", body: "v3", typ: tar.TypeReg},
+		{name: "sub/a.txt", body: "v3!", typ: tar.TypeReg},
 	}, false), pool, ExtractOptions{InPlace: true, Now: now})
 	if err != nil || sum.Replaced != 1 || sum.Files != 1 {
 		t.Fatalf("%+v %v", sum, err)
@@ -176,7 +181,7 @@ func TestExtractInPlaceKeepsCollidingVersion(t *testing.T) {
 		".stversions/sub/a~20261009-140000.txt": "v0",
 		".stversions/sub/a~20261009-140001.txt": "v1",
 		".stversions/sub/a~20261009-140002.txt": "v2",
-		"sub/a.txt":                             "v3",
+		"sub/a.txt":                             "v3!",
 	} {
 		if b, err := os.ReadFile(filepath.Join(pool, name)); err != nil || string(b) != want {
 			t.Errorf("%s = %q %v, want %q", name, b, err, want)
@@ -562,6 +567,73 @@ func TestExtractInPlaceFailedRenameKeepsCurrent(t *testing.T) {
 	}
 }
 
+// Something that comes to be there at the last moment is kept like what was
+// there before.
+func TestExtractInPlaceKeepsWhatJustCame(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error // of the move without replacing, where there is none
+	}{{"renameat2", nil}, {"without it", fsmove.ErrUnsupported}} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := noReplace
+			t.Cleanup(func() { noReplace = orig })
+			pool := t.TempDir()
+			noReplace = func(r *os.Root, from, to string) error {
+				if to == "a.txt" {
+					os.WriteFile(filepath.Join(pool, "a.txt"), []byte("just came"), 0o644)
+				}
+				if tc.err != nil {
+					return tc.err
+				}
+				return orig(r, from, to)
+			}
+			sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+			if err != nil || sum.Files != 1 || sum.Replaced != 1 || len(sum.Skipped) != 0 {
+				t.Fatalf("%+v %v", sum, err)
+			}
+			if got := readFile(t, filepath.Join(pool, "a.txt")); got != "new" {
+				t.Fatalf("%q", got)
+			}
+			if got := readFile(t, filepath.Join(pool, ".stversions/a~20261009-140000.txt")); got != "just came" {
+				t.Fatalf("%q", got)
+			}
+		})
+	}
+	orig := noReplace
+	t.Cleanup(func() { noReplace = orig })
+	noReplace = func(*os.Root, string, string) error { return fs.ErrExist } // gone again at each look
+	pool := t.TempDir()
+	sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+	if err != nil || sum.Files != 0 || len(sum.Skipped) != 1 || len(listTree(t, pool)) != 0 {
+		t.Fatalf("%+v %v", sum, err)
+	}
+}
+
+// Of very many skipped entries only the first are named, but all are counted.
+func TestExtractCountsSkipped(t *testing.T) {
+	const n = model.MaxSkipped + 5
+	es := []entry{{name: "ok", body: "x", typ: tar.TypeReg}}
+	for i := range n {
+		es = append(es, entry{name: fmt.Sprintf(".stfolder/%d", i), body: "x", typ: tar.TypeReg})
+	}
+	sum, err := Extract(mkTar(t, es, false), t.TempDir(), inPlace(reviewNow))
+	if err != nil || len(sum.Skipped) != model.MaxSkipped || sum.SkippedTotal != n || sum.SkippedCount() != n || !strings.HasPrefix(sum.Skipped[0], ".stfolder/0") {
+		t.Fatalf("%d of %d %v", len(sum.Skipped), sum.SkippedTotal, err)
+	}
+	var all model.RestoreSummary
+	all.Skip(1, "first")
+	all.Skip(sum.SkippedCount(), sum.Skipped...)
+	all.Skip(2, "a", "b")
+	if len(all.Skipped) != model.MaxSkipped || all.Skipped[0] != "first" || all.SkippedCount() != n+3 {
+		t.Fatalf("%d of %d", len(all.Skipped), all.SkippedCount())
+	}
+	few := model.RestoreSummary{Skipped: []string{}}
+	few.Skip(2, "a", "b")
+	if len(few.Skipped) != 2 || few.SkippedTotal != 0 || few.SkippedCount() != 2 {
+		t.Fatalf("%+v", few)
+	}
+}
+
 func TestExtractInPlaceSymlinkOverFileKeepsVersion(t *testing.T) {
 	pool := t.TempDir()
 	os.WriteFile(filepath.Join(pool, "a.txt"), []byte("current"), 0o644)
@@ -612,7 +684,7 @@ func TestExtractSanitizesReasons(t *testing.T) {
 // Minor 3: depth is capped and deep folders are checked once.
 func TestExtractDepthCapAndSpeed(t *testing.T) {
 	dest := t.TempDir()
-	deep := strings.Repeat("d/", maxDepth) + "f" // below the name limit, above the depth cap
+	deep := strings.Repeat("d/", syncname.MaxLevels) + "f" // below the name limit, above the depth cap
 	var es []entry
 	es = append(es, entry{name: deep, body: "x", typ: tar.TypeReg})
 	dir := strings.Repeat("d/", 400)
@@ -754,7 +826,7 @@ func TestExtractLinkTargetsResolvedThroughStreamLinks(t *testing.T) {
 // Re-review Minor 2: deep link targets are checked in linear time.
 func TestExtractDeepLinkTargetsFast(t *testing.T) {
 	dest := t.TempDir()
-	deep := strings.Repeat("d/", maxDepth-2) + "f"
+	deep := strings.Repeat("d/", syncname.MaxLevels-2) + "f"
 	es := []entry{{name: deep, body: "x", typ: tar.TypeReg}}
 	for i := range 300 {
 		es = append(es, entry{name: "l" + strconv.Itoa(i), link: deep, typ: tar.TypeSymlink})

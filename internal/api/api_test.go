@@ -810,6 +810,95 @@ func TestVersionRoutes(t *testing.T) {
 	}
 }
 
+func (f *fakeService) States(_ context.Context, r model.StatesRequest) (model.StatesView, error) {
+	return model.StatesView{Pool: r.Pool}, f.rec(fmt.Sprintf("States:%s:%v", r.Pool, r.Refresh))
+}
+func (f *fakeService) Browse(_ context.Context, r model.BrowseRequest) (model.BrowseView, error) {
+	return model.BrowseView{Dir: r.Dir, At: r.At}, f.rec(fmt.Sprintf("Browse:%s:%s:%s:%s:%v:%d", r.Pool, r.Dir, r.At, r.Search, r.Deleted, r.Offset))
+}
+func (f *fakeService) PathHistory(_ context.Context, r model.PathHistoryRequest) (model.PathHistoryView, error) {
+	return model.PathHistoryView{Path: r.Path}, f.rec(fmt.Sprintf("PathHistory:%s:%s:%d", r.Pool, r.Path, r.Offset))
+}
+
+// The explorer asks with POST and changes nothing, so the watchers are not
+// told; lists are [] even when the daemon sends null.
+func TestExplorerRoutes(t *testing.T) {
+	f := &fakeService{}
+	changed := 0
+	c := startFull(t, f, Services{Pool: f, Versions: f, OnChange: func() { changed++ }})
+	ctx := context.Background()
+	if v, err := c.States(ctx, model.StatesRequest{Pool: "p", Refresh: true}); err != nil || v.Pool != "p" || v.States == nil {
+		t.Fatal(v, err)
+	}
+	if v, err := c.Browse(ctx, model.BrowseRequest{Pool: "p", Dir: "a/b c", At: "backup:x", Search: "ü", Deleted: true, Offset: 500}); err != nil || v.Dir != "a/b c" || v.At != "backup:x" || v.Entries == nil {
+		t.Fatal(v, err)
+	}
+	if v, err := c.PathHistory(ctx, model.PathHistoryRequest{Pool: "p", Path: "a", Offset: 20}); err != nil || v.Path != "a" || v.Entries == nil {
+		t.Fatal(v, err)
+	}
+	if want := []string{"States:p:true", "Browse:p:a/b c:backup:x:ü:true:500", "PathHistory:p:a:20"}; !slices.Equal(f.calls, want) || changed != 0 {
+		t.Fatalf("%q, changed %d", f.calls, changed)
+	}
+	for _, route := range []string{"states", "browse", "history"} {
+		if err := c.call(ctx, http.MethodPost, "/v1/explorer/"+route, map[string]string{"evil": "1"}, nil); model.KindOf(err) != model.KindUsage {
+			t.Fatal(route, err)
+		}
+	}
+	c = startFull(t, f, Services{Pool: f})
+	if _, err := c.Browse(ctx, model.BrowseRequest{Pool: "p"}); model.KindOf(err) != model.KindNotFound {
+		t.Fatal(err)
+	}
+}
+
+func (f *fakeService) RestorePreview(_ context.Context, r model.RestoreRequest) (model.RestorePreview, error) {
+	return model.RestorePreview{Back: 3}, f.rec(fmt.Sprintf("RestorePreview:%s:%s:%v", r.Pool, r.Version, r.Beside))
+}
+func (f *fakeService) RestoreStart(_ context.Context, r model.RestoreRequest) (model.RestoreJob, error) {
+	return model.RestoreJob{ID: "j", State: model.RestoreRunning, Request: r}, f.rec(fmt.Sprintf("RestoreStart:%s:%s:%v", r.Pool, r.Version, r.InPlace))
+}
+func (f *fakeService) RestoreJob(_ context.Context, pool string) (model.RestoreJob, error) {
+	return model.RestoreJob{ID: "j", State: model.RestoreDone, Summary: &model.RestoreSummary{Files: 2}}, f.rec("RestoreJob:" + pool)
+}
+func (f *fakeService) RestoreCancel(_ context.Context, pool string) (model.RestoreJob, error) {
+	return model.RestoreJob{ID: "j"}, f.rec("RestoreCancel:" + pool)
+}
+
+// Only the start and the end of a restore are changes; lists are [] even when
+// the daemon sends null.
+func TestRestoreJobRoutes(t *testing.T) {
+	f := &fakeService{}
+	changed := 0
+	c := startFull(t, f, Services{Pool: f, Versions: f, OnChange: func() { changed++ }})
+	ctx := context.Background()
+	if v, err := c.RestorePreview(ctx, model.RestoreRequest{Pool: "p", Paths: []string{"a"}, Version: "backup:x", Beside: true}); err != nil || v.Back != 3 || v.Reasons == nil {
+		t.Fatal(v, err)
+	}
+	if j, err := c.RestoreJob(ctx, "p q&ü"); err != nil || j.State != model.RestoreDone || j.Summary == nil || j.Summary.Files != 2 || j.Summary.Skipped == nil || j.Request.Paths == nil {
+		t.Fatal(j, err)
+	}
+	if changed != 0 {
+		t.Fatal("reading told the watchers")
+	}
+	if j, err := c.RestoreStart(ctx, model.RestoreRequest{Pool: "p", Paths: []string{"a"}, Version: "backup:x", InPlace: true}); err != nil || j.ID != "j" || j.State != model.RestoreRunning || !slices.Equal(j.Request.Paths, []string{"a"}) {
+		t.Fatal(j, err)
+	}
+	if j, err := c.RestoreCancel(ctx, "p"); err != nil || j.ID != "j" {
+		t.Fatal(j, err)
+	}
+	if want := []string{"RestorePreview:p:backup:x:true", "RestoreJob:p q&ü", "RestoreStart:p:backup:x:true", "RestoreCancel:p"}; !slices.Equal(f.calls, want) || changed != 2 {
+		t.Fatalf("%q, changed %d", f.calls, changed)
+	}
+	for _, route := range []string{"preview", "start", "cancel"} {
+		if err := c.call(ctx, http.MethodPost, "/v1/restore/"+route, map[string]string{"evil": "1"}, nil); model.KindOf(err) != model.KindUsage {
+			t.Fatal(route, err)
+		}
+	}
+	c = startFull(t, f, Services{Pool: f})
+	if _, err := c.RestoreJob(ctx, "p"); model.KindOf(err) != model.KindNotFound {
+		t.Fatal(err)
+	}
+}
+
 func TestVersionsUnavailableWithoutService(t *testing.T) {
 	f := &fakeService{}
 	c := startFull(t, f, Services{Pool: f})
@@ -855,6 +944,9 @@ func (f *fakeService) RemoteServe(_ context.Context, device string, req model.Re
 				return err
 			}
 		}
+	case "BIG":
+		_, err := w.Write(make([]byte, 16<<20))
+		return err
 	case "EARLY":
 		return model.Errorf(model.KindUsage, "this device is not a member of that pool")
 	case "MID":
@@ -958,6 +1050,71 @@ func TestRemoteServeStalledReaderEndsTheExport(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the export kept waiting for the stalled reader")
+	}
+}
+
+// A slow reader that keeps reading gets its answer, also one the service
+// writes at once and that takes longer than remoteStall as a whole.
+func TestRemoteServeSlowReaderOfOneBigWrite(t *testing.T) {
+	old := remoteStall
+	remoteStall = 600 * time.Millisecond
+	t.Cleanup(func() { remoteStall = old })
+	f := &fakeService{}
+	c := startFull(t, f, Services{Pool: f, Versions: f})
+	hr, err := http.NewRequest(http.MethodPost, "http://blackup/v1/remote/serve?device=BIG", strings.NewReader(`{"op":"catalogue"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.hc.Do(hr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	total, buf := 0, make([]byte, 256<<10)
+	for {
+		n, err := io.ReadFull(resp.Body, buf)
+		total += n
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("after %d bytes: %v", total, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if total != 16<<20 {
+		t.Fatal(total)
+	}
+}
+
+// The answer to catalogue has an end, also for a reader that takes a little again
+// and again; an export has none.
+func TestRemoteServeListHasAnEnd(t *testing.T) {
+	old := remoteList
+	remoteList = 700 * time.Millisecond
+	t.Cleanup(func() { remoteList = old })
+	f := &fakeService{}
+	c := startFull(t, f, Services{Pool: f, Versions: f})
+	for op, whole := range map[string]bool{"catalogue": false, "export": true} {
+		hr, err := http.NewRequest(http.MethodPost, "http://blackup/v1/remote/serve?device=BIG", strings.NewReader(`{"op":"`+op+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.hc.Do(hr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total, buf := 0, make([]byte, 256<<10)
+		for err == nil {
+			var n int
+			n, err = io.ReadFull(resp.Body, buf)
+			total += n
+			time.Sleep(25 * time.Millisecond)
+		}
+		resp.Body.Close()
+		if (total == 16<<20 && err == io.EOF) != whole {
+			t.Errorf("%s: %d bytes, %v", op, total, err)
+		}
 	}
 }
 

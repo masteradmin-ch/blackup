@@ -86,12 +86,12 @@ func (s *Service) askHub(ctx context.Context, req model.RemoteRequest, out any) 
 }
 
 // olderHub turns an older hub's refusal of what it does not know – the
-// operation, or the field patch – into CodeHubUnsupported (spec §4.3 rule
+// operation, or a field – into CodeHubUnsupported (spec §4.3 rule
 // 5, §8.2); every other error stays as it is.
 func olderHub(op string, err error) error {
 	msg := err.Error()
 	if model.KindOf(err) == model.KindUsage && model.CodeOf(err) == "" &&
-		(strings.Contains(msg, `operation "`+op+`" is not allowed`) || strings.Contains(msg, `unknown field "patch"`)) {
+		(strings.Contains(msg, `operation "`+op+`" is not allowed`) || strings.Contains(msg, `unknown field "patch"`) || strings.Contains(msg, `unknown field "revision"`)) {
 		return model.ErrorWithCode(model.KindConflict, model.CodeHubUnsupported, "the hub runs an older blackup without this feature; update blackup on the hub")
 	}
 	return err

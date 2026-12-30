@@ -38,6 +38,10 @@ func (p Paths) UpdateFile() string { return filepath.Join(p.StateDir(), "update.
 // PauseFile holds the pause of this device.
 func (p Paths) PauseFile() string { return filepath.Join(p.StateDir(), "pause.json") }
 
+// CatalogueDir holds the lists of earlier versions this device got from its
+// hub, one file per pool.
+func (p Paths) CatalogueDir() string { return filepath.Join(p.StateDir(), "catalogue") }
+
 // ManagedFile says what updates this installation instead of `blackup
 // update` (left by the hub's setup script, next to config.json).
 func (p Paths) ManagedFile() string { return filepath.Join(filepath.Dir(p.ConfigFile), "managed-by") }
@@ -89,7 +93,7 @@ func envOr(key, def string) string {
 }
 
 // BackupDir holds the backup settings, passphrase, status, run log, archive
-// index and borg's base dir (Phase-3 spec §3.2).
+// index, catalogues and borg's base dir (Phase-3 spec §3.2).
 func (p Paths) BackupDir() string { return filepath.Join(p.StateDir(), "backup") }
 
 // NotifyDir holds the notification settings and the alarm log (spec §6).

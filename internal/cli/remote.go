@@ -124,11 +124,8 @@ func serveError(err error) error {
 		msg = string(r[:maxServeErr]) + "…"
 	}
 	code := model.CodeOf(err)
-	if code != "" {
-		// the client's remote.Client.Call reads it back (Phase-4 spec §4.3 rule 5)
-		msg = "[" + code + "] " + msg
-	}
-	return &model.Error{Kind: model.KindOf(err), Code: code, Message: msg}
+	// the client's remote.Client.Call reads the code back (Phase-4 spec §4.3 rule 5)
+	return &model.Error{Kind: model.KindOf(err), Code: code, Message: remote.Refusal(code, msg)}
 }
 
 func printRemote(w io.Writer, v model.RemoteView) {

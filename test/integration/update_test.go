@@ -225,10 +225,7 @@ func TestUpdateRollsBackTheConfig(t *testing.T) {
 // Every release must keep its data readable for the one before it, or going
 // back after a failed update would not work. `make integration-prev`.
 func TestPreviousReleaseReadsOurData(t *testing.T) {
-	prev := os.Getenv("BLACKUP_PREV_BIN")
-	if prev == "" {
-		t.Skip("BLACKUP_PREV_BIN names no program of the previous release (make integration-prev)")
-	}
+	prev := prevProgram(t)
 	c := NewCluster(t, 2)
 	a, b := c.Node(0), c.Node(1)
 	for _, n := range c.Nodes {

@@ -10,6 +10,11 @@ type BackupPool struct {
 	Member     bool      `json:"member"`
 	LastChange time.Time `json:"last_change"`
 	Complete   bool      `json:"complete"`
+	// KeepVersionsS is as in PoolSettings.
+	KeepVersionsS int `json:"keep_versions_s"`
+	// MarkerPending: Syncthing may not have put its marker into the pool folder
+	// yet, because the pool is new here. So a missing one says nothing.
+	MarkerPending bool `json:"marker_pending,omitempty"`
 }
 
 // SeenDevice is another member of one of this device's pools, for the

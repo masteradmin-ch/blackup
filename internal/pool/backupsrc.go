@@ -10,6 +10,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
+	"github.com/masteradmin-ch/blackup/internal/versions"
 )
 
 // BackupPools lists every pool with what the backup scheduler needs (spec
@@ -26,7 +27,7 @@ func (m *Manager) BackupPools(ctx context.Context) ([]model.BackupPool, error) {
 			last = m.started
 		}
 		member := p.Status == store.StatusMember
-		out = append(out, model.BackupPool{ID: p.ID, Name: p.Name, Path: p.Path, Member: member, LastChange: last})
+		out = append(out, model.BackupPool{ID: p.ID, Name: p.Name, Path: p.Path, Member: member, LastChange: last, KeepVersionsS: KeepVersions(p), MarkerPending: p.MarkerPending})
 		if _, wait := m.contentWait[p.ID]; wait && member {
 			waiting[p.ID], _ = m.ledger(p.ID).State() // unreadable: no members seen, the pool keeps waiting
 		}
@@ -56,6 +57,52 @@ func (m *Manager) BackupPools(ctx context.Context) ([]model.BackupPool, error) {
 		}
 	}
 	return out, nil
+}
+
+// PoolTree is what belongs to a pool according to Syncthing, for the explorer
+// (versions.Deps.Tree). While paused there is none.
+func (m *Manager) PoolTree(ctx context.Context, poolID string) (versions.Tree, error) {
+	if err := m.ready(); err != nil {
+		return versions.Tree{}, err
+	}
+	var t versions.Tree
+	m.mu.Lock()
+	if st, err := m.ledger(poolID).State(); err == nil {
+		t.Ignores = st.Ignores
+	}
+	m.mu.Unlock()
+	var err error
+	if t.Entries, err = m.d.API.Browse(ctx, DataFolderID(poolID)); err != nil {
+		return t, err
+	}
+	// If this device has as much as there is and needs nothing, the tree has
+	// nothing that is ignored here.
+	fs, err := m.d.API.FolderStatus(ctx, DataFolderID(poolID))
+	all := err == nil && fs.NeedTotalItems == 0 && fs.LocalFiles == fs.GlobalFiles &&
+		fs.LocalDirectories == fs.GlobalDirectories && fs.LocalSymlinks == fs.GlobalSymlinks
+	t.MayHaveIgnored = !all
+	return t, nil
+}
+
+// PoolFile is what Syncthing knows of one path of a pool, for the explorer
+// (versions.Deps.File); ok is false if it never heard of it.
+func (m *Manager) PoolFile(ctx context.Context, poolID, path string) (info syncthing.FileInfo, ok bool, err error) {
+	if err := m.ready(); err != nil {
+		return syncthing.FileInfo{}, false, err
+	}
+	return m.d.API.LocalFile(ctx, DataFolderID(poolID), path)
+}
+
+// MemberPools are the IDs of the pools this device is in. It reads only the
+// local store, so it may be called often.
+func (m *Manager) MemberPools() []string {
+	out := []string{}
+	for _, p := range m.d.Store.Pools() {
+		if p.Status == store.StatusMember {
+			out = append(out, p.ID)
+		}
+	}
+	return out
 }
 
 // IsMember reports whether device is a current member of the local member

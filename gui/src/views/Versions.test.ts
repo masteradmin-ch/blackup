@@ -108,6 +108,15 @@ describe('Versions', () => {
     expect(await screen.findByText('/home/u/blackup-restore/projects-x')).toBeTruthy();
   });
 
+  it('says how many more were skipped than are named', async () => {
+    setup(() => ({ ...summary, skipped: ['a: x', 'b: y'], skipped_total: 1002 }));
+    render(Versions, { props: { id: 'p1' } });
+    await showVersions('notes/plan.md');
+    await fireEvent.click((await screen.findAllByRole('button', { name: t('versions.restore') }))[0]!);
+    expect(await screen.findByText('b: y')).toBeTruthy();
+    expect(screen.getByText(t('versions.skippedMore', { count: 1000 }))).toBeTruthy();
+  });
+
   it('says what came of it in the row of the version, as the list may be long', async () => {
     let fail = true;
     setup(() => { if (fail) throw { kind: 'internal', message: 'disk full' }; return summary; });

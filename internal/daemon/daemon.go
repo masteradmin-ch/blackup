@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -245,8 +246,11 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 		log.Error("backups are off: cannot start the backup manager", "err", err)
 	}
 	svcs := services(mgr, bk, nt)
-	vs = versions.NewService(versions.Deps{Pools: mgr, Backup: archivesOf(bk), RestoreDir: cfg.RestoreDir,
-		Self: self, DeviceName: cfg.DeviceName, RemoteDir: paths.RemoteDir(), KeyFile: paths.RemoteKey,
+	var wh *watch.Hub // created below; jobs start with the API
+	vs = versions.NewService(versions.Deps{Pools: mgr, Tree: mgr.PoolTree, File: mgr.PoolFile, Backup: archivesOf(bk), RestoreDir: cfg.RestoreDir,
+		FreeSpace: freeSpace, Paused: pz.Active, Conflicts: func(id string) int { v, _ := conflicts.Value(); return v[id].Copies },
+		JobEnded: func() { wh.Trigger() },
+		Self:     self, DeviceName: cfg.DeviceName, RemoteDir: paths.RemoteDir(), KeyFile: paths.RemoteKey, CatalogueDir: paths.CatalogueDir(),
 		Dial: func(target, key string) func(context.Context, model.RemoteRequest, io.Writer) error {
 			return (&remote.Client{SSH: cfg.SSHPath, Target: target, Key: key}).Call
 		},
@@ -261,7 +265,6 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	// after every reconcile tick, every change through the API and every
 	// alarm change. Conflict copies are counted in the background, at most
 	// once per conflictMinInterval.
-	var wh *watch.Hub
 	conflicts = newConflictCounts(mgr.ConflictCounts, func() { wh.Trigger() })
 	wd := watchDeps{Status: mgr.Status, Conflicts: conflicts.Value, Alarms: func() []model.AlarmView { return []model.AlarmView{} }}
 	if nt != nil {
@@ -302,6 +305,7 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	watchers.Go(func() { conflicts.Run(watchCtx) })
 	watchers.Go(func() { wh.Run(watchCtx) })
 	watchers.Go(func() { up.Run(watchCtx) })
+	watchers.Go(func() { vs.SweepWork(watchCtx) })
 	if bk != nil {
 		watchers.Go(func() { bk.Loop(bkCtx, cfg.BackupTick()) })
 	}
@@ -318,13 +322,18 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	})
 	watchers.Go(func() { eng.run(ctx) })
 	log.Info("blackup daemon running", "device", self, "socket", paths.Socket, "syncthing", stVersion, "paused", startPaused)
-	RunLoop(ctx, afterTick{Ticker: mgr, after: func() { pokeConflicts(conflicts, pz.Active); wh.Trigger() }}, kick, cfg.ReconcileInterval(), kickDebounce, log)
+	RunLoop(ctx, afterTick{Ticker: mgr, after: func() {
+		pokeConflicts(conflicts, pz.Active)
+		wh.Trigger()
+		vs.SweepCopies(mgr.MemberPools())
+	}}, kick, cfg.ReconcileInterval(), kickDebounce, log)
 	log.Info("blackup daemon stopping")
 	mgr.FlushStats()
 	stopBackup() // first: borg gets SIGINT, queued manual runs are answered
 	stopNotify() // then: no more checks or sends
 	stopWatch()
 	wh.Close() // ends every watch stream now; http.Server.Shutdown would wait for them (Review Focus 3)
+	vs.Close() // no request may wait for the hub; restores that run as jobs end
 	stopAPI()  // no new requests while the loop, watcher and Syncthing go down
 	if bk != nil {
 		// borg started by a request (enable, reindex, a restore) got SIGINT
@@ -333,6 +342,12 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	}
 	watchers.Wait()
 	return nil
+}
+
+// freeSpace is what a user may still write to the file system of dir.
+func freeSpace(dir string) (int64, error) {
+	d, err := notify.StatDisk(dir)
+	return int64(min(d.Free, math.MaxInt64)), err
 }
 
 // newNotify is a var only for tests.

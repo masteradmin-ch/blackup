@@ -12,9 +12,10 @@ Aufbau des Codes in
 Kurz: Der Hub sichert die Pools, in denen er Mitglied ist, mit **borg 1.4.5**,
 verschlüsselt und dedupliziert, auf eine **Hetzner Storage Box** (ein
 Repository pro Pool). Geht etwas schief, meldet er es per **ntfy**, **Mail**
-und/oder **Uptime Kuma**. Frühere Stände von Dateien und Ordnern holst du mit
-`blackup pool versions` und `blackup pool restore` zurück, auf dem Hub und auf
-jedem Client, der den Hub fragen darf.
+und/oder **Uptime Kuma**. Frühere Stände von Dateien und Ordnern siehst du dir
+mit `blackup pool browse` und `blackup pool versions` an und holst sie mit
+`blackup pool restore` zurück, auf dem Hub und auf jedem Client, der den Hub
+fragen darf.
 
 Alle Adressen auf dieser Seite sind Platzhalter (`example.org`,
 `u000000-sub0`); echte Zugangsdaten gehören nie ins Repo. `<hub>` ist das
@@ -216,9 +217,13 @@ journalctl --user -u blackup -f             # service log (every borg run, every
 
 `backup log` liest `<state>/backup/runs/<pool-id>.jsonl` (letzte 2000 Läufe).
 Der Archivindex (die Dateiliste pro Archiv, lokal auf dem Hub) ist die Grundlage
-von `pool versions`. `backup reindex` baut ihn aus dem Repository neu auf; das
-ist nach dem Verlust des Zustandsordners nötig oder wenn `pool versions` meldet,
-Archive seien "not in the local index (run blackup backup reindex)".
+des **Katalogs**, einer zusammengeführten Liste pro Pool, aus der `pool browse`
+und `pool versions` antworten (siehe
+[`architecture.de.md`](architecture.de.md#der-katalog)). `backup reindex` baut
+den Index aus dem Repository neu auf; das ist nach dem Verlust des
+Zustandsordners nötig oder wenn zu einer Sicherung die Dateiliste fehlt:
+`pool versions` meldet dann "not in the local index (run blackup backup
+reindex)", und `pool browse` sagt, die Liste sei unvollständig.
 
 Alarme erscheinen auch unter `blackup status` (Abschnitt "Alarms").
 
@@ -505,15 +510,70 @@ blackup pool versions <pool> <path>
 - **Datei:** alle Versionen, neueste zuerst, mit ID, Änderungszeit, Grösse,
   Quelle. Bleibt eine Datei über viele Archive gleich, ist das **eine** Zeile
   (z. B. "in 38 backups, 2026-09-30 16:02 … 2026-10-09 16:02").
-- **Ordner:** die Zeitpunkte, zu denen ein Stand existiert (jedes Archiv plus
-  `current`), mit Anzahl der Dateien und Grösse.
+- **Ordner:** die Zeitpunkte, zu denen ein Stand existiert (jedes Archiv, dessen
+  Inhalt bekannt ist, plus `current`), mit Anzahl der Dateien und Grösse.
 - `<path>` ist relativ zum Pool-Ordner oder absolut darin; `.` ist der ganze
   Pool. Er muss nicht mehr existieren; gelöschte Dateien und Ordner sind der
   Hauptfall. blackup findet Umlaute auch in der jeweils anderen
   Unicode-Form (NFC/NFD, nur lateinische Buchstaben).
 
+### Frühere Stände durchsehen
+
 ```bash
-blackup pool restore <pool> <path>... (--at <time> | --version <id>) [--to <folder> | --in-place]
+blackup pool browse <pool> [folder] [--at <time>] [--search <text>]
+```
+
+`pool browse` zeigt einen Ordner des Pools an, ohne dass du vorher einen Pfad
+kennen musst, auch mit den gelöschten Dateien und Ordnern. Ohne `--at` siehst du
+den Ordner, wie er jetzt auf diesem Gerät ist; mit `--at` so, wie er in der
+neuesten Sicherung war, die zu diesem Zeitpunkt oder davor entstanden ist. Deren
+ID wird mit ausgegeben, für `pool restore --version`:
+
+```
+$ blackup pool browse projects notes --at "2026-12-20 12:00"
+State of 2026-12-20 11:05 (backup:projects-2026-12-20T10:05:00Z)
+NAME        CHANGED           SIZE      NOTE
+archive/    -                 12 files
+budget.ods  2026-12-18 09:30  48.2 kB   Deleted before 2026-12-19 08:00
+plan.md     2026-12-20 09:30  2.1 kB
+```
+
+(Beispiel.)
+
+- Zeiten sind Ortszeit. Eine auf die Minute getippte Zeit (`2026-12-20 11:05`,
+  `yesterday 18:00`) meint die ganze Minute. Tippst du die angezeigte Zeit ab,
+  triffst du also genau den Stand, zu dem sie gehört.
+- `--search <text>` sucht den Text in Namen und Pfaden, in allen Ordnern
+  unterhalb von `[folder]`, ohne auf Gross- und Kleinschreibung oder die
+  Unicode-Form zu achten; mit `--at` wird in jenem Stand gesucht. Es werden
+  höchstens 200 Treffer gezeigt; gibt es mehr, steht das dabei.
+- Ohne `--at` erscheinen ignorierte Dateien nicht; mit `--at` erscheint alles,
+  was die Sicherung enthält. Eine Datei, welche die Ausschlussliste ausnimmt
+  (`!/a/b` vor `/a`), erscheint samt dem ignorierten Ordner, in dem sie liegt.
+  Syncthings eigene Dateien erscheinen nie;
+  symbolische Links sind als `link` aufgeführt.
+- Eine Sicherung ohne Dateiliste wird ausgelassen: `--at` wählt sie nicht, und
+  `pool browse` sagt, die Liste sei unvollständig. Dasselbe meldet es, wenn
+  sich etwas in `.stversions` des Pools nicht lesen lässt
+  ([was tun](operation.de.md#58-frühere-versionen)).
+
+Die Spalte `NOTE`:
+
+| Hinweis | Bedeutung |
+|---|---|
+| `Deleted <time>` | die Datei wurde zu dieser Zeit gelöscht. Steht nur da, wenn das sicher ist: Der Hub (oder dieses Gerät, wenn es selbst sichert) hat den letzten Stand der Datei nach der letzten Sicherung aufbewahrt, die sie noch enthält |
+| `Deleted before <time>` | die Zeit der ersten Sicherung ohne die Datei; gelöscht wurde sie irgendwann davor |
+| `Deleted` | sie ist weg, aber noch keine Sicherung sagt, seit wann |
+| `Not on this device yet` | sie gehört zum Pool, ist hier aber noch nicht angekommen; nur ohne `--at` |
+
+Mit `--at` heisst "gelöscht": Eine ältere Sicherung enthält die Datei, die
+gezeigte nicht mehr.
+
+### Wiederherstellen
+
+```bash
+blackup pool restore <pool> <path>... (--at <time> | --version <id>)
+    [--to <folder> | --in-place | --beside] [--dry-run] [--yes]
 ```
 
 - `--version <id>` nimmt genau diese Version aus `pool versions`.
@@ -521,8 +581,11 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>) [--to <fold
   bei **Ordnern** das letzte Archiv ≤ Zeit (ein konsistenter Gesamtstand).
   Zeitformate: `90s`, `15m`, `2h`, `3d` (so lange her), `2026-10-08 18:00`,
   `2026-10-08` (= 00:00, also der Stand zu Tagesbeginn), `today 14:00`,
-  `yesterday 18:00` oder RFC 3339.
-- Ohne `--to`/`--in-place` landet alles in einem **neuen** Ordner
+  `yesterday 18:00` oder RFC 3339. Eine auf die Minute getippte Zeit meint die
+  ganze Minute, wie bei `pool browse`. Bei einer einzelnen Datei unterscheiden
+  sich die beiden: `pool browse --at` wählt immer eine Sicherung, `restore --at`
+  richtet sich nach der Änderungszeit der Datei.
+- Ohne `--to`/`--in-place`/`--beside` landet alles in einem **neuen** Ordner
   `~/blackup-restore/<pool>-<timestamp>/`, mit den Pfaden relativ zum Pool
   (konfigurierbar über `restore_dir` in `config.json`). Der Pool bleibt
   unverändert.
@@ -532,6 +595,76 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>) [--to <fold
   rekursiv mit Struktur. Der ganze Pool (`.`) muss allein stehen.
 - Am Ende: Ziel, Anzahl der Dateien/Ordner/Links, Bytes und was übersprungen
   wurde (mit Grund).
+- Ist die Grösse der Wiederherstellung bekannt, prüft blackup vor dem
+  Schreiben, ob am Ziel genug Platz frei ist (64 MiB bleiben als Reserve). Bei
+  einer Version vom Hub kommt die Grösse aus der Liste auf diesem Gerät: zuerst
+  `pool browse` oder `--dry-run` ausführen.
+- Pro Pool läuft immer nur eine Wiederherstellung.
+- Höchstens 1000 ausgelassene Einträge werden genannt, der Rest wird gezählt
+  ("and N more").
+- **`the pool folder … is not there (disk not connected?)`:** Der Ordner des
+  Pools oder die Markierung `.stfolder` darin fehlt, zum Beispiel weil die Platte
+  nicht eingehängt ist. Dann erscheint nichts als gelöscht, und in den Pool wird
+  nichts geschrieben. Stände aus der Vergangenheit lassen sich weiterhin
+  durchsehen, und die Wiederherstellung in einen Ordner ausserhalb des Pools
+  (`--to` oder der Standard) funktioniert für Versionen aus der Sicherung oder
+  vom Hub.
+
+### `--beside`: eine Kopie neben dem Original
+
+```bash
+blackup pool restore projects notes/budget.ods --version backup:projects-2026-12-18T08:30:00Z --beside
+# → Copied next to the original: /home/me/projects/notes/budget_2026-12-18_09-30.ods
+```
+
+- Gilt für genau eine Datei oder einen Ordner, nicht für den ganzen Pool.
+- Der Name enthält die Zeit der Version (Ortszeit): bei einer Datei deren
+  Änderungszeit, bei einem Ordner die Zeit des Stands. Sie steht vor der
+  Dateiendung; ist der Name schon vergeben, folgen `_2`, `_3` usw.
+  Überschrieben wird nie etwas.
+- Die Kopie gehört zum Pool: **Sie geht an alle Geräte und in die Sicherung.**
+  Ab 1 GB fragt blackup deshalb zuerst; `--yes` beantwortet die Frage (und ist
+  ohne Terminal nötig).
+- Sie erscheint vollständig oder gar nicht: Sie wird in `.stversions` entpackt,
+  das Syncthing nicht synchronisiert, und in einem Schritt an ihren Platz
+  verschoben. Was sich nicht sicher wiederherstellen lässt, wird weggelassen und
+  genannt. Liegt `.stversions` auf einem anderen Dateisystem, nimm `--to`.
+- Ein darüberliegender Ordner, den es nicht mehr gibt, wird wieder angelegt.
+
+### `--dry-run`: was passieren würde
+
+`--dry-run` schreibt nichts und geht mit jedem Ziel:
+
+```
+$ blackup pool restore projects notes --version backup:projects-2026-12-18T08:30:00Z --in-place --dry-run
+Nothing is written now. A restore would do this:
+  3 files come back
+  2 files get their old content
+  40 files are already the same
+  1 file stays, although it did not exist then
+Size: 120.0 kB (free: 90.0 GB)
+It applies on all devices. The current state is kept as an earlier version on this device for up to 7 days, shorter if the file changes often.
+```
+
+(Auf Deutsch: 3 Dateien kommen zurück, 2 bekommen ihren alten Inhalt, 40 sind
+schon gleich, 1 bleibt, obwohl es sie damals nicht gab. Die Änderung gilt auf
+allen Geräten; der jetzige Stand bleibt auf diesem Gerät als frühere Version
+erhalten.)
+
+Genannt wird auch, was sich nicht wiederherstellen lässt und weshalb; mit
+`--in-place` warnt die Ausgabe zudem, wenn die Synchronisation pausiert ist, der
+Pool nicht synchron ist oder Konfliktkopien hat. Mit `--at` und einem Pfad sagt
+die erste Zeile, welche Version gewählt wurde (`--at chooses …`); bei mehreren
+Pfaden stützt sich die Wahl auf die Liste auf diesem Gerät, und die
+Wiederherstellung kann anders wählen.
+
+### Rezept: eine gelöschte Datei finden
+
+```bash
+blackup pool browse projects --search budget        # where was it?
+blackup pool versions projects notes/budget.ods     # which versions are there?
+blackup pool restore projects notes/budget.ods --version backup:projects-2026-12-18T08:30:00Z --in-place
+```
 
 ### Rezept: eine Datei von gestern zurückholen
 
@@ -554,8 +687,8 @@ blackup pool restore projekte berichte/2025 --version backup:projekte-2026-10-08
 ```
 
 Bist du unsicher, zuerst ohne `--in-place` in einen neuen Ordner
-wiederherstellen und ansehen. `--at 2d` statt `--version` nimmt das letzte
-Archiv von vor zwei Tagen.
+wiederherstellen und ansehen (oder `--dry-run` nehmen). `--at 2d` statt
+`--version` nimmt das letzte Archiv von vor zwei Tagen.
 
 ### Rezept: den ganzen Pool-Stand in einen neuen Ordner
 
@@ -572,10 +705,24 @@ blackup pool restore projekte . --at "2026-10-08 18:00" --to ~/projekte-stand-08
   Name vergeben, die nächste freie Sekunde). Danach erscheint sie in
   `pool versions` als `local:`-Version. `.stversions` ist lokal, die ersetzte
   Version existiert also nur auf dem Gerät, auf dem du `restore` aufrufst.
+  Sie bleibt höchstens so lange wie beim Pool mit `--keep-versions` eingestellt
+  (Standard 7 Tage), kürzer, wenn sich die Datei oft ändert; bei `off` räumt sie
+  nie jemand weg.
+- Eine Datei, die schon gleich ist (gleiche Grösse und Änderungszeit; bei einem
+  Link dasselbe Ziel), wird nicht neu geschrieben und als "already the same"
+  gezählt. Eine Datei, die beschädigt wurde, ohne dass sich Grösse oder Zeit
+  geändert haben, repariert `--in-place` deshalb nicht; hole sie mit `--to`.
 - Neue Dateien werden zuerst vollständig unter einem temporären Namen angelegt
   und dann atomar umbenannt; der aktuelle Stand verschwindet nie vorher.
 - Dateien, die im wiederhergestellten Stand nicht existieren, werden **nicht**
-  gelöscht. Ein bestehender Ordner bleibt; nur Dateien darin werden ersetzt.
+  gelöscht, auch neuere nicht. Ein bestehender Ordner bleibt; nur Dateien darin
+  werden ersetzt. Das Ergebnis ist also kein exaktes Abbild von damals.
+- Auch Dateien, die der Pool inzwischen ignoriert, kommen zurück, wenn der
+  wiederhergestellte Stand sie enthält. Sie bleiben auf diesem Gerät: Syncthing
+  verschickt ignorierte Dateien nicht.
+- Bricht sie ab, sagt die Meldung, wie viele Dateien schon wiederhergestellt
+  sind. Zum Abschliessen nochmals ausführen: Diese werden nicht noch einmal
+  geschrieben.
 - Liefert `--at` für eine Datei den aktuellen Stand, wird sie übersprungen
   ("already the current state").
 
@@ -614,12 +761,34 @@ sehen, in denen er aktuell Mitglied ist; wird er aus dem Pool entfernt, ist der
 Zugriff sofort weg. Mehr ist mit diesem Schlüssel auf dem Hub nicht möglich
 (keine Shell). Details: [`hub.de.md`](hub.de.md) Abschnitt 8.2.
 
-Ist der Hub nicht erreichbar (auch: Host-Schlüssel unbekannt, siehe oben), zeigt
-`pool versions` die lokalen Versionen mit einem Hinweis; `restore --at` bricht
-dann ab (sonst würde es stillschweigend einen älteren lokalen Stand nehmen),
-mit `--version local:…` funktioniert es aber weiterhin. `blackup backup remote
-show` zeigt Hub und Schlüssel, `backup remote clear` hört auf, den Hub zu
-fragen. Zum Aussperren: `allow-restore.sh … --client laptop --remove`.
+`blackup backup remote show` zeigt Hub und Schlüssel, `backup remote clear`
+hört auf, den Hub zu fragen. Zum Aussperren: `allow-restore.sh … --client laptop --remove`.
+
+### Blättern und Wiederherstellen ohne Hub
+
+Ein Client behält für jeden Pool eine Kopie des Katalogs seines Hubs. Er holt
+sie, wenn du `pool browse` aufrufst, und auch bei einem `--dry-run` oder einem
+`--beside` ohne `--yes` mit einer Version vom Hub (höchstens einmal pro Minute;
+die Liste der Sicherungen wird nur neu übertragen, wenn sie sich geändert hat).
+Ist der Hub nicht erreichbar (auch: Host-Schlüssel unbekannt, siehe oben):
+
+- `pool browse` funktioniert samt `--at` und `--search` aus dieser Kopie weiter
+  und sagt auf der Fehlerausgabe, von wann sie ist: "the hub does not answer;
+  try again when it can be reached (the list is from 2026-12-28 18:45)". Das
+  Datum ist das der neuesten Sicherung in der Liste, nicht der Zeitpunkt, zu dem
+  sie geholt wurde.
+- Was auf diesem Gerät liegt, lässt sich wie gewohnt wiederherstellen
+  (`--version current`, `--version local:…`). Für `hub:`- und
+  `backup:`-Versionen braucht es den Hub.
+- `restore --at` bricht ab, weil es sonst stillschweigend einen älteren lokalen
+  Stand nehmen würde.
+- `pool versions` zeigt die lokalen Versionen mit einem Hinweis.
+
+Gibt es noch keine Kopie, ist kein Hub eingerichtet oder ist der Hub älter als
+v0.8.0, zeigt `pool browse` den Ordner, wie er jetzt ist, und was dieses Gerät
+aufbewahrt hat (auch gelöschte Ordner, zusammengesetzt aus den darunter
+aufbewahrten Dateien), aber keine früheren Stände. Weshalb, steht in einer Zeile
+auf der Fehlerausgabe.
 
 ## 7. Notfälle: borg direkt benutzen
 
@@ -697,8 +866,9 @@ und einen **SSH-Schlüssel**, den der Sub-Account akzeptiert.
 - **Ein gestohlener Client** mit einem Wiederherstellungs-Schlüssel kann die
   Pools lesen, in denen er Mitglied ist (was er ohnehin kann). Abhilfe: das
   Gerät mit `blackup pool remove` entfernen.
-- **Hub nicht erreichbar:** Auf dem Client nur lokale Versionen; `--at` bricht
-  ab. `status`/`notify status` warten dann bis zu 15 s auf den Hub.
+- **Hub nicht erreichbar:** Auf dem Client lassen sich nur lokale Versionen
+  wiederherstellen ([siehe oben](#blättern-und-wiederherstellen-ohne-hub)).
+  `status`/`notify status` warten dann bis zu 15 s auf den Hub.
 - **Wiederherstellen wartet auf eine laufende Sicherung** (ein borg pro Gerät);
   die erste Sicherung eines grossen Pools kann Stunden dauern. Die CLI sagt,
   worauf sie wartet.
@@ -720,3 +890,27 @@ und einen **SSH-Schlüssel**, den der Sub-Account akzeptiert.
 - **Ersetzte Versionen** aus einer Wiederherstellung an Ort und Stelle
   existieren nur lokal in `.stversions` und verfallen nach der Aufbewahrung des
   Pools (`pool set --keep-versions`).
+- **Nach einer Wiederherstellung aus einer Sicherung** hat die Änderungszeit nur
+  noch ganze Sekunden. blackup behandelt die Datei weiterhin als dieselbe
+  Version, für die nächste Sicherung hat sie sich aber geändert.
+- **Hardlinks** überträgt Syncthing nicht. Eine Sicherung enthält deshalb nur
+  solche, die auf dem sichernden Gerät selbst angelegt wurden. Stehen mehrere Namen derselben Datei unter den wiederhergestellten
+  Pfaden, bekommt einer den Inhalt; die anderen werden abgelehnt und genannt.
+- **Zwischen zwei Sicherungen:** Was dazwischen entstanden und wieder gelöscht
+  worden ist, findet sich nur, wenn dieses Gerät oder der Hub eine Version davon
+  aufbewahrt hat. Prüfsummen gibt es nicht: Eine Änderung, bei der Grösse und
+  Änderungszeit gleich bleiben, gilt nicht als neue Version.
+- **`pool browse` und ignorierte Dateien:** Während die Synchronisation pausiert
+  ist, oder wenn Syncthing die Dateien des Pools nicht auflisten kann, können auf
+  diesem Gerät ignorierte Dateien erscheinen. Die Dateizahl eines Ordners kann
+  Dateien mitzählen, die dieses Gerät ignoriert und ein anderes Mitglied noch
+  teilt.
+- **Speicherbedarf bei sehr grossen Pools:** Die Listen liegen im
+  Arbeitsspeicher, solange sie gebraucht werden. Bei 500 000 Dateien in einem
+  Pool braucht der Daemon für `pool browse` und den Explorer bis zu etwa 1 GiB,
+  auf dem sichernden Gerät und auf jedem, das blättert. Was vom Pool-Ordner
+  gelesen wurde, wird nach einigen Sekunden freigegeben, die zusammengeführten
+  Listen aller Sicherungen bleiben.
+- **Pfade über 4096 Bytes oder 512 Ebenen** und Links mit einem längeren Ziel
+  stehen nicht in den Listen. Das Log des Hubs sagt, wie viele fehlen; in der
+  Sicherung sind sie trotzdem.

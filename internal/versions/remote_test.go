@@ -22,7 +22,7 @@ import (
 // a fake HubCall.
 func clientEnv(t *testing.T, hubUp bool) (*Service, string, *[]model.RemoteRequest) {
 	t.Helper()
-	pool := t.TempDir()
+	pool := newPool(t)
 	write(t, pool, "a.txt", "now", time.Date(2026, 10, 9, 11, 0, 0, 0, time.UTC))
 	var calls []model.RemoteRequest
 	s := NewService(Deps{Pools: pools{pool}, RestoreDir: t.TempDir(), Self: "LAP", DeviceName: "lap",
@@ -488,7 +488,7 @@ func TestDefaultKeyGen(t *testing.T) {
 		t.Skip("ssh-keygen not installed")
 	}
 	key := filepath.Join(t.TempDir(), "ssh", "blackup_restore")
-	s := NewService(Deps{Pools: pools{t.TempDir()}, Self: "LAP", DeviceName: "my lap", RemoteDir: t.TempDir(), KeyFile: key})
+	s := NewService(Deps{Pools: pools{newPool(t)}, Self: "LAP", DeviceName: "my lap", RemoteDir: t.TempDir(), KeyFile: key})
 	v, err := s.RemoteSet(context.Background(), "hub")
 	if err != nil || !strings.HasPrefix(v.PublicKey, "ssh-ed25519 ") || !strings.HasSuffix(v.PublicKey, " blackup-restore@my_lap") {
 		t.Fatalf("%+v %v", v, err)
@@ -620,5 +620,19 @@ func TestServeExportKeptConflictCopy(t *testing.T) {
 	h, err := tar.NewReader(&buf).Next()
 	if err != nil || h.Name != "a.sync-conflict-20261008-100000-ABCDEFG.txt" {
 		t.Fatalf("%+v %v", h, err)
+	}
+}
+
+// A hub that does not answer is no internal error of a restore: who asked can
+// tell it from others by its kind and code, as with every other question.
+func TestRestoreWithoutHubHasCode(t *testing.T) {
+	s, _, _ := clientEnv(t, false)
+	mustSet(t, s, "docker")
+	for _, req := range []model.RestoreRequest{{}, {InPlace: true}, {Beside: true}} {
+		req.Pool, req.Paths, req.Version = "projects", []string{"a.txt"}, "backup:p-1"
+		_, err := s.Restore(context.Background(), req)
+		if model.CodeOf(err) != model.CodeHubUnreachable || model.KindOf(err) != model.KindConflict || !errors.Is(err, model.ErrHubUnreachable) {
+			t.Errorf("%+v: %v (kind %v, code %q)", req, err, model.KindOf(err), model.CodeOf(err))
+		}
 	}
 }

@@ -373,6 +373,7 @@ export const en = {
   'versions.dirs.other': '{count} folders',
   'versions.doneCounts': '{files}, {dirs}, {bytes}',
   'versions.skipped': 'Skipped:',
+  'versions.skippedMore': 'and {count} more',
   'versions.intro': 'Replaced and deleted files are kept for a while: on this device, on the hub and in its backups. Look one up and bring it back.',
   'pooldetail.versions': 'Earlier versions',
   'pooldetail.tabs': 'Parts of this pool',

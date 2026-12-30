@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/masteradmin-ch/blackup/internal/capped"
 	"github.com/masteradmin-ch/blackup/internal/fsutil"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
@@ -41,18 +42,28 @@ func (s *Service) remotePath() string { return filepath.Join(s.d.RemoteDir, "rem
 // remoteTarget is the hub of remote.json, "" without one (or with one that
 // is not a valid target, e.g. edited by hand).
 func (s *Service) remoteTarget() string {
+	t, _ := s.readTarget()
+	return t
+}
+
+// readTarget is remoteTarget that tells "no hub" from a remote.json that cannot
+// be read (the error).
+func (s *Service) readTarget() (string, error) {
 	if s.d.RemoteDir == "" {
-		return ""
+		return "", nil
 	}
 	b, err := os.ReadFile(s.remotePath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", err
 	}
 	var c remoteConfig
 	if json.Unmarshal(b, &c) != nil || !targetRE.MatchString(c.Target) {
-		return ""
+		return "", nil
 	}
-	return c.Target
+	return c.Target, nil
 }
 
 // HubCall sends one request to the hub; ErrNoHub without a hub.
@@ -75,6 +86,20 @@ var errHubSlow = errors.New("the hub did not answer")
 // slowHub is the error for a listing that ran into hubListTimeout.
 func slowHub() error {
 	return fmt.Errorf("%w within %d s", errHubSlow, int(hubListTimeout/time.Second))
+}
+
+// askList asks the hub for a list of versions, for hubListTimeout at most.
+func (s *Service) askList(ctx context.Context, req model.RemoteRequest) ([]byte, error) {
+	buf := capped.New(MaxHubAnswer)
+	hctx, cancel := context.WithTimeout(ctx, hubListTimeout)
+	defer cancel()
+	if err := s.hub(hctx, req, buf); err != nil {
+		if ctx.Err() == nil && errors.Is(hctx.Err(), context.DeadlineExceeded) {
+			return nil, slowHub() // reached, but too slow: not "not reachable"
+		}
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // hubUnknown is the error of a restore --at that needs the hub's versions
@@ -140,7 +165,7 @@ func (s *Service) RemoteSet(ctx context.Context, target string) (model.RemoteVie
 		return model.RemoteView{}, err
 	}
 	b, _ := json.Marshal(remoteConfig{Target: target})
-	if err := fsutil.WriteFileAtomic(s.remotePath(), append(b, '\n'), 0o600); err != nil {
+	if err := s.changeHub(func() error { return fsutil.WriteFileAtomic(s.remotePath(), append(b, '\n'), 0o600) }); err != nil {
 		return model.RemoteView{}, err
 	}
 	s.d.Log.Info("hub set up for versions and restores", "target", target)
@@ -152,10 +177,12 @@ func (s *Service) RemoteClear(context.Context) error {
 	if s.d.RemoteDir == "" {
 		return nil
 	}
-	if err := os.Remove(s.remotePath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	return s.changeHub(func() error {
+		if err := os.Remove(s.remotePath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
 }
 
 // SetServe wires the hub side (remote.Server needs the Service itself).
@@ -248,7 +275,7 @@ func (s *Service) ServeExport(ctx context.Context, poolID, version string, paths
 			return model.Errorf(model.KindUsage, "invalid path %q", r)
 		}
 	}
-	groups, _, skipped, err := s.plan(ctx, p, rels, model.RestoreRequest{Version: version}, false)
+	groups, _, skipped, err := s.plan(ctx, p, rels, model.RestoreRequest{Version: version}, nil)
 	if err != nil {
 		return err
 	}
@@ -275,8 +302,9 @@ func (s *Service) ServeExport(ctx context.Context, poolID, version string, paths
 	return err
 }
 
-// maxHubAnswer bounds what is read of a hub's list of versions.
-const maxHubAnswer = 64 << 20
+// MaxHubAnswer bounds what is read of a hub's list of versions, and what a
+// hub sends as its catalogue.
+const MaxHubAnswer = 64 << 20
 
 // archiveTime reads the time from an archive name of blackup
 // ("<pool>-2006-01-02T15:04:05Z").

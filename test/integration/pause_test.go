@@ -461,26 +461,40 @@ func TestPausedIgnoresHoldAtResume(t *testing.T) {
 	}
 }
 
-// Going back to the version before pauses existed: it knows nothing of the
-// pause and syncs. `make integration-prev`.
+// Going back to the release before keeps a running pause, and ends it in time.
+// `make integration-prev`.
 func TestPauseRollback(t *testing.T) {
-	prev := os.Getenv("BLACKUP_PREV_BIN")
-	if prev == "" {
-		t.Skip("BLACKUP_PREV_BIN names no program of the previous release (make integration-prev)")
-	}
+	prev := prevProgram(t)
 	c, dirA, dirB := twoMemberPool(t)
 	A := c.Node(0)
-	pauseNode(t, A)
+	const pause = 90 * time.Second // the daemon needs a part of it to stop and start
+	start := time.Now()
+	pauseNode(t, A, "--for", pause.String())
 	WriteFile(t, filepath.Join(dirA, "paused.txt"), "made while paused")
 	A.Stop()
 	A.bin = prev
 	A.Start()
-	WriteFile(t, filepath.Join(dirA, "a.txt"), "from A")
 	WriteFile(t, filepath.Join(dirB, "b.txt"), "from B")
-	WaitConverged(t, time.Minute, nil, dirA, dirB)
-	assertFiles(t, map[string]string{"paused.txt": "made while paused", "a.txt": "from A", "b.txt": "from B"}, dirA, dirB)
-	A.bin = "" // today's program against the older daemon
-	if code, msg := cliCode(A, "pause"); code == 0 || !strings.Contains(msg, "daemon is older") {
-		t.Fatalf("%d %s", code, msg)
+	assertPaused(t, A)
+	if took := time.Since(start); took > pause-5*time.Second {
+		t.Fatalf("the pause is nearly over after %v, so this test shows nothing", took)
 	}
+	holdsFor(t, time.Until(start.Add(pause-3*time.Second)), "the pause", func() (bool, string) {
+		_, errA := os.Lstat(filepath.Join(dirA, "b.txt"))
+		_, errB := os.Lstat(filepath.Join(dirB, "paused.txt"))
+		return errA != nil && errB != nil, "something was synced"
+	})
+	WaitConverged(t, time.Minute, nil, dirA, dirB)
+	assertFiles(t, map[string]string{"paused.txt": "made while paused", "b.txt": "from B"}, dirA, dirB)
+	var st model.StatusView
+	A.JSON(&st, "status")
+	if st.Paused {
+		t.Errorf("%+v", st)
+	}
+	A.MustCLI("pause") // and the pause of the older one holds in this one
+	A.Stop()
+	A.bin = ""
+	A.Start()
+	assertPaused(t, A)
+	resumeNode(t, A)
 }

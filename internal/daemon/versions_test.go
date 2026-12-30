@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/backup"
+	"github.com/masteradmin-ch/blackup/internal/config"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/notify"
 	"github.com/masteradmin-ch/blackup/internal/versions"
@@ -75,5 +79,63 @@ func TestAlarmActive(t *testing.T) {
 	nt.Center().Sync("backup:", nil)
 	if active("backup:x:failing") {
 		t.Fatal("resolved")
+	}
+}
+
+// The first tick removes the list of a pool this device has left.
+func TestDaemonSweepsHubCopies(t *testing.T) {
+	var left string
+	startDaemon(t, func(paths config.Paths) {
+		left = filepath.Join(paths.CatalogueDir(), "abcd2345abcd2345.json")
+		if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(left, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(left); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still there")
+		}
+	}
+}
+
+// At its start the daemon removes what a restore left in a pool when the daemon
+// died, also while it is paused.
+func TestRunSweepsWorkFolders(t *testing.T) {
+	d := startDaemon(t, nil)
+	d.setupPool(t, false)
+	ps, err := d.c.ListPools(context.Background())
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("%+v %v", ps, err)
+	}
+	d.stop(t, borgStopTimeout)
+	left := filepath.Join(ps[0].Path, ".stversions", versions.WorkPrefix+"x")
+	if err := os.MkdirAll(filepath.Join(left, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Syncthing itself removes only empty folders.
+	if err := os.WriteFile(filepath.Join(left, "a", "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(left, ".syncthing.blackup-restore.tmp"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePause(t, d.paths, pausedSince(time.Hour))
+	d.restart(t)
+	waitFor(t, "the end of the working folder", func() bool { _, err := os.Lstat(left); return errors.Is(err, os.ErrNotExist) })
+	d.stop(t, borgStopTimeout)
+}
+
+func TestFreeSpace(t *testing.T) {
+	if n, err := freeSpace(t.TempDir()); err != nil || n <= 0 {
+		t.Fatal(n, err)
+	}
+	if _, err := freeSpace(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("no error")
 	}
 }

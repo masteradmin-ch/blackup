@@ -374,6 +374,7 @@ export const de: Record<Key, string> = {
   'versions.dirs.other': '{count} Ordner',
   'versions.doneCounts': '{files}, {dirs}, {bytes}',
   'versions.skipped': 'Übersprungen:',
+  'versions.skippedMore': 'und {count} weitere',
   'versions.intro': 'Ersetzte und gelöschte Dateien bleiben eine Weile erhalten: auf diesem Gerät, auf dem Hub und in seinen Backups. Hier findest du sie und holst sie zurück.',
   'pooldetail.versions': 'Frühere Versionen',
   'pooldetail.tabs': 'Teile dieses Pools',

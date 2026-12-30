@@ -22,7 +22,7 @@ func (a *App) poolCmd() *cobra.Command {
 		a.simpleCmd("open", "Allow new devices to join with the invite code"),
 		a.simpleCmd("close", "Stop new devices from joining"),
 		a.leaveCmd(), a.removeCmd(), a.conflictsCmd(), a.ignoresCmd(), a.poolSetCmd(), a.pendingCmd(), a.historyCmd(), a.poolStatsCmd(), a.eventsCmd(),
-		a.poolVersionsCmd(), a.poolRestoreCmd())
+		a.poolVersionsCmd(), a.poolBrowseCmd(), a.poolRestoreCmd())
 	return pool
 }
 

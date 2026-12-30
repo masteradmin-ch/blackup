@@ -1,6 +1,7 @@
 package syncname
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,5 +69,43 @@ func TestConflictTime(t *testing.T) {
 		if got, ok := ConflictTime(rel); !got.Equal(want) || ok == want.IsZero() {
 			t.Errorf("%s: %v %v, want %v", rel, got, ok, want)
 		}
+	}
+}
+
+func TestCleanRel(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "", ".": "", "a/b": "a/b", "./a//b/": "a/b", "a/.stversions": "a/.stversions", "..a/b..": "..a/b..",
+	} {
+		if got, err := CleanRel(in); err != nil || got != want {
+			t.Errorf("CleanRel(%q) = %q, %v, want %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"/abs", "..", "../x", "a/../../x", "a/../b", ".stversions/x", ".stfolder", "./.stfolder/x"} {
+		if _, err := CleanRel(bad); err == nil {
+			t.Errorf("CleanRel(%q) accepted", bad)
+		}
+	}
+}
+
+func TestValidRel(t *testing.T) {
+	for p, want := range map[string]bool{
+		"a": true, "a/b": true, "": false, ".": false, "a/": false, "a//b": false, "/a": false, "a/../b": false, ".stversions/a": false, "a\x00": false,
+		strings.Repeat("n", MaxPath): true, strings.Repeat("n", MaxPath+1): false,
+		strings.Repeat("d/", MaxLevels-1) + "f": true, strings.Repeat("d/", MaxLevels) + "f": false,
+	} {
+		if ValidRel(p) != want {
+			t.Errorf("%.40q: %v", p, !want)
+		}
+	}
+}
+
+func TestNewFolders(t *testing.T) {
+	list, prev, n := []string{"a", "a-b/x", "a/x", "a/x/y/z", "a/xy/z", "a0/b/c", "b/b/c"}, "", 0
+	for _, p := range list {
+		n += NewFolders(prev, p)
+		prev = p
+	}
+	if n != 9 { // a-b, a, a/x, a/x/y, a/xy, a0, a0/b, b, b/b
+		t.Fatal(n)
 	}
 }

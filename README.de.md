@@ -164,7 +164,8 @@ anderen Pools auf diesem Gerät ist, meint der Name diesen anderen. Nimm dann se
 | `blackup update --check \| --auto-check on\|off` | nach einer neuen Version suchen oder die tägliche Suche schalten |
 | `blackup device git-settings [--apply]` | die Git-Einstellungen zeigen oder setzen, die synchronisierte Repositories brauchen |
 | `blackup pool versions <pool> <path>` | frühere Versionen einer Datei / Stände eines Ordners (auch gelöschte) |
-| `blackup pool restore <pool> <path>... (--at <time>\|--version <id>) [--to <folder>\|--in-place]` | einen früheren Stand zurückholen (Standard: neuer Ordner unter `~/blackup-restore`) |
+| `blackup pool browse <pool> [folder] [--at <time>] [--search <text>]` | einen Pool durchsehen, auch wie er früher war, mit dem Gelöschten |
+| `blackup pool restore <pool> <path>... (--at <time>\|--version <id>) [--to <folder>\|--in-place\|--beside] [--dry-run]` | einen früheren Stand zurückholen (Standard: neuer Ordner unter `~/blackup-restore`; `--beside`: eine Kopie neben dem Original; `--dry-run`: nur zeigen, was passieren würde) |
 | `blackup backup init\|enable\|disable\|set\|status\|run\|log\|env\|reindex …` | Sicherung mit borg auf diesem Gerät (normalerweise nur auf dem Hub) |
 | `blackup backup status\|set <pool> --via-hub …` | auf einem Client: die Backup-Einstellungen des Hubs für die Pools dieses Geräts anzeigen oder ändern, sofern der Hub es erlaubt |
 | `blackup backup remote-settings allow\|deny\|status` | auf dem Hub: Pool-Mitgliedern erlauben, die Backup-Einstellungen ihrer Pools innerhalb von Grenzen zu ändern |
@@ -218,7 +219,7 @@ der Notzugriff direkt mit borg: [docs/backup.de.md](docs/backup.de.md).
 | Was | Standardort | Mit gesetztem `BLACKUP_HOME` |
 |---|---|---|
 | Einstellungen (`config.json`) | `~/.config/blackup/` | `$BLACKUP_HOME/` |
-| Zustand: `state.json`, Syncthing-Home `syncthing/`, Pool-Steuerdaten `pools/`, Verlauf, `backup/`, `notify/`, `remote/` (0700) | `~/.local/state/blackup/` | `$BLACKUP_HOME/` |
+| Zustand: `state.json`, Syncthing-Home `syncthing/`, Pool-Steuerdaten `pools/`, Verlauf, `backup/`, `notify/`, `remote/`, `catalogue/` (0700) | `~/.local/state/blackup/` | `$BLACKUP_HOME/` |
 | Daemon-Socket `blackup.sock` | `$XDG_RUNTIME_DIR/` (meist `/run/user/<uid>`), falls das der private Ordner des Benutzers ist; sonst `/run/user/<uid>/`, falls das der private Ordner des Benutzers ist, sonst der Zustandsordner | `$BLACKUP_HOME/` |
 | GUI-Einstellungen `gui.json` / `gui-state.json` | `~/.config/blackup/` / `~/.local/state/blackup/` | `$BLACKUP_HOME/gui/` |
 | Schlüssel für Wiederherstellungen über den Hub | `~/.ssh/blackup_restore` | `$BLACKUP_HOME/remote/id_ed25519` |

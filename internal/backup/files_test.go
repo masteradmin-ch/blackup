@@ -23,7 +23,7 @@ func TestFilesEnsureCreatesPrivateDirs(t *testing.T) {
 	if err := f.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{f.Dir, f.StatusDir(), f.RunsDir(), f.IndexDir(), f.BorgBase()} {
+	for _, d := range []string{f.Dir, f.StatusDir(), f.RunsDir(), f.IndexDir(), f.CatalogueDir(), f.BorgBase()} {
 		if m := mode(t, d); m != 0o700 {
 			t.Errorf("%s mode %o", d, m)
 		}

@@ -18,6 +18,7 @@ import (
 type Runner struct {
 	Borg           borg.Borg
 	Index          *Index
+	Catalogues     *Catalogues
 	Now            func() time.Time
 	Log            *slog.Logger
 	CreateTimeout  time.Duration // default 6h
@@ -96,6 +97,8 @@ func (r *Runner) Run(ctx context.Context, job Job, prev Status) (Status, RunEntr
 	timeout := dur(r.CreateTimeout, 6*time.Hour)
 	res, err := r.create(ctx, job, name, timeout, prev.InRun)
 	if err != nil {
+		// borg may have made the archive all the same.
+		r.Catalogues.MarkIncomplete(job.PoolID)
 		if ctx.Err() != nil {
 			// Stopped together with the daemon: not a failure, no alarm.
 			// borg releases its lock on SIGINT (spike P10), but not when
@@ -198,19 +201,25 @@ func (r *Runner) createOnce(ctx context.Context, job Job, name string, timeout t
 	return res, err
 }
 
-// index stores the file list of the new archive. A failure only marks the
-// index stale; the backup itself is fine.
+// index stores the file list of the new archive, also in the catalogue. A
+// failure only marks the index stale and the catalogue incomplete (count may
+// not get to add the archive to it); the backup itself is fine.
 func (r *Runner) index(ctx context.Context, job Job, name string, start time.Time, st *Status) {
 	items, err := r.Borg.Items(ctx, job.Repo, name)
 	if err != nil {
 		st.IndexStale = true
 		r.Log.Warn("cannot list the new archive for the index", "pool", job.PoolName, "err", err)
+		r.Catalogues.MarkIncomplete(job.PoolID)
 		return
 	}
-	if err := r.Index.Write(job.PoolID, borg.Archive{Name: name, Time: start}, items); err != nil {
+	a := borg.Archive{Name: name, Time: start}
+	if err := r.Index.Write(job.PoolID, a, items); err != nil {
 		st.IndexStale = true
 		r.Log.Warn("cannot write the archive index", "pool", job.PoolName, "err", err)
+		r.Catalogues.MarkIncomplete(job.PoolID)
+		return
 	}
+	r.Catalogues.Added(job.PoolID, a, items)
 }
 
 // housekeeping runs prune and (at most every CompactEvery) compact. Their
@@ -232,6 +241,8 @@ func (r *Runner) housekeeping(ctx context.Context, job Job, prev Status, start t
 		if err := r.Index.Remove(job.PoolID, pr.Pruned...); err != nil {
 			st.IndexStale = true
 			r.Log.Warn("cannot remove pruned archives from the index", "pool", job.PoolName, "err", err)
+		} else {
+			r.Catalogues.Dropped(job.PoolID, pr.Pruned...)
 		}
 	}
 
@@ -276,6 +287,7 @@ func (r *Runner) count(ctx context.Context, job Job, st *Status, warn func(strin
 				st.IndexStale = true // a version that no longer exists
 			}
 		}
+		r.Catalogues.Reconciled(job.PoolID, as)
 	} else {
 		warn("cannot count archives: " + err.Error())
 	}
