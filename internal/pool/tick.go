@@ -106,6 +106,12 @@ func (m *Manager) rescanRecovered(ctx context.Context) {
 		_, err := os.Stat(filepath.Join(p.Path, ".stfolder"))
 		present := err == nil
 		seen[p.ID] = present
+		if present && p.MarkerPending {
+			p.MarkerPending = false
+			if err := m.d.Store.Put(p); err != nil {
+				m.d.Log.Warn("cannot note that the pool folder is set up", "pool", p.Name, "err", err)
+			}
+		}
 		if was, known := m.markerSeen[p.ID]; !present || (known && was) {
 			continue // still missing: Syncthing's marker check keeps the folder stopped
 		}

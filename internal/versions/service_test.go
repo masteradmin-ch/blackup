@@ -1,6 +1,8 @@
 package versions
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
 	"github.com/masteradmin-ch/blackup/internal/borg/borgfake"
+	"github.com/masteradmin-ch/blackup/internal/catalogue"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
@@ -40,6 +43,16 @@ func (a archives) IndexedArchives(string) ([]borg.Archive, error) {
 func (a archives) IndexedItems(_ string, name string) ([]borg.Item, error) {
 	return a.f.Items(context.Background(), repo, name)
 }
+func (a archives) Catalogue(id string) (*catalogue.Catalogue, error) { return catalogueOf(a, id) }
+
+// catalogueOf builds what the backup manager keeps up to date.
+func catalogueOf(a Archives, id string) (*catalogue.Catalogue, error) {
+	as, err := a.IndexedArchives(id)
+	if err != nil {
+		return nil, err
+	}
+	return catalogue.Build(as, func(n string) ([]borg.Item, error) { return a.IndexedItems(id, n) }), nil
+}
 func (a archives) Export(ctx context.Context, _ string, name string, paths []string, w io.Writer) error {
 	return a.f.ExportTar(ctx, repo, name, paths, w)
 }
@@ -64,7 +77,7 @@ func write(t *testing.T, root, rel, content string, mt time.Time) {
 // version "v2b" of a.txt.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{pool: t.TempDir(), restore: t.TempDir(), clock: time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)}
+	e := &env{pool: newPool(t), restore: t.TempDir(), clock: time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)}
 	e.fake = borgfake.New(func() time.Time { return e.clock })
 	ctx := context.Background()
 	e.fake.Init(ctx, repo)
@@ -758,5 +771,108 @@ func TestRestoreAtSkipsKeptConflictCopies(t *testing.T) {
 	sum, err := e.s.Restore(context.Background(), model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, At: &at, To: to})
 	if err != nil || sum.Files != 1 || read(t, filepath.Join(to, "a.txt")) != "v2b" {
 		t.Fatalf("%+v %v", sum, err)
+	}
+}
+
+// A time typed to the minute is sent as the end of that minute, and shown as it
+// was typed.
+func TestRestoreShowsTheTimeAsTyped(t *testing.T) {
+	e := newEnv(t)
+	day := func(d, h, m, s, ns int) *time.Time {
+		at := time.Date(2026, 10, d, h, m, s, ns, time.Local)
+		return &at
+	}
+	for _, c := range []struct {
+		at   *time.Time
+		want string
+	}{
+		{day(9, 18, 30, 59, 999_999_999), "projects-2026-10-09T18-30-00"},
+		{day(9, 18, 30, 59, 0), "projects-2026-10-09T18-30-59"},
+	} {
+		sum, err := e.s.Restore(context.Background(), model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, At: c.at})
+		if err != nil || filepath.Base(sum.Target) != c.want {
+			t.Errorf("%s: %v", sum.Target, err)
+		}
+	}
+	for at, want := range map[*time.Time]string{day(1, 12, 0, 59, 999_999_999): "before 2026-10-01 12:00", day(1, 12, 0, 59, 0): "before 2026-10-01 12:00:59"} {
+		_, err := e.s.Restore(context.Background(), model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, At: at})
+		if err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%v, want %q", err, want)
+		}
+	}
+}
+
+// The code for a state that is gone, also from a hub that asks its own index.
+func TestExportOfAStateThatIsGone(t *testing.T) {
+	e := newEnv(t)
+	err := e.s.ServeExport(context.Background(), pid, "backup:nope", []string{"a.txt"}, io.Discard)
+	if model.KindOf(err) != model.KindNotFound || model.CodeOf(err) != model.CodeStateGone {
+		t.Fatal(err)
+	}
+}
+
+// A restore in place that breaks off says what is done already.
+func TestRestoreInPlaceBrokenOff(t *testing.T) {
+	e := newEnv(t)
+	b := &brokenExport{archives: archives{e.fake}, after: 1}
+	e.s.d.Backup = b
+	req := model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt", "sub"}, Version: "backup:a1", InPlace: true}
+	_, err := e.s.Restore(context.Background(), req)
+	if err == nil || !strings.HasSuffix(err.Error(), "; 1 file was already restored; run it again to finish") || !errors.Is(err, errCut) {
+		t.Fatal(err)
+	}
+	b.after = 100
+	if sum, err := e.s.Restore(context.Background(), req); err != nil || sum.Unchanged != 1 || sum.Files != 1 {
+		t.Fatalf("%+v %v", sum, err)
+	}
+	// nothing is done, or it goes elsewhere: nothing to add
+	b.after = 0
+	e.s.d.Now = func() time.Time { return e.clock.Add(time.Hour) }
+	req.Version = "backup:a2"
+	if _, err := e.s.Restore(context.Background(), req); err == nil || strings.Contains(err.Error(), "already") {
+		t.Fatal(err)
+	}
+	b.after, req.InPlace = 1, false
+	if _, err := e.s.Restore(context.Background(), req); err == nil || strings.Contains(err.Error(), "already") {
+		t.Fatal(err)
+	}
+}
+
+var errCut = model.Errorf(model.KindConflict, "cut")
+
+// brokenExport is a backup whose stream fails after so many files.
+type brokenExport struct {
+	archives
+	after int
+}
+
+func (b *brokenExport) Export(ctx context.Context, id, name string, paths []string, w io.Writer) error {
+	var buf bytes.Buffer
+	if err := b.archives.Export(ctx, id, name, paths, &buf); err != nil {
+		return err
+	}
+	tr, tw := tar.NewReader(&buf), tar.NewWriter(w)
+	for files := 0; ; {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return tw.Close()
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeReg {
+			if files++; files > b.after {
+				return errCut
+			}
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if _, err := io.Copy(tw, tr); err != nil {
+			return err
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
 	}
 }

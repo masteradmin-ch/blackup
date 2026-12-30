@@ -89,6 +89,23 @@ func TestNoReplaceMoves(t *testing.T) {
 	}
 }
 
+func TestNoReplaceTo(t *testing.T) {
+	from, src := newRoot(t)
+	to, dst := newRoot(t)
+	write(t, src, "a/f", "data")
+	write(t, dst, "a/taken", "other")
+	if err := NoReplaceTo(from, "a/f", to, "a/taken"); !errors.Is(err, fs.ErrExist) {
+		t.Fatal(err)
+	}
+	if err := NoReplaceTo(from, "a/f", to, "a/g"); err != nil {
+		t.Fatal(err)
+	}
+	missing(t, src, "a/f")
+	if read(t, dst, "a/g") != "data" || read(t, dst, "a/taken") != "other" {
+		t.Fatal("content")
+	}
+}
+
 func TestNoReplaceTargetExists(t *testing.T) {
 	root, dir := newRoot(t)
 	write(t, dir, "d/src", "src")

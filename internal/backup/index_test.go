@@ -467,7 +467,7 @@ func TestIndexLogsStaleTempRemovalFailure(t *testing.T) {
 	mustNoErr(t, os.Chtimes(stale, old, old))
 	mustNoErr(t, os.Chmod(dir, 0o500))
 	defer os.Chmod(dir, 0o700)
-	if n := x.removeStaleTemps(dir); n != 0 {
+	if n := removeStaleTemps(dir, "index", x.logf); n != 0 {
 		t.Fatalf("removed %d", n)
 	}
 	if len(logs) != 1 || !strings.Contains(logs[0], ".tmp-222") {
@@ -476,7 +476,7 @@ func TestIndexLogsStaleTempRemovalFailure(t *testing.T) {
 	// An unreadable directory is logged as well.
 	logs = nil
 	mustNoErr(t, os.Chmod(dir, 0o000))
-	x.removeStaleTemps(dir)
+	removeStaleTemps(dir, "index", x.logf)
 	if len(logs) != 1 {
 		t.Fatalf("ReadDir failure not logged: %q", logs)
 	}

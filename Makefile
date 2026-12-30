@@ -37,16 +37,16 @@ integration:
 		go test -tags integration -race -count=$$count -timeout $${timeout}m ./test/integration/... ; \
 	else echo "no integration tests yet"; fi
 
-# The previous release must start on data this version wrote (required before
-# a release): PREV_VERSION and PREV_SHA256 are its tag and checksum.
-PREV_VERSION := v0.6.0
-PREV_SHA256  := 1e053bbd89d6adfca0151e97da89a2fca480738995a6e91ac6b5e9646cac47b5
+# The previous release must start on data this version wrote, and work together
+# with it as hub and as client (required before a release): PREV_VERSION and PREV_SHA256 are its tag and checksum.
+PREV_VERSION := v0.7.0
+PREV_SHA256  := 2b3209482170684434e16f7dbe855536b1b965986dd90854f307ee6f49cd9297
 integration-prev:
 	mkdir -p bin
 	curl -fsSL --proto '=https' --proto-redir '=https' -o bin/blackup-prev https://github.com/masteradmin-ch/blackup/releases/download/$(PREV_VERSION)/blackup-linux-amd64
 	echo "$(PREV_SHA256)  bin/blackup-prev" | sha256sum -c --quiet
 	chmod 755 bin/blackup-prev
-	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 10m -run '^(TestPreviousReleaseReadsOurData|TestPauseRollback)$$' ./test/integration
+	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 20m -run '^(TestPreviousReleaseReadsOurData|TestPauseRollback|TestNewClientOldHub|TestOldClientNewHub|TestDowngradeAndReturn)$$' ./test/integration
 
 # GUI (Phase 4). npm ci only when the lock file changed.
 gui/node_modules/.package-lock.json: gui/package-lock.json

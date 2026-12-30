@@ -241,6 +241,14 @@ without this feature; update blackup on the hub". The full procedure for all
 devices, including the upgrade from v0.3 to v0.4, is in
 [`operation.md`](operation.md).
 
+**v0.7.0 and v0.8.0 side by side** (earlier versions; syncing is not
+affected):
+
+| Hub | Client | What works |
+|---|---|---|
+| v0.7.0 | v0.8.0 | `pool versions` and `pool restore` as before, also from the hub; `--beside` with a version from the hub needs `--yes`, because its size is not known, and `--dry-run` cannot preview it. `pool browse` shows the folder as it is now with this device's versions only, no past states, and says to update the hub |
+| v0.8.0 | v0.7.0 | `pool versions` and `pool restore` as before; `pool browse` and `--beside` come with updating the client |
+
 **Syncthing upgrade:** deliberately a code change via PR:
 
 1. Change `ST_VERSION` and `ST_SHA256` in `scripts/hub/lib.sh`. The sum is in
@@ -473,7 +481,18 @@ CLI would find the socket without it.)
 
 With this key only `remote-serve` works on the hub (no shell, no
 forwarding), and only for pools of which the device is a member according
-to the ledger. At most 3 version lists or exports run on the hub at the
+to the ledger. What a device may ask with it:
+
+| Operation | What it gives |
+|---|---|
+| `versions` | the earlier versions of one path |
+| `catalogue` | the merged list of all backups of a pool and the versions the hub keeps ([`backup.md`](backup.md#browsing-and-restoring-without-the-hub)) |
+| `export` | the files of one version, as a tar stream |
+| `alarms`, `alarm-history`, `ack` | the alarms this device may see, and marking them as read |
+| `info` | the hub's blackup version |
+| `backup-info`, `backup-set` | the backup state and settings (section 8.6) |
+
+At most 3 version lists, catalogues or exports run on the hub at the
 same time (across all clients); more are rejected immediately with "the hub
 is busy … try again in a minute" (querying alarms is not limited). An
 export waiting for the borg slot (e.g. behind a running backup) does not
@@ -499,7 +518,7 @@ hand, replacing `blackup` as above with
 |---|---|
 | borg | service user's `~/.local/bin/borg` (`borg_path` in `config.json`) |
 | hub key for the Storage Box | `~/.ssh/blackup_storagebox` (+ `.pub`) |
-| backup settings, passphrase, status, index | prod `~/.local/state/blackup/backup/`, test `~/.blackup-test-home/backup/` |
+| backup settings, passphrase, status, index, catalogue | prod `~/.local/state/blackup/backup/`, test `~/.blackup-test-home/backup/` |
 | remote-settings switch and limits | `backup/remote-settings.json` in that folder (section 8.6) |
 | notifications, alarm log | prod `~/.local/state/blackup/notify/`, test `~/.blackup-test-home/notify/` |
 | repositories | Storage Box, `<subdir>/blackup/<pool-id>` or `<subdir>/blackup-test/<pool-id>` |
@@ -511,7 +530,9 @@ hand, replacing `blackup` as above with
   <client> --remove` (removes only that device's line). If the client is no
   longer reachable: on the hub, delete the line with `--device <device-id>`
   from `~/.ssh/authorized_keys`. Whoever is removed from the pool loses
-  access anyway.
+  access anyway. A locked-out client keeps its copy of the list, including the
+  names of deleted files, and can still browse it; the copy goes when its hub
+  setting changes or the device leaves the pool.
 - **Withdrawing the hub key on the box:** via the main account
   (`sftp -P 23 uNNNNNN@uNNNNNN.your-storagebox.de`, main account password)
   download `<subdir>/.ssh/authorized_keys`, delete the line with the comment

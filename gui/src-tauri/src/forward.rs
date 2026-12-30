@@ -24,8 +24,11 @@ const NOTE_HEADER: &str = "blackup-note";
 /// Requests that may run for minutes (restore, backup run, hub listings).
 const LONG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/restore"),
+    ("POST", "/v1/restore/preview"),
     ("POST", "/v1/backup/run"),
     ("POST", "/v1/versions"),
+    // the first list from the hub can take 2 minutes
+    ("POST", "/v1/explorer/states"),
     ("GET", "/v1/backup/hub-settings"),
     ("POST", "/v1/backup/hub-settings"),
     // a test mail may use the daemon's whole 2-minute mail timeout
@@ -415,6 +418,26 @@ mod tests {
             timeout_for("POST", "/v1/pools/a/b/conflicts/resolve"),
             TIMEOUT
         );
+    }
+
+    /// The explorer and the restores that run in the daemon: only what may
+    /// wait for a list from the hub gets the long limit.
+    #[test]
+    fn explorer_and_restore_job_routes() {
+        for (method, path, limit) in [
+            ("POST", "/v1/explorer/states", LONG_TIMEOUT),
+            ("POST", "/v1/explorer/browse", TIMEOUT),
+            ("POST", "/v1/explorer/history", TIMEOUT),
+            ("POST", "/v1/restore/preview", LONG_TIMEOUT),
+            ("POST", "/v1/restore/start", TIMEOUT),
+            ("GET", "/v1/restore/job?pool=%C3%84rzte", TIMEOUT),
+            ("POST", "/v1/restore/cancel", TIMEOUT),
+        ] {
+            assert!(check_request(method, path, 0).is_ok(), "{method} {path}");
+            assert_eq!(timeout_for(method, path), limit, "{method} {path}");
+        }
+        assert_eq!(timeout_for("GET", "/v1/restore/preview"), TIMEOUT);
+        assert_eq!(timeout_for("POST", "/v1/restore/preview/"), LONG_TIMEOUT);
     }
 
     fn refused(method: &str, path: &str, body: usize) {

@@ -11,12 +11,12 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/masteradmin-ch/blackup/internal/borg"
 	"github.com/masteradmin-ch/blackup/internal/fsmove"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
@@ -27,31 +27,28 @@ type ExtractOptions struct {
 	InPlace bool
 	Now     time.Time
 	Only    func(rel string) bool
+	// copy is set if what is unpacked becomes a copy beside its original.
+	copy *copyRules
+	// written, if set, counts the files as they are written.
+	written *atomic.Int64
 }
 
 const (
-	// maxName is the longest entry name Extract accepts (PATH_MAX).
-	maxName = 4096
-	// maxDepth caps the folder depth of an entry; deeper paths only cost time.
-	maxDepth = 512
 	// maxTmpBase keeps the temporary name below NAME_MAX for long names.
 	maxTmpBase = 200
 	// maxVersionSeconds bounds the search for a free second in .stversions.
 	maxVersionSeconds = 60
-	// maxLinkHops bounds following this restore's own links in a target.
-	maxLinkHops = 40
-	block       = 512 // tar block size
-
-	outsideLink  = "symlink points outside the restore"
-	internalLink = "symlink points into Syncthing's own files"
+	block             = 512 // tar block size
 )
 
 // Test seams: the atomic no-replace move and the hard link that keep the old
-// version, and the rename that puts the new content in place.
+// version, the rename that puts the new content in place, and the change of a
+// file's time.
 var (
 	noReplace  = fsmove.NoReplace
 	hardLink   = (*os.Root).Link
 	renameInto = (*os.Root).Rename
+	chtimes    = (*os.Root).Chtimes
 )
 
 // Extract unpacks a tar stream below dest without ever writing outside it
@@ -63,46 +60,57 @@ var (
 // In place, the new content is written completely first; then the current
 // file gets a second name in .stversions (Syncthing's version scheme) and the
 // new content is renamed over it, so the pool never lacks the file and
-// nothing is deleted. Entries that cannot be restored safely are skipped and
-// named in the summary.
+// nothing is deleted. A file or link that is the same version already (see
+// item.isAt) is not written. Entries that cannot be restored safely are skipped
+// and named in the summary.
 //
 // A broken stream is an error, and so is a stream without tar's
 // end-of-archive marker or with a sparse entry (blackup never writes one). A producer that fails after a complete archive
 // cannot be seen in the stream: the caller must surface such a failure
 // through r (e.g. io.Pipe's CloseWithError).
 func Extract(r io.Reader, dest string, opt ExtractOptions) (model.RestoreSummary, error) {
-	sum := model.RestoreSummary{Target: dest, Skipped: []string{}}
 	root, err := os.OpenRoot(dest)
 	if err != nil {
-		return sum, err
+		return model.RestoreSummary{Target: dest, Skipped: []string{}}, err
 	}
 	defer root.Close()
-	x := &extractor{root: root, dest: dest, opt: opt, sum: &sum,
-		realDirs: map[string]bool{".": true}, links: map[string]string{}, seen: map[string]bool{}}
+	x := newExtractor(root, dest, opt)
+	err = x.run(r)
+	return *x.sum, err
+}
+
+func newExtractor(root *os.Root, dest string, opt ExtractOptions) *extractor {
+	x := &extractor{root: root, dest: dest, sum: &model.RestoreSummary{Target: dest, Skipped: []string{}}, seen: map[string]bool{}}
+	x.rules = newRules(opt, lookIn(root), func(rel string) error { return x.mkdir(rel, 0o755) })
+	return x
+}
+
+// run unpacks the stream, see Extract.
+func (x *extractor) run(r io.Reader) error {
 	tail := &tailReader{r: r}
 	tr := tar.NewReader(tail)
 	for {
 		// Read the rest of the previous entry, so that what Next reads
 		// below is only padding and the next header (or the end marker).
 		if _, err := io.Copy(io.Discard, tr); err != nil {
-			return sum, fmt.Errorf("the restore stream broke off: %w", err)
+			return fmt.Errorf("the restore stream broke off: %w", err)
 		}
 		start := tail.n
 		h, err := tr.Next()
 		if err == io.EOF {
 			if tail.n-start < block || !tail.zero() {
-				return sum, errors.New("the restore stream broke off: no end-of-archive marker")
+				return errors.New("the restore stream broke off: no end-of-archive marker")
 			}
-			return sum, nil
+			return nil
 		}
 		if err != nil {
-			return sum, fmt.Errorf("the restore stream broke off: %w", err)
+			return fmt.Errorf("the restore stream broke off: %w", err)
 		}
 		if sparse(h) {
-			return sum, fmt.Errorf("the restore stream holds a sparse entry (%s), which blackup never writes", display(h.Name))
+			return fmt.Errorf("the restore stream holds a sparse entry (%s), which blackup never writes", display(h.Name))
 		}
 		if err := x.entry(tr, h); err != nil {
-			return sum, err
+			return err
 		}
 	}
 }
@@ -151,127 +159,116 @@ func (t *tailReader) zero() bool {
 }
 
 type extractor struct {
+	*rules
 	root *os.Root
 	dest string
-	opt  ExtractOptions
 	sum  *model.RestoreSummary
-	// realDirs are folders known to be real folders (no symlink on the way).
-	realDirs map[string]bool
-	// links are the symlinks this restore created, with their (checked)
-	// targets relative to the root; link targets are resolved through them.
-	links map[string]string
 	// seen are the entries restored so far (to name duplicates).
 	seen map[string]bool
+
+	// Only for a copy beside (opt.copy): made are the folders created, dirs
+	// those counted in the summary, late the files that get their name at the
+	// end (see looksKept), changed is the time of the file or link that is
+	// copied.
+	made    []string
+	dirs    []string
+	late    []lateFile
+	changed time.Time
 }
 
 func (x *extractor) skip(name, why string) {
-	x.sum.Skipped = append(x.sum.Skipped, display(name)+": "+display(why))
+	x.sum.Skip(1, refusal(name, why))
+}
+
+// failed handles an entry that could not be written. It is skipped, but a copy
+// beside has everything or does not come about: there only a name that the file
+// system does not take is a reason to skip.
+func (x *extractor) failed(name string, err error) error {
+	if x.endsAll(err) {
+		return fmt.Errorf("writing %s failed: %w", display(name), err)
+	}
+	x.skip(name, err.Error())
+	return nil
+}
+
+// endsAll reports whether an error while writing one entry ends the restore.
+func (x *extractor) endsAll(err error) bool {
+	return x.opt.copy != nil && !errors.Is(err, syscall.ENAMETOOLONG) && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.EILSEQ)
 }
 
 // entry restores one tar entry; the returned error ends the restore, every
 // other problem only skips the entry.
 func (x *extractor) entry(tr *tar.Reader, h *tar.Header) error {
-	if len(h.Name) > maxName {
-		x.skip(h.Name[:64]+"…", "name too long")
+	it := itemOf(h)
+	rel, why := x.admit(h.Name, it.kind, it.target)
+	if rel == "" || why != "" {
+		x.skipIf(h.Name, why)
 		return nil
 	}
-	rel, err := CleanRel(strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/"))
-	if err != nil {
-		x.skip(h.Name, err.Error())
-		return nil
-	}
-	if rel == "" {
-		return nil
-	}
-	if strings.Count(rel, "/") >= maxDepth {
-		x.skip(h.Name, "path too deep")
-		return nil
-	}
-	if borg.IsInternal(rel) {
-		x.skip(h.Name, "Syncthing's own file")
-		return nil
-	}
-	if x.opt.Only != nil && !x.opt.Only(rel) {
-		return nil
-	}
-	switch h.Typeflag {
-	case tar.TypeDir, tar.TypeReg:
-	case tar.TypeSymlink:
-		if why := x.checkLink(path.Dir(rel), h.Linkname); why != "" {
-			x.skip(h.Name, why)
-			return nil
-		}
-	default:
-		x.skip(h.Name, "unsupported entry type")
-		return nil
-	}
-	if why := x.parents(path.Dir(rel)); why != "" {
+	it.path = rel
+	if why, err := x.parents(path.Dir(rel)); err != nil {
+		return x.failed(h.Name, err)
+	} else if why != "" {
 		x.skip(h.Name, why)
+		return nil
+	}
+	if x.opt.copy != nil && rel == x.opt.copy.top {
+		x.changed = h.ModTime
+	}
+	if x.opt.InPlace && it.isAt(x.root) {
+		x.wrote(it)
+		x.sum.Unchanged++
 		return nil
 	}
 	switch h.Typeflag {
 	case tar.TypeDir:
-		x.dir(h, rel)
-		return nil
+		return x.dir(h, rel)
 	case tar.TypeReg:
-		return x.file(tr, h, rel)
+		return x.file(tr, h, it)
 	default:
-		return x.symlink(h, rel)
+		return x.symlink(h, it)
 	}
 }
 
-// parents makes sure every folder of dir is a real folder, creating missing
-// ones, so nothing is written through a symlink.
-func (x *extractor) parents(dir string) string {
-	if x.realDirs[dir] {
-		return ""
+// mkdir creates a folder. For a copy beside it is not left empty until finish:
+// Syncthing removes empty folders in .stversions.
+func (x *extractor) mkdir(rel string, mode fs.FileMode) error {
+	if err := x.root.Mkdir(rel, mode); err != nil || x.opt.copy == nil {
+		return err
 	}
-	p := ""
-	for _, seg := range strings.Split(dir, "/") {
-		p = path.Join(p, seg)
-		if x.realDirs[p] {
-			continue
-		}
-		fi, err := x.root.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			if err := x.root.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-				return err.Error()
-			}
-			fi, err = x.root.Lstat(p)
-		}
-		switch {
-		case err != nil:
-			return err.Error()
-		case fi.Mode()&fs.ModeSymlink != 0:
-			return "below a symlink (" + p + ")"
-		case !fi.IsDir():
-			return "below a file (" + p + ")"
-		}
-		x.realDirs[p] = true
-	}
-	return ""
+	x.made = append(x.made, rel)
+	return holdFolder(x.root, rel)
 }
 
-func (x *extractor) dir(h *tar.Header, rel string) {
+func (x *extractor) dir(h *tar.Header, rel string) error {
+	mode := fs.FileMode(0o755)
+	if x.opt.copy != nil { // a private folder stays private in the copy
+		mode = fs.FileMode(h.Mode&0o777) | 0o700
+	}
 	fi, err := x.root.Lstat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err = x.root.Mkdir(rel, 0o755); err == nil {
+		if err = x.mkdir(rel, mode); err == nil {
 			fi, err = x.root.Lstat(rel)
 		}
 	}
-	switch {
-	case err != nil:
-		x.skip(h.Name, err.Error())
-	case !fi.IsDir(): // includes a symlink
-		x.skip(h.Name, "something other than a folder has this name")
-	default:
-		x.realDirs[rel] = true
-		x.sum.Dirs++
+	if err != nil {
+		return x.failed(h.Name, err)
 	}
+	if why := blocked(model.KindDir, fi.Mode()); why != "" {
+		x.skip(h.Name, why)
+		return nil
+	}
+	x.realDirs[rel] = true
+	x.sum.Dirs++
+	if x.opt.copy != nil {
+		x.dirs = append(x.dirs, rel)
+	}
+	return nil
 }
 
 // file writes the entry completely under a temporary name, then installs it.
-func (x *extractor) file(tr *tar.Reader, h *tar.Header, rel string) error {
+func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
+	rel := it.path
 	if _, why, err := x.occupied(rel); err != nil || why != "" {
 		x.skipIf(h.Name, why)
 		return err
@@ -279,8 +276,7 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, rel string) error {
 	tmp := tmpName(rel)
 	f, err := x.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fs.FileMode(h.Mode&0o777)|0o600)
 	if err != nil {
-		x.skip(h.Name, err.Error())
-		return nil
+		return x.failed(h.Name, err)
 	}
 	written, cerr := io.Copy(f, tr)
 	if cerr == nil {
@@ -293,34 +289,41 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, rel string) error {
 		_ = x.root.Remove(tmp)
 		return fmt.Errorf("the restore broke off in %s: %w", rel, cerr)
 	}
-	_ = x.root.Chtimes(tmp, h.ModTime, h.ModTime) // best effort, the content is what counts
+	// The content is what counts, but in a copy it is said if the time is wrong.
+	terr := chtimes(x.root, tmp, h.ModTime, h.ModTime)
 	if why, err := x.install(tmp, rel); err != nil || why != "" {
 		x.skipIf(h.Name, why)
 		return err
 	}
-	delete(x.links, rel)
+	if terr != nil && x.opt.copy != nil {
+		x.skip(h.Name, "the changed time could not be set: "+terr.Error())
+	}
+	x.wrote(it)
 	x.sum.Files++
+	if x.opt.written != nil {
+		x.opt.written.Add(1)
+	}
 	x.sum.Bytes += written
 	return nil
 }
 
 // symlink creates the (already checked) link under a temporary name, then
 // installs it.
-func (x *extractor) symlink(h *tar.Header, rel string) error {
+func (x *extractor) symlink(h *tar.Header, it item) error {
+	rel := it.path
 	if _, why, err := x.occupied(rel); err != nil || why != "" {
 		x.skipIf(h.Name, why)
 		return err
 	}
 	tmp := tmpName(rel)
 	if err := x.root.Symlink(h.Linkname, tmp); err != nil {
-		x.skip(h.Name, err.Error())
-		return nil
+		return x.failed(h.Name, err)
 	}
 	if why, err := x.install(tmp, rel); err != nil || why != "" {
 		x.skipIf(h.Name, why)
 		return err
 	}
-	x.links[rel] = path.Join(path.Dir(rel), h.Linkname)
+	x.wrote(it)
 	x.sum.Links++
 	return nil
 }
@@ -335,6 +338,9 @@ func (x *extractor) skipIf(name, why string) {
 // is an error unless the restore is in place (the caller promised an empty
 // target).
 func (x *extractor) occupied(rel string) (bool, string, error) {
+	if !x.opt.InPlace && x.seen[rel] { // also one of x.late, which is not there yet
+		return true, "", fmt.Errorf("the archive contains %s twice", rel)
+	}
 	fi, err := x.root.Lstat(rel)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -342,9 +348,7 @@ func (x *extractor) occupied(rel string) (bool, string, error) {
 	case err != nil:
 		return false, err.Error(), nil
 	case fi.IsDir():
-		return true, "a folder with this name exists", nil
-	case !x.opt.InPlace && x.seen[rel]:
-		return true, "", fmt.Errorf("the archive contains %s twice", rel)
+		return true, blocked(model.KindFile, fi.Mode()), nil
 	case !x.opt.InPlace:
 		return true, "", fmt.Errorf("%s already exists in %s (the target must be empty)", rel, x.dest)
 	}
@@ -352,19 +356,53 @@ func (x *extractor) occupied(rel string) (bool, string, error) {
 }
 
 // install puts the complete tmp in place of rel. A current rel is first kept
-// in .stversions; on any failure the current rel stays and tmp is removed.
+// in .stversions, and never replaced unseen; on any failure it stays and tmp
+// is removed.
 func (x *extractor) install(tmp, rel string) (string, error) {
-	exists, why, err := x.occupied(rel)
-	if err != nil || why != "" {
-		_ = x.root.Remove(tmp)
-		return why, err
-	}
-	undo := func() error { return nil }
-	if exists {
-		if undo, err = x.keep(rel); err != nil {
+	// One more look if something came to be there in between.
+	for try := 0; ; try++ {
+		exists, why, err := x.occupied(rel)
+		if err != nil || why != "" {
 			_ = x.root.Remove(tmp)
-			return err.Error(), nil
+			return why, err
 		}
+		if x.opt.copy != nil && looksKept(rel) {
+			x.late = append(x.late, lateFile{tmp: tmp, rel: rel})
+			x.seen[rel] = true
+			return "", nil
+		}
+		if exists {
+			return x.replace(tmp, rel), nil
+		}
+		free, err := renameIfFree(x.root, tmp, rel)
+		if err == nil && free {
+			x.seen[rel] = true
+			return "", nil
+		}
+		if err == nil && try < maxInstall {
+			continue
+		}
+		_ = x.root.Remove(tmp)
+		if err == nil {
+			return "something else is made there again and again", nil
+		}
+		if x.endsAll(err) {
+			return "", x.failed(rel, err)
+		}
+		return err.Error(), nil
+	}
+}
+
+// maxInstall is how many more times install looks.
+const maxInstall = 3
+
+// replace puts tmp in place of the file or link rel, which is kept in
+// .stversions; the answer is why it was not possible.
+func (x *extractor) replace(tmp, rel string) string {
+	undo, err := x.keep(rel)
+	if err != nil {
+		_ = x.root.Remove(tmp)
+		return err.Error()
 	}
 	if err := renameInto(x.root, tmp, rel); err != nil {
 		why := err.Error()
@@ -372,13 +410,11 @@ func (x *extractor) install(tmp, rel string) (string, error) {
 			why += "; " + uerr.Error()
 		}
 		_ = x.root.Remove(tmp)
-		return why, nil
+		return why
 	}
-	if exists {
-		x.sum.Replaced++
-	}
+	x.sum.Replaced++
 	x.seen[rel] = true
-	return "", nil
+	return ""
 }
 
 // keep gives rel a second name in .stversions under Syncthing's version
@@ -496,102 +532,6 @@ func renameIfFree(root *os.Root, rel, kept string) (bool, error) {
 		return false, err
 	}
 	return true, root.Rename(rel, kept)
-}
-
-// checkLink decides whether a symlink at dir/<name> may point to link. It
-// must be relative, have no ".." after a name ("b/.." with "b -> ." would be
-// the parent), stay below the root counted from dir (a real folder, see
-// parents), and not reach Syncthing's own files: no .stversions/.stfolder
-// anywhere and no .stignore as the last name (an alias created later could
-// make it the root's), checked again on the target resolved through this
-// restore's links. It may not lead through a symlink this restore did not
-// create (an existing one may point anywhere). It returns why the link is
-// refused ("" = fine).
-func (x *extractor) checkLink(dir, link string) string {
-	if link == "" || path.IsAbs(link) {
-		return outsideLink
-	}
-	named := false
-	for _, seg := range strings.Split(link, "/") {
-		switch seg {
-		case "", ".":
-		case "..":
-			if named {
-				return outsideLink
-			}
-		case ".stversions", ".stfolder":
-			return internalLink
-		default:
-			named = true
-		}
-	}
-	p := path.Join(dir, link)
-	if p == ".." || strings.HasPrefix(p, "../") {
-		return outsideLink
-	}
-	resolved, why := x.resolve(p)
-	if why != "" {
-		return why
-	}
-	for _, q := range []string{p, resolved} {
-		if q == "." {
-			continue
-		}
-		if _, err := CleanRel(q); err != nil || borg.IsInternal(q) || path.Base(q) == ".stignore" {
-			return internalLink
-		}
-	}
-	return ""
-}
-
-// resolve follows the links this restore created in p (a clean path below
-// the root without "..") and checks the existing rest: real folders only.
-func (x *extractor) resolve(p string) (string, string) {
-	for range maxLinkHops {
-		next, why, done := x.resolveStep(p)
-		if why != "" || done {
-			return next, why
-		}
-		p = next
-	}
-	return "", "symlink target: too many levels of symlinks"
-}
-
-// resolveStep walks p from the root. At the first link this restore created
-// it returns p with that link replaced by its target (done = false). Real
-// folders on the way are cached in realDirs, so deep targets cost one walk.
-func (x *extractor) resolveStep(p string) (string, string, bool) {
-	if p == "." {
-		return p, "", true
-	}
-	segs := strings.Split(p, "/")
-	start, q := 0, ""
-	if d := path.Dir(p); d != "." && x.realDirs[d] {
-		start, q = len(segs)-1, d
-	}
-	for i := start; i < len(segs); i++ {
-		q = path.Join(q, segs[i])
-		if t, ok := x.links[q]; ok {
-			return path.Join(append([]string{t}, segs[i+1:]...)...), "", false
-		}
-		if x.realDirs[q] {
-			continue
-		}
-		fi, err := x.root.Lstat(q) // every folder before q is real: nothing is followed
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return p, "", true // the rest does not exist (yet)
-		}
-		switch {
-		case err != nil:
-			return "", err.Error(), true
-		case fi.Mode()&fs.ModeSymlink != 0:
-			return "", "symlink leads through an existing symlink (" + q + ")", true
-		case !fi.IsDir():
-			return p, "", true
-		}
-		x.realDirs[q] = true
-	}
-	return p, "", true
 }
 
 // tmpName is where an entry is written before it is renamed into place. It

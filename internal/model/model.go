@@ -56,6 +56,9 @@ const (
 	CodeRemoteSettingsDenied = "remote_settings_denied"
 	CodeHubUnsupported       = "hub_unsupported"
 	CodeHubUnreachable       = "hub_unreachable"
+	CodeStateGone            = "state-gone"          // the state of a pool that was asked for no longer exists
+	CodeTooLarge             = "too_large"           // the list of a pool's versions is over the limit
+	CodePoolFolderMissing    = "pool_folder_missing" // the folder of a pool, or its marker, is not there
 	CodePaused               = "paused"              // refused while this device is paused
 	CodeSyncthingNotReady    = "syncthing_not_ready" // after a pause: still starting, or it does not start
 )

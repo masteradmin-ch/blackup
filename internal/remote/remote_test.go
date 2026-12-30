@@ -30,6 +30,28 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	}
 }
 
+// A hub before the catalogue refuses unknown fields, so requests without a
+// revision must not name it.
+func TestRevisionIsLeftOutWhenEmpty(t *testing.T) {
+	for _, op := range []string{"catalogue", "versions"} {
+		s, err := Encode(model.RemoteRequest{Op: op, Pool: "abcd2345abcd2345"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(s, Prefix))
+		if strings.Contains(string(b), "revision") {
+			t.Errorf("%s", b)
+		}
+	}
+	s, err := Encode(model.RemoteRequest{Op: "catalogue", Pool: "abcd2345abcd2345", Revision: "0123456789abcdef"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Decode(s); err != nil || got.Revision != "0123456789abcdef" {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
 func TestDecodeAccepts(t *testing.T) {
 	seven := 7
 	since := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -38,6 +60,8 @@ func TestDecodeAccepts(t *testing.T) {
 		"versions root":     {Op: "versions", Pool: "abcd2345abcd2345"},
 		"export root (F12)": {Op: "export", Pool: "abcd2345abcd2345", Paths: []string{""}, Version: "backup:p-2026-10-09T12:00:00Z"},
 		"export hub":        {Op: "export", Pool: "abcd2345abcd2345", Paths: []string{"sub/a.txt"}, Version: "hub:sub/a~20261008-100000.txt"},
+		"catalogue":         {Op: "catalogue", Pool: "abcd2345abcd2345"},
+		"catalogue known":   {Op: "catalogue", Pool: "abcd2345abcd2345", Revision: "0123456789abcdef"},
 		"alarms":            {Op: "alarms"},
 		"history":           {Op: "alarm-history", Since: since},
 		"history all":       {Op: "alarm-history"},
@@ -120,6 +144,14 @@ func TestDecodeRejects(t *testing.T) {
 		"root and more":          enc(`{"op":"export","pool":"abcd2345abcd2345","paths":["","a"],"version":"backup:a"}`),
 		"export at":              enc(`{"op":"export","pool":"abcd2345abcd2345","paths":["a"],"version":"backup:a","at":"2026-10-01T00:00:00Z"}`),
 		"export dotdot":          enc(`{"op":"export","pool":"abcd2345abcd2345","paths":["a/../../x"],"version":"backup:a"}`),
+		"catalogue no pool":      enc(`{"op":"catalogue"}`),
+		"catalogue bad pool":     enc(`{"op":"catalogue","pool":"../x"}`),
+		"catalogue path":         enc(`{"op":"catalogue","pool":"abcd2345abcd2345","path":"a"}`),
+		"revision short":         enc(`{"op":"catalogue","pool":"abcd2345abcd2345","revision":"0123456789abcde"}`),
+		"revision long":          enc(`{"op":"catalogue","pool":"abcd2345abcd2345","revision":"0123456789abcdef0"}`),
+		"revision upper":         enc(`{"op":"catalogue","pool":"abcd2345abcd2345","revision":"0123456789ABCDEF"}`),
+		"revision newline":       enc(`{"op":"catalogue","pool":"abcd2345abcd2345","revision":"0123456789abcdef\n"}`),
+		"revision on versions":   enc(`{"op":"versions","pool":"abcd2345abcd2345","path":"a","revision":"0123456789abcdef"}`),
 		"pool on alarms":         enc(`{"op":"alarms","pool":"abcd2345abcd2345"}`),
 		"since on ack":           enc(`{"op":"ack","alarm_id":"aaaa0001","since":"2026-10-01T00:00:00Z"}`),
 		"ack no id":              enc(`{"op":"ack"}`),
@@ -268,6 +300,12 @@ func TestClientKeepsTheErrorCode(t *testing.T) {
 		err.Error() != "hub: the backup settings can only be changed on the hub" {
 		t.Fatalf("%v (code %q)", err, model.CodeOf(err))
 	}
+	// A code with a hyphen, as the hub writes it.
+	t.Setenv("MSG", Refusal(model.CodeStateGone, "backup x not found"))
+	err = c.Call(context.Background(), model.RemoteRequest{Op: "backup-info"}, io.Discard)
+	if model.CodeOf(err) != model.CodeStateGone || err.Error() != "hub: backup x not found" {
+		t.Fatalf("%v (code %q)", err, model.CodeOf(err))
+	}
 	for _, msg := range []string{"[rm -rf] x", "[UPPER] x", "no code here", "[" + strings.Repeat("a", 41) + "] x"} {
 		t.Setenv("MSG", msg)
 		err := c.Call(context.Background(), model.RemoteRequest{Op: "backup-info"}, io.Discard)
@@ -281,7 +319,7 @@ func TestClientKeepsTheErrorCode(t *testing.T) {
 // the remote-settings switch, which is changed on the hub only (Phase-4
 // spec §4.3 rule 2). A new operation must be added here on purpose.
 func TestAllowedOperationsArePinned(t *testing.T) {
-	want := []string{"ack", "alarm-history", "alarms", "backup-info", "backup-set", "export", "info", "versions"}
+	want := []string{"ack", "alarm-history", "alarms", "backup-info", "backup-set", "catalogue", "export", "info", "versions"}
 	if got := slices.Sorted(maps.Keys(fields)); !slices.Equal(got, want) {
 		t.Fatalf("allowed operations %v, want %v", got, want)
 	}

@@ -23,19 +23,23 @@ var ErrUnsupported = errors.New("rename without replacing is not supported here"
 // final names are passed to the kernel, which follows no symlink there (a
 // symlink src moves as the link). On an error nothing was moved; an error
 // matching ErrUnsupported means the caller should use its fallback.
-func NoReplace(root *os.Root, src, dst string) error {
+func NoReplace(root *os.Root, src, dst string) error { return NoReplaceTo(root, src, root, dst) }
+
+// NoReplaceTo is NoReplace from one root to another: src is a path below from,
+// dst one below to.
+func NoReplaceTo(from *os.Root, src string, to *os.Root, dst string) error {
 	if err := checkName(src); err != nil {
 		return err
 	}
 	if err := checkName(dst); err != nil {
 		return err
 	}
-	sd, err := openDir(root, path.Dir(src))
+	sd, err := openDir(from, path.Dir(src))
 	if err != nil {
 		return err
 	}
 	defer sd.Close()
-	dd, err := openDir(root, path.Dir(dst))
+	dd, err := openDir(to, path.Dir(dst))
 	if err != nil {
 		return err
 	}

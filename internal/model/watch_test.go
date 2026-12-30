@@ -13,8 +13,8 @@ func TestAllTopicsOrder(t *testing.T) {
 	if !slices.Equal(AllTopics, want) {
 		t.Fatalf("AllTopics = %v, want %v", AllTopics, want)
 	}
-	if APILevel != 5 {
-		t.Fatalf("APILevel = %d, want 5", APILevel)
+	if APILevel != 6 {
+		t.Fatalf("APILevel = %d, want 6", APILevel)
 	}
 }
 
@@ -39,7 +39,7 @@ func TestStatusViewHasAPILevel(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["api_level"] != float64(5) {
+	if m["api_level"] != float64(6) {
 		t.Fatalf("api_level = %v in %s", m["api_level"], b)
 	}
 }

@@ -30,8 +30,9 @@ func newRunEnv(t *testing.T) *runEnv {
 	f.Init(context.Background(), testRepo)
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{"a.txt": "A", "b.txt": "B", "c/d.txt": "D", "c/e.txt": "E"})
+	index := &Index{Dir: t.TempDir()}
 	return &runEnv{clock: c, fake: f, dir: dir,
-		r:   &Runner{Borg: f, Index: &Index{Dir: t.TempDir()}, Now: c.Now, Log: quietLog()},
+		r:   &Runner{Borg: f, Index: index, Catalogues: NewCatalogues(t.TempDir(), index, quietLog()), Now: c.Now, Log: quietLog()},
 		job: Job{PoolID: "abcd2345abcd2345", PoolName: "projects", Dir: dir, Repo: testRepo, Settings: DefaultSettings}}
 }
 
@@ -445,6 +446,93 @@ func TestRunItemsFailureMarksTheIndexStaleWithoutFailing(t *testing.T) {
 	st, entry := e.run(Status{PoolID: "abcd2345abcd2345"})
 	if st.State != StateOK || !st.IndexStale || entry.Result != ResultOK || st.Failures != 0 {
 		t.Fatalf("%+v %+v", st, entry)
+	}
+}
+
+// itemsStopper stops the daemon while the new archive is being listed.
+type itemsStopper struct {
+	*borgfake.Fake
+	cancel context.CancelFunc
+}
+
+func (b *itemsStopper) Items(context.Context, string, string) ([]borg.Item, error) {
+	b.cancel()
+	return nil, borg.ErrInterrupted
+}
+
+// createFails makes the archive and then reports an error, as when the
+// connection breaks at the end or the time is up.
+type createFails struct {
+	*borgfake.Fake
+	then func() error
+}
+
+func (b createFails) Create(ctx context.Context, repo, name, dir string) (borg.CreateResult, error) {
+	if _, err := b.Fake.Create(ctx, repo, name, dir); err != nil {
+		return borg.CreateResult{}, err
+	}
+	return borg.CreateResult{}, b.then()
+}
+
+// The new archive has no list and the repository could not be asked either:
+// the catalogue must not pass for complete, also not after a restart.
+func TestRunWithoutListLeavesTheCatalogueIncomplete(t *testing.T) {
+	boom := &borg.Error{Op: "list", RC: 2, Msg: "boom"}
+	for name, run := range map[string]func(e *runEnv, st Status){
+		"stopped during items": func(e *runEnv, st Status) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.r.Borg = &itemsStopper{Fake: e.fake, cancel: cancel}
+			e.r.Run(ctx, e.job, st)
+			e.r.Borg = e.fake
+		},
+		"items and archives fail": func(e *runEnv, st Status) {
+			e.fake.FailNext("items", boom)
+			e.fake.FailNext("archives", boom)
+			e.run(st)
+		},
+		"index write and archives fail": func(e *runEnv, st Status) {
+			good := e.r.Index
+			e.r.Index = &Index{Dir: "/dev/null"}
+			e.fake.FailNext("archives", boom)
+			e.run(st)
+			e.r.Index = good
+		},
+		"create fails after making the archive": func(e *runEnv, st Status) {
+			e.r.Borg = createFails{e.fake, func() error { return boom }}
+			e.run(st)
+			e.r.Borg = e.fake
+		},
+		"stopped during create": func(e *runEnv, st Status) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.r.Borg = createFails{e.fake, func() error { cancel(); return borg.ErrInterrupted }}
+			e.r.Run(ctx, e.job, st)
+			e.r.Borg = e.fake
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRunEnv(t)
+			incomplete := func(want bool) {
+				t.Helper()
+				if c, err := e.r.Catalogues.Get(pid); err != nil || c.Incomplete != want {
+					t.Fatalf("%+v %v, want incomplete %v", c, err, want)
+				}
+			}
+			st, _ := e.run(Status{PoolID: pid})
+			incomplete(false)
+			e.clock.Advance(time.Hour)
+			run(e, st)
+			if n := len(e.fake.Names(testRepo)); n != 2 {
+				t.Fatalf("%d archives, want 2", n)
+			}
+			incomplete(true)
+			e.r.Catalogues = NewCatalogues(e.r.Catalogues.dir, e.r.Index, quietLog())
+			incomplete(true)
+			e.clock.Advance(time.Hour)
+			e.run(st)
+			incomplete(false)
+		})
 	}
 }
 

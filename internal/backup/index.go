@@ -163,15 +163,16 @@ func (x *Index) Write(poolID string, a borg.Archive, items []borg.Item) error {
 	if err := fsutil.WriteFileAtomic(filepath.Join(dir, fileName(a.Name)), data, 0o600); err != nil {
 		return err
 	}
-	x.removeStaleTemps(dir)
+	removeStaleTemps(dir, "index", x.logf)
 	return nil
 }
 
-// removeStaleTemps deletes ".<name>.tmp-*" files older than staleTemp.
-func (x *Index) removeStaleTemps(dir string) int {
+// removeStaleTemps deletes ".<name>.tmp-*" files older than staleTemp; what
+// says in the log whose they are.
+func removeStaleTemps(dir, what string, logf func(format string, args ...any)) int {
 	es, err := os.ReadDir(dir)
 	if err != nil {
-		x.logf("index: cannot scan %s for stale temp files: %v", dir, err)
+		logf("%s: cannot scan %s for stale temp files: %v", what, dir, err)
 		return 0
 	}
 	n := 0
@@ -184,11 +185,11 @@ func (x *Index) removeStaleTemps(dir string) int {
 		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				x.logf("index: cannot remove stale temp file %s: %v", e.Name(), err)
+				logf("%s: cannot remove stale temp file %s: %v", what, e.Name(), err)
 			}
 			continue
 		}
-		x.logf("index: removed stale temp file %s", e.Name())
+		logf("%s: removed stale temp file %s", what, e.Name())
 		n++
 	}
 	return n
@@ -404,7 +405,7 @@ func (x *Index) Cleanup(poolID string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := x.removeStaleTemps(dir)
+	n := removeStaleTemps(dir, "index", x.logf)
 	for _, e := range es {
 		name := e.Name()
 		if strings.HasPrefix(name, ".") {

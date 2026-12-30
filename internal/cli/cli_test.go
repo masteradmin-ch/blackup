@@ -1176,6 +1176,27 @@ func (f *fake) Versions(_ context.Context, req model.VersionsRequest) (model.Ver
 		{ID: "backup:a2", Source: model.SourceBackup, Mtime: first.Add(-time.Hour), Size: 1024, First: first, Last: last, Archives: 2},
 	}, Points: []model.FolderPoint{}, Notes: append([]string{}, f.versionNotes...)}, err
 }
+func (f *fake) States(context.Context, model.StatesRequest) (model.StatesView, error) {
+	return model.StatesView{}, f.rec("States")
+}
+func (f *fake) Browse(context.Context, model.BrowseRequest) (model.BrowseView, error) {
+	return model.BrowseView{}, f.rec("Browse")
+}
+func (f *fake) PathHistory(context.Context, model.PathHistoryRequest) (model.PathHistoryView, error) {
+	return model.PathHistoryView{}, f.rec("PathHistory")
+}
+func (f *fake) RestorePreview(context.Context, model.RestoreRequest) (model.RestorePreview, error) {
+	return model.RestorePreview{}, f.rec("RestorePreview")
+}
+func (f *fake) RestoreStart(context.Context, model.RestoreRequest) (model.RestoreJob, error) {
+	return model.RestoreJob{}, f.rec("RestoreStart")
+}
+func (f *fake) RestoreJob(context.Context, string) (model.RestoreJob, error) {
+	return model.RestoreJob{}, f.rec("RestoreJob")
+}
+func (f *fake) RestoreCancel(context.Context, string) (model.RestoreJob, error) {
+	return model.RestoreJob{}, f.rec("RestoreCancel")
+}
 func (f *fake) Restore(_ context.Context, r model.RestoreRequest) (model.RestoreSummary, error) {
 	at := ""
 	if r.At != nil {

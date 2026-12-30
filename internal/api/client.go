@@ -365,9 +365,54 @@ func (c *Client) Versions(ctx context.Context, req model.VersionsRequest) (out m
 	return
 }
 
+func (c *Client) States(ctx context.Context, req model.StatesRequest) (out model.StatesView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/explorer/states", req, &out)
+	out.States = nonNil(out.States)
+	return
+}
+
+func (c *Client) Browse(ctx context.Context, req model.BrowseRequest) (out model.BrowseView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/explorer/browse", req, &out)
+	out.Entries = nonNil(out.Entries)
+	return
+}
+
+func (c *Client) PathHistory(ctx context.Context, req model.PathHistoryRequest) (out model.PathHistoryView, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/explorer/history", req, &out)
+	out.Entries = nonNil(out.Entries)
+	return
+}
+
 func (c *Client) Restore(ctx context.Context, req model.RestoreRequest) (out model.RestoreSummary, err error) {
 	err = c.call(ctx, http.MethodPost, "/v1/restore", req, &out)
 	out.Skipped = nonNil(out.Skipped)
+	return
+}
+
+func (c *Client) RestorePreview(ctx context.Context, req model.RestoreRequest) (out model.RestorePreview, err error) {
+	err = c.call(ctx, http.MethodPost, previewPath, req, &out)
+	out.Reasons = nonNil(out.Reasons)
+	return
+}
+
+func (c *Client) RestoreStart(ctx context.Context, req model.RestoreRequest) (model.RestoreJob, error) {
+	return c.restoreJob(ctx, http.MethodPost, "/v1/restore/start", req)
+}
+
+func (c *Client) RestoreJob(ctx context.Context, pool string) (model.RestoreJob, error) {
+	return c.restoreJob(ctx, http.MethodGet, "/v1/restore/job?"+url.Values{"pool": {pool}}.Encode(), nil)
+}
+
+func (c *Client) RestoreCancel(ctx context.Context, pool string) (model.RestoreJob, error) {
+	return c.restoreJob(ctx, http.MethodPost, "/v1/restore/cancel", model.RestoreCancelRequest{Pool: pool})
+}
+
+func (c *Client) restoreJob(ctx context.Context, method, path string, in any) (out model.RestoreJob, err error) {
+	err = c.call(ctx, method, path, in, &out)
+	out.Request.Paths = nonNil(out.Request.Paths)
+	if out.Summary != nil {
+		out.Summary.Skipped = nonNil(out.Summary.Skipped)
+	}
 	return
 }
 

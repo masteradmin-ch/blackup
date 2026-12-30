@@ -28,7 +28,7 @@ import (
 func fakeSSH(t *testing.T, hub *Node, device string) string {
 	t.Helper()
 	p := filepath.Join(mkTemp(t, "bkd"), "ssh")
-	script := "#!/bin/bash\ncmd=\"${@: -1}\"\nexport BLACKUP_HOME='" + hub.Home + "' SSH_ORIGINAL_COMMAND=\"$cmd\"\nexec '" + blackupBin + "' remote-serve --device '" + device + "'\n"
+	script := "#!/bin/bash\ncmd=\"${@: -1}\"\nexport BLACKUP_HOME='" + hub.Home + "' SSH_ORIGINAL_COMMAND=\"$cmd\"\nexec '" + hub.program() + "' remote-serve --device '" + device + "'\n"
 	if err := os.WriteFile(p, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}

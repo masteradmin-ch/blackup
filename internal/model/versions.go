@@ -19,6 +19,7 @@ const (
 
 	KindFile    = "file"
 	KindDir     = "dir"
+	KindLink    = "link" // a symbolic link; only the explorer tells it from a file
 	KindMissing = "missing"
 )
 
@@ -61,11 +62,16 @@ type VersionsView struct {
 	Files  []FileVersion `json:"files"`
 	Points []FolderPoint `json:"points"`
 	Notes  []string      `json:"notes"`
+	// HubUnknown is set if the hub's versions could not be had: the words with
+	// which a restore by time is refused then.
+	HubUnknown string `json:"hub_unknown,omitempty"`
 }
 
 // RestoreRequest restores paths of a pool (Phase-3 spec §7a.5): exactly one
-// of Version and At; To (absolute, new or empty) or InPlace or neither (a
-// new folder below the restore folder).
+// of Version and At; To (absolute, new or empty), InPlace, Beside or none of
+// them (a new folder below the restore folder). Beside puts a copy next to the
+// original, with the version's time in its name; it needs Version and exactly
+// one path, not the whole pool.
 type RestoreRequest struct {
 	Pool    string     `json:"pool"`
 	Paths   []string   `json:"paths"`
@@ -73,23 +79,46 @@ type RestoreRequest struct {
 	At      *time.Time `json:"at,omitempty"`
 	To      string     `json:"to,omitempty"`
 	InPlace bool       `json:"in_place,omitempty"`
+	Beside  bool       `json:"beside,omitempty"`
 }
 
 // RestoreSummary is what a restore did (Phase-3 spec §7a.5): where it wrote,
-// how much, and which entries it skipped and why.
+// how much, and which entries it skipped and why. With Beside, Target is the
+// copy itself; it is empty if nothing could be restored, so that there is none.
+// Unchanged counts the files and links that a restore in place did not write,
+// because they are the same version already. Skipped has the first
+// MaxSkipped lines; if there were more, SkippedTotal counts all.
 type RestoreSummary struct {
-	Target   string   `json:"target"`
-	Source   string   `json:"source"`
-	Files    int      `json:"files"`
-	Dirs     int      `json:"dirs"`
-	Links    int      `json:"links"`
-	Replaced int      `json:"replaced"`
-	Bytes    int64    `json:"bytes"`
-	Skipped  []string `json:"skipped"`
+	Target       string   `json:"target"`
+	Source       string   `json:"source"`
+	Files        int      `json:"files"`
+	Dirs         int      `json:"dirs"`
+	Links        int      `json:"links"`
+	Replaced     int      `json:"replaced"`
+	Unchanged    int      `json:"unchanged"`
+	Bytes        int64    `json:"bytes"`
+	Skipped      []string `json:"skipped"`
+	SkippedTotal int      `json:"skipped_total,omitempty"`
 }
 
+// MaxSkipped is how many lines RestoreSummary.Skipped has at most.
+const MaxSkipped = 1000
+
+// Skip adds lines to Skipped, of which there were n.
+func (s *RestoreSummary) Skip(n int, lines ...string) {
+	total := s.SkippedCount() + n
+	s.Skipped = append(s.Skipped, lines[:min(len(lines), max(0, MaxSkipped-len(s.Skipped)))]...)
+	if s.SkippedTotal = 0; total > len(s.Skipped) {
+		s.SkippedTotal = total
+	}
+}
+
+// SkippedCount is how many entries were skipped, also those not in Skipped.
+func (s RestoreSummary) SkippedCount() int { return max(len(s.Skipped), s.SkippedTotal) }
+
 // RemoteRequest is what a client asks its hub over ssh (Phase-3 spec
-// §7a.6). Op is one of versions (Pool, Path), export (Pool, Paths, Version
+// §7a.6). Op is one of versions (Pool, Path), catalogue (Pool,
+// Revision: the one this device has, if any), export (Pool, Paths, Version
 // hub:… or backup:…), alarms, alarm-history (Since), ack (AlarmID or All),
 // backup-info and backup-set (Pool, Patch); remote.Decode refuses every
 // other field. At is reserved: a client resolves
@@ -105,6 +134,8 @@ type RemoteRequest struct {
 	All     bool                 `json:"all,omitempty"`
 	Since   time.Time            `json:"since,omitzero"`
 	Patch   *BackupSettingsPatch `json:"patch,omitempty"` // backup-set (Phase-4 spec §4.3)
+	// Revision is left out when empty: older hubs do not know the field.
+	Revision string `json:"revision,omitempty"`
 }
 
 // RemoteView is `blackup backup remote show`: the hub this device asks, its

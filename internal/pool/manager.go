@@ -409,7 +409,7 @@ func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.Crea
 		rollback()
 		return model.CreateResult{}, err
 	}
-	p := store.Pool{ID: id, Name: name, Path: norm, Status: store.StatusMember, JoinedAt: m.d.Now(), OwnSeq: ev.Seq, OwnLogVerified: true}
+	p := store.Pool{ID: id, Name: name, Path: norm, Status: store.StatusMember, JoinedAt: m.d.Now(), OwnSeq: ev.Seq, OwnLogVerified: true, MarkerPending: true}
 	if err := m.d.Store.Put(p); err != nil {
 		rollback()
 		return model.CreateResult{}, err
@@ -499,7 +499,7 @@ func (m *Manager) JoinPool(ctx context.Context, code, path, name string) (model.
 			return model.PoolSummary{}, err
 		}
 	}
-	p := store.Pool{ID: c.PoolID, Name: name, Path: norm, Status: store.StatusJoining, Invite: canonical, JoinedAt: m.d.Now()}
+	p := store.Pool{ID: c.PoolID, Name: name, Path: norm, Status: store.StatusJoining, Invite: canonical, JoinedAt: m.d.Now(), MarkerPending: true}
 	if err := m.d.Store.Put(p); err != nil {
 		return model.PoolSummary{}, err
 	}

@@ -13,6 +13,15 @@ export interface BackupPool {
   member: boolean;
   last_change: string /* RFC 3339 */;
   complete: boolean;
+  /**
+   * KeepVersionsS is as in PoolSettings.
+   */
+  keep_versions_s: number /* int */;
+  /**
+   * MarkerPending: Syncthing may not have put its marker into the pool folder
+   * yet, because the pool is new here. So a missing one says nothing.
+   */
+  marker_pending?: boolean;
 }
 /**
  * SeenDevice is another member of one of this device's pools, for the
@@ -170,6 +179,324 @@ export interface BackupEnvView {
 }
 
 //////////
+// source: explorer.go
+
+/**
+ * KeptVersion is one version Syncthing kept of a file, in the list of all of
+ * a pool (v0.8.0 explorer). Path is the file it belongs to; Exists says
+ * whether that file (or a link) is there now on the device that keeps the
+ * version. ID is local:… or hub:… as in FileVersion.
+ */
+export interface KeptVersion {
+  id: string;
+  path: string;
+  stored: string /* RFC 3339 */; // when it was replaced or deleted
+  mtime?: string /* RFC 3339 */; // missing if no answer can hold it
+  size: number /* int64 */;
+  /**
+   * Name is set for a version of a conflict copy of Path, as in FileVersion.
+   */
+  name?: string;
+  exists: boolean;
+}
+/**
+ * CatalogueAnswer is the hub's answer to the operation catalogue: what its
+ * backup of a pool contains, and the versions Syncthing kept there. Unchanged
+ * means that the device named the current Revision, so Data is left out; Kept
+ * always comes. Without a backup of the pool Revision is empty. KeptIncomplete
+ * means that some of what was kept could not be read: Kept has gaps, or says
+ * Exists of a file that may be gone.
+ */
+export interface CatalogueAnswer {
+  revision: string;
+  unchanged: boolean;
+  data?: string /* []byte */; // of catalogue.Encode
+  kept: KeptVersion[];
+  kept_incomplete?: boolean;
+}
+/**
+ * Origins of a list of a pool's archives.
+ */
+export const OriginOwn = "own"; // this device's own backup
+/**
+ * Origins of a list of a pool's archives.
+ */
+export const OriginHub = "hub"; // the last list the hub sent
+/**
+ * Origins of a list of a pool's archives.
+ */
+export const OriginNone = "none"; // there is no list of archives
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListNoHub = "no-hub"; // no hub is set up on this device
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListUnreachable = "unreachable";
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListSlow = "slow"; // no answer in time
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListHubOld = "hub-old"; // before v0.8.0
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListTooLarge = "too-large";
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListRefused = "refused"; // the hub answered with an error
+/**
+ * Why the last attempt to get the hub's list failed.
+ */
+export const ListBadAnswer = "bad-answer";
+/**
+ * ListInfo says where a list of a pool's archives comes from and how current
+ * it is. With a Problem the list is the one from before it, if there is one.
+ */
+export interface ListInfo {
+  origin: string;
+  /**
+   * AsOf is the time of the newest archive in the list whose contents are
+   * known; it is missing without one.
+   */
+  as_of?: string /* RFC 3339 */;
+  /**
+   * Reachable: the hub answered the last attempt, be it with an error. Until
+   * the first attempt since the daemon started it is false, with no Problem.
+   * It is always true for the device's own backup, which needs no hub.
+   */
+  reachable: boolean;
+  /**
+   * Incomplete: archives or versions may exist that are not listed.
+   */
+  incomplete: boolean;
+  problem?: string;
+}
+/**
+ * StatesRequest asks for the states of a pool; Refresh asks the hub first
+ * whether it has a newer list, at most once a minute.
+ */
+export interface StatesRequest {
+  pool: string;
+  refresh?: boolean;
+}
+/**
+ * PoolState is a point in time at which the whole pool is known: one archive.
+ * ID is backup:…, as in FolderPoint.
+ */
+export interface PoolState {
+  id: string;
+  time: string /* RFC 3339 */;
+}
+/**
+ * StatesView lists the states of a pool, the newest first. Archives whose
+ * contents are not known are left out.
+ */
+export interface StatesView {
+  pool: string;
+  pool_id: string;
+  states: PoolState[];
+  list: ListInfo;
+}
+/**
+ * BrowseRequest asks for the folder Dir ("" is the pool) as it is now, or as
+ * it was in the state At (a PoolState.ID). With Search it finds what is below
+ * Dir, at any depth, and has the text in its path from there: the whole pool
+ * with Dir "". Deleted adds what is no longer there. Offset skips rows of a
+ * folder; a search has no pages.
+ */
+export interface BrowseRequest {
+  pool: string;
+  dir: string;
+  at?: string;
+  search?: string;
+  deleted?: boolean;
+  offset?: number /* int */;
+}
+/**
+ * Values of BrowseEntry.Status.
+ */
+export const StatusHere = "here"; // on this device; in a past state: it was there
+/**
+ * Values of BrowseEntry.Status.
+ */
+export const StatusDeleted = "deleted"; // it was there before
+/**
+ * Values of BrowseEntry.Status.
+ */
+export const StatusMissing = "missing"; // in the pool, but not on this device yet
+/**
+ * BrowseEntry is one row of a folder or one hit. Path is exact: names that
+ * look alike can be two rows, so ask further with this path. Size is for files
+ * and links, Files (the number below it) for folders; Mtime is missing if it is
+ * not known. For something deleted these are the last known values, and at most
+ * one of DeletedAt (when) and DeletedBefore (the first state without it) is
+ * set: with neither, only that it is deleted is known. Files may count what this
+ * device ignores and another member still shares.
+ */
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  kind: string; // KindFile, KindDir or KindLink
+  mtime?: string /* RFC 3339 */;
+  size: number /* int64 */;
+  files: number /* int */;
+  status: string;
+  deleted_at?: string /* RFC 3339 */;
+  deleted_before?: string /* RFC 3339 */;
+}
+/**
+ * BrowseView is a page of a folder, or the first hits of a search: folders
+ * first, then by name. More says that rows follow. Total counts the rows of all
+ * pages; a search with More has more hits than Total. Bytes and Files are all
+ * that exists below Dir; they too may count what this device ignores and another
+ * member still shares.
+ */
+export interface BrowseView {
+  dir: string;
+  at: string;
+  entries: BrowseEntry[];
+  total: number /* int */;
+  more: boolean;
+  bytes: number /* int64 */;
+  files: number /* int */;
+}
+/**
+ * PathHistoryRequest asks for the versions of a file, or for the states in which
+ * a folder changed.
+ */
+export interface PathHistoryRequest {
+  pool: string;
+  path: string;
+  offset?: number /* int */;
+}
+/**
+ * PathHistoryEntry is one version of a file, with the time it was changed, or one
+ * state of a folder, with the time of the state and what was below it. The
+ * same version in several places is one entry, for the nearest. Reachable says
+ * whether its contents can be had now: false for what only the hub has while
+ * it does not answer.
+ */
+export interface PathHistoryEntry {
+  id: string;
+  source: string;
+  time: string /* RFC 3339 */;
+  size: number /* int64 */;
+  files: number /* int */;
+  current: boolean;
+  /**
+   * Name is set for a version of a conflict copy, as in FileVersion.
+   */
+  name?: string;
+  reachable: boolean;
+}
+/**
+ * PathHistoryView is the history of a path, the newest first. Kind is what the path
+ * is now, or was last; KindMissing if nothing is known. A file that was a
+ * folder for a while has only its versions as a file, and the reverse.
+ */
+export interface PathHistoryView {
+  path: string;
+  kind: string;
+  entries: PathHistoryEntry[];
+  more: boolean;
+}
+/**
+ * RestorePreview says what a restore would do, without doing it. It is made
+ * from the lists of versions and the disk, both of which can change until the
+ * restore runs: its summary says what was done.
+ * Dirs counts the folders that the restore would create.
+ * Back, Changed and Unchanged count files and links: those that are not there
+ * now, those that get another content, and those that are the same version
+ * already. Refused counts what the restore would skip, Reasons names the first
+ * 50 of these as RestoreSummary.Skipped does. The following is only told of a
+ * restore in place: Stay counts the files and links at or below the paths that
+ * the version does not have, so that they remain; NewerKept those files below
+ * a folder of which there is a kept version newer than the one from the backup.
+ */
+export interface RestorePreview {
+  back: number /* int */;
+  changed: number /* int */;
+  unchanged: number /* int */;
+  dirs: number /* int */;
+  stay: number /* int */;
+  refused: number /* int */;
+  reasons: string[];
+  newer_kept: number /* int */;
+  /**
+   * Bytes is what will be written, FreeBytes what is free where it goes; -1 if
+   * that is not known. Fits is false if the restore would be refused for want
+   * of space: it also wants a reserve. It is true if FreeBytes is not known.
+   */
+  bytes: number /* int64 */;
+  free_bytes: number /* int64 */;
+  fits: boolean;
+  /**
+   * Reachable: the version can be had now, as far as the last answer of the
+   * hub tells. It is always true for what this device has.
+   */
+  reachable: boolean;
+  /**
+   * KeepVersionsS is how long the pool keeps a replaced file, in seconds; 0:
+   * it is kept, but nothing ever cleans it up.
+   */
+  keep_versions_s: number /* int */;
+  in_sync: boolean;
+  paused: boolean;
+  conflicts: number /* int */; // copies in the whole pool, as last counted
+  /**
+   * Name is the name that a copy beside the original gets; empty for other
+   * restores, and if there would be no copy because nothing can be restored.
+   */
+  name: string;
+}
+/**
+ * Values of RestoreJob.State.
+ */
+export const RestoreRunning = "running";
+/**
+ * Values of RestoreJob.State.
+ */
+export const RestoreDone = "done";
+/**
+ * Values of RestoreJob.State.
+ */
+export const RestoreFailed = "failed";
+/**
+ * Values of RestoreJob.State.
+ */
+export const RestoreCancelled = "cancelled";
+/**
+ * RestoreJob is a restore that runs in the daemon: the one of a pool that runs
+ * now, or else the last one since the daemon started. Without one State is
+ * empty. Files counts the files written so far. Summary comes at the end; after
+ * a failure or a cancel it says what was done until then, and is missing if that
+ * is nothing. Error is set for a failed one.
+ */
+export interface RestoreJob {
+  id: string;
+  pool: string;
+  state: string;
+  request: RestoreRequest;
+  started?: string /* RFC 3339 */;
+  finished?: string /* RFC 3339 */;
+  files: number /* int */;
+  summary?: RestoreSummary;
+  error?: string;
+}
+/**
+ * RestoreCancelRequest ends the running RestoreJob of a pool.
+ */
+export interface RestoreCancelRequest {
+  pool: string;
+}
+
+//////////
 // source: hubbackup.go
 
 /**
@@ -266,6 +593,18 @@ export const CodeHubUnsupported = "hub_unsupported";
  * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
  */
 export const CodeHubUnreachable = "hub_unreachable";
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeStateGone = "state-gone"; // the state of a pool that was asked for no longer exists
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeTooLarge = "too_large"; // the list of a pool's versions is over the limit
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodePoolFolderMissing = "pool_folder_missing"; // the folder of a pool, or its marker, is not there
 /**
  * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
  */
@@ -925,6 +1264,7 @@ export const SourceHub = "hub";
 export const SourceBackup = "backup";
 export const KindFile = "file";
 export const KindDir = "dir";
+export const KindLink = "link"; // a symbolic link; only the explorer tells it from a file
 export const KindMissing = "missing";
 /**
  * FileVersion is one version of a file (Phase-3 spec §7a.2). For backups,
@@ -968,11 +1308,18 @@ export interface VersionsView {
   files: FileVersion[];
   points: FolderPoint[];
   notes: string[];
+  /**
+   * HubUnknown is set if the hub's versions could not be had: the words with
+   * which a restore by time is refused then.
+   */
+  hub_unknown?: string;
 }
 /**
  * RestoreRequest restores paths of a pool (Phase-3 spec §7a.5): exactly one
- * of Version and At; To (absolute, new or empty) or InPlace or neither (a
- * new folder below the restore folder).
+ * of Version and At; To (absolute, new or empty), InPlace, Beside or none of
+ * them (a new folder below the restore folder). Beside puts a copy next to the
+ * original, with the version's time in its name; it needs Version and exactly
+ * one path, not the whole pool.
  */
 export interface RestoreRequest {
   pool: string;
@@ -981,10 +1328,15 @@ export interface RestoreRequest {
   at?: string /* RFC 3339 */;
   to?: string;
   in_place?: boolean;
+  beside?: boolean;
 }
 /**
  * RestoreSummary is what a restore did (Phase-3 spec §7a.5): where it wrote,
- * how much, and which entries it skipped and why.
+ * how much, and which entries it skipped and why. With Beside, Target is the
+ * copy itself; it is empty if nothing could be restored, so that there is none.
+ * Unchanged counts the files and links that a restore in place did not write,
+ * because they are the same version already. Skipped has the first
+ * MaxSkipped lines; if there were more, SkippedTotal counts all.
  */
 export interface RestoreSummary {
   target: string;
@@ -993,12 +1345,19 @@ export interface RestoreSummary {
   dirs: number /* int */;
   links: number /* int */;
   replaced: number /* int */;
+  unchanged: number /* int */;
   bytes: number /* int64 */;
   skipped: string[];
+  skipped_total?: number /* int */;
 }
 /**
+ * MaxSkipped is how many lines RestoreSummary.Skipped has at most.
+ */
+export const MaxSkipped = 1000;
+/**
  * RemoteRequest is what a client asks its hub over ssh (Phase-3 spec
- * §7a.6). Op is one of versions (Pool, Path), export (Pool, Paths, Version
+ * §7a.6). Op is one of versions (Pool, Path), catalogue (Pool,
+ * Revision: the one this device has, if any), export (Pool, Paths, Version
  * hub:… or backup:…), alarms, alarm-history (Since), ack (AlarmID or All),
  * backup-info and backup-set (Pool, Patch); remote.Decode refuses every
  * other field. At is reserved: a client resolves
@@ -1015,6 +1374,10 @@ export interface RemoteRequest {
   all?: boolean;
   since?: string /* RFC 3339 */;
   patch?: BackupSettingsPatch; // backup-set (Phase-4 spec §4.3)
+  /**
+   * Revision is left out when empty: older hubs do not know the field.
+   */
+  revision?: string;
 }
 /**
  * RemoteView is `blackup backup remote show`: the hub this device asks, its
@@ -1037,7 +1400,7 @@ export interface RemoteView {
  * §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
  * Raise it whenever the GUI starts to rely on a new endpoint or field.
  */
-export const APILevel = 5;
+export const APILevel = 6;
 /**
  * Overall states of WatchSummary; "daemon down" exists only in the GUI.
  */

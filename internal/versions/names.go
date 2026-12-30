@@ -3,11 +3,11 @@
 package versions
 
 import (
-	"errors"
 	"path"
 	"regexp"
-	"strings"
 	"time"
+
+	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
 
 const tagLayout = "20060102-150405"
@@ -38,22 +38,5 @@ func ParseVersionName(name string) (string, time.Time, bool) {
 }
 
 // CleanRel normalizes a path below the pool root and refuses anything that
-// leaves it or points into Syncthing's own folders.
-func CleanRel(p string) (string, error) {
-	if strings.HasPrefix(p, "/") {
-		return "", errors.New("use a path relative to the pool folder")
-	}
-	// Any ".." is refused, even one that would stay inside after cleaning
-	// ("a/../../x" means the user wanted out of the pool).
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." {
-			return "", errors.New("path must not contain a parent reference (..)")
-		}
-	}
-	c := path.Clean("/" + p)[1:]
-	first, _, _ := strings.Cut(c, "/")
-	if first == ".stversions" || first == ".stfolder" {
-		return "", errors.New("path points into Syncthing's own folders")
-	}
-	return c, nil
-}
+// leaves it or points into Syncthing's own folders (see syncname.CleanRel).
+func CleanRel(p string) (string, error) { return syncname.CleanRel(p) }

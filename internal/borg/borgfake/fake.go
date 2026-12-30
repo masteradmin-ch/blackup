@@ -418,7 +418,8 @@ func (f *Fake) ExportTar(_ context.Context, r, name string, paths []string, w io
 		if !matches(it.Path, paths) {
 			continue
 		}
-		h := &tar.Header{Name: it.Path, ModTime: it.Mtime, Mode: 0o644}
+		// borg writes whole seconds, cut off; Go would round them
+		h := &tar.Header{Name: it.Path, ModTime: it.Mtime.Truncate(time.Second), Mode: 0o644}
 		switch it.Type {
 		case "d":
 			h.Typeflag, h.Name, h.Mode = tar.TypeDir, it.Path+"/", 0o755

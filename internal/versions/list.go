@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/masteradmin-ch/blackup/internal/borg"
+	"github.com/masteradmin-ch/blackup/internal/catalogue"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
@@ -22,6 +22,27 @@ import (
 // that is now a regular file (ENOTDIR).
 func isMissing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// isFile reports what counts as a file of the pool: a regular file or a link.
+func isFile(fi fs.FileInfo) bool { return fi.Mode().IsRegular() || fi.Mode()&fs.ModeSymlink != 0 }
+
+// versionOf reads an entry of a folder in .stversions: at is when it was
+// kept, file the name of the file it belongs to. For the version of a
+// conflict copy (syncname.Conflict) that is the file the copy conflicts with,
+// and copied is the copy's own name. Only regular files are versions.
+func versionOf(e fs.DirEntry) (file, copied string, at time.Time, ok bool) {
+	if !e.Type().IsRegular() {
+		return "", "", time.Time{}, false
+	}
+	orig, at, ok := ParseVersionName(e.Name())
+	if !ok {
+		return "", "", time.Time{}, false
+	}
+	if current, _, isCopy := syncname.Conflict(orig); isCopy {
+		return current, orig, at, true
+	}
+	return orig, "", at, true
 }
 
 // Local lists rel's current state and the versions Syncthing kept of it,
@@ -52,8 +73,8 @@ func Local(poolDir, rel, source string) (*model.FileVersion, []model.FileVersion
 	} else if fi, err := current(); err == nil {
 		if fi.IsDir() {
 			isDir = true
-		} else if fi.Mode().IsRegular() || fi.Mode()&fs.ModeSymlink != 0 {
-			cur = &model.FileVersion{ID: model.SourceCurrent, Source: model.SourceCurrent, Mtime: fi.ModTime().UTC(), Size: fi.Size()}
+		} else if isFile(fi) {
+			cur = &model.FileVersion{ID: model.SourceCurrent, Source: model.SourceCurrent, Mtime: sendable(fi.ModTime()), Size: fi.Size()}
 		}
 	} else if !isMissing(err) {
 		return nil, nil, false, err
@@ -75,85 +96,104 @@ func Local(poolDir, rel, source string) (*model.FileVersion, []model.FileVersion
 		return nil, nil, false, err
 	}
 	for _, e := range es {
-		if !e.Type().IsRegular() {
-			continue
-		}
-		orig, at, ok := ParseVersionName(e.Name())
+		file, copied, at, ok := versionOf(e)
 		if !ok {
 			continue
 		}
 		name := ""
-		if orig != path.Base(rel) {
-			// A conflict copy of rel that a resolve kept under its own name.
-			if current, _, isCopy := syncname.Conflict(orig); !isCopy || current != path.Base(rel) {
-				continue
+		switch path.Base(rel) {
+		case copied: // rel is a conflict copy itself
+		case file:
+			if copied != "" { // a resolve kept it under its own name
+				name = path.Join(dir, copied)
 			}
-			name = path.Join(dir, orig)
+		default:
+			continue
 		}
 		fi, err := e.Info()
 		if err != nil {
 			continue // vanished between ReadDir and Info (Syncthing cleans up): skip
 		}
 		kept = append(kept, model.FileVersion{ID: source + ":" + path.Join(dir, e.Name()), Source: source,
-			Mtime: fi.ModTime().UTC(), Size: fi.Size(), Replaced: at.UTC(), Name: name})
+			Mtime: sendable(fi.ModTime()), Size: fi.Size(), Replaced: at.UTC(), Name: name})
 	}
 	return cur, kept, false, nil
 }
 
-type ItemsFunc func(archive string) ([]borg.Item, error)
-
-// FromArchives lists rel's versions in the archives (newest first). Archives
-// whose items cannot be read are skipped and named in the returned error.
-func FromArchives(archives []borg.Archive, items ItemsFunc, rel string) ([]model.FileVersion, []model.FolderPoint, bool, error) {
+// FromCatalogue lists rel's versions in the archives: a file's versions with
+// one entry per run of archives that have the same size and time, or a folder's
+// points with what is below it, both newest first. Archives whose list cannot
+// be read do not end a run; they are left out and named in the returned error.
+func FromCatalogue(c *catalogue.Catalogue, rel string) ([]model.FileVersion, []model.FolderPoint, bool, error) {
 	var missing []string
-	files := []model.FileVersion{}
-	points := []model.FolderPoint{}
-	isDir := rel == ""
-	var cur *model.FileVersion
-	for i := len(archives) - 1; i >= 0; i-- { // oldest to newest
-		a := archives[i]
-		its, err := items(a.Name)
-		if err != nil {
-			// Presence in this archive is unknown, not absent: the merge
-			// group stays open (a version is unique by size, mtime, source).
-			missing = append(missing, a.Name)
+	var known []catalogue.State // oldest to newest
+	pos := map[int]int{}        // Seq -> position in known
+	for _, st := range c.States {
+		if st.Unknown {
+			missing = append(missing, st.Archive)
 			continue
 		}
-		var hit *borg.Item
-		pt := model.FolderPoint{ID: model.SourceBackup + ":" + a.Name, Source: model.SourceBackup, Time: a.Time}
-		inDir := false
-		for k := range its {
-			it := &its[k]
-			switch {
-			case it.Path == rel && it.Type == "d":
-				isDir, inDir = true, true
-			case it.Path == rel:
-				if it.Type == "-" || it.Type == "l" {
-					hit = it
+		pos[st.Seq] = len(known)
+		known = append(known, st)
+	}
+
+	isDir := rel == ""
+	hits := make([]*catalogue.Version, len(known)) // the file in each state
+	// For a folder: what begins (added) and ends (subtracted) at each state;
+	// entries counts everything, also the folder itself.
+	type change struct {
+		entries, files int
+		bytes          int64
+	}
+	changes := make([]change, len(known)+1)
+	for v := range c.All() {
+		self := v.Path == rel
+		if !self && rel != "" && !strings.HasPrefix(v.Path, rel+"/") {
+			continue
+		}
+		isDir = isDir || self && v.Type == "d"
+		for _, r := range v.In {
+			first, end := pos[r[0]], pos[r[1]]+1
+			if self && v.Type != "d" {
+				for i := first; i < end; i++ {
+					hits[i] = &v
 				}
-			case rel == "" || strings.HasPrefix(it.Path, rel+"/"):
-				inDir = true
-				if it.Type == "-" {
-					pt.Files++
-					pt.Bytes += it.Size
-				}
+				continue
+			}
+			changes[first].entries++
+			changes[end].entries--
+			if v.Type == "-" {
+				changes[first].files++
+				changes[first].bytes += v.Size
+				changes[end].files--
+				changes[end].bytes -= v.Size
 			}
 		}
-		if inDir {
-			points = append(points, pt)
+	}
+
+	files := []model.FileVersion{}
+	points := []model.FolderPoint{}
+	var sum change
+	for i, st := range known {
+		id := model.SourceBackup + ":" + st.Archive
+		sum.entries += changes[i].entries
+		sum.files += changes[i].files
+		sum.bytes += changes[i].bytes
+		if sum.entries > 0 {
+			points = append(points, model.FolderPoint{ID: id, Source: model.SourceBackup, Time: st.Time, Files: sum.files, Bytes: sum.bytes})
 		}
+		hit := hits[i]
 		if hit == nil {
-			cur = nil
 			continue
 		}
-		if cur != nil && cur.Size == hit.Size && cur.Mtime.Equal(hit.Mtime) {
-			cur.ID, cur.Last = model.SourceBackup+":"+a.Name, a.Time
+		if i > 0 && hits[i-1] != nil && files[len(files)-1].Size == hit.Size && SameTime(files[len(files)-1].Mtime, hit.Mtime) {
+			cur := &files[len(files)-1]
+			cur.ID, cur.Last = id, st.Time
 			cur.Archives++
 			continue
 		}
-		files = append(files, model.FileVersion{ID: model.SourceBackup + ":" + a.Name, Source: model.SourceBackup,
-			Mtime: hit.Mtime, Size: hit.Size, First: a.Time, Last: a.Time, Archives: 1})
-		cur = &files[len(files)-1]
+		files = append(files, model.FileVersion{ID: id, Source: model.SourceBackup,
+			Mtime: hit.Mtime, Size: hit.Size, First: st.Time, Last: st.Time, Archives: 1})
 	}
 	slices.Reverse(files)
 	slices.Reverse(points)
@@ -180,11 +220,25 @@ func Sort(files []model.FileVersion) {
 // PickAt returns the version that was in place at t (sorted input).
 func PickAt(files []model.FileVersion, t time.Time) (model.FileVersion, bool) {
 	for _, f := range files {
-		if !f.Mtime.After(t) {
+		if !f.Mtime.IsZero() && !f.Mtime.After(t) {
 			return f, true
 		}
 	}
 	return model.FileVersion{}, false
+}
+
+// PickVersion is what a restore by time takes of a path, of which v tells what
+// is known. A folder gets the newest backup at or before t, since only that is a
+// consistent state of the whole of it (of the answer just ID and Source are
+// set). A file gets the version in place at t; a kept conflict copy was never its
+// state.
+func PickVersion(v model.VersionsView, t time.Time) (model.FileVersion, bool) {
+	if v.Kind == model.KindDir {
+		pts := slices.DeleteFunc(slices.Clone(v.Points), func(pt model.FolderPoint) bool { return pt.Source != model.SourceBackup })
+		pt, ok := PickPoint(pts, t)
+		return model.FileVersion{ID: pt.ID, Source: pt.Source}, ok
+	}
+	return PickAt(slices.DeleteFunc(slices.Clone(v.Files), func(f model.FileVersion) bool { return f.Name != "" }), t)
 }
 
 // PickPoint returns the newest point at or before t (newest-first input).

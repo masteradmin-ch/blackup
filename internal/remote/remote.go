@@ -42,13 +42,16 @@ var (
 	// (borg.Target.Repo) always starts with "/" or "ssh://", so the argument
 	// can never be an option. Keep that prefix when changing the argv.
 	archiveRE = regexp.MustCompile(`^[A-Za-z0-9._-][A-Za-z0-9._:+-]{0,199}$`)
-	deviceRE  = regexp.MustCompile(`^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$`)
+	// revisionRE is what catalogue.Revision gives.
+	revisionRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	deviceRE   = regexp.MustCompile(`^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$`)
 )
 
 // fields are the request fields each operation takes; every other one must
 // be unset.
 var fields = map[string][]string{
 	"versions":      {"pool", "path"},
+	"catalogue":     {"pool", "revision"},
 	"export":        {"pool", "paths", "version"},
 	"alarms":        {},
 	"alarm-history": {"since"},
@@ -105,7 +108,7 @@ func Validate(req model.RemoteRequest) error {
 	}{
 		{"pool", req.Pool != ""}, {"path", req.Path != ""}, {"paths", req.Paths != nil}, {"version", req.Version != ""},
 		{"at", req.At != nil}, {"alarm_id", req.AlarmID != ""}, {"all", req.All}, {"since", !req.Since.IsZero()},
-		{"patch", req.Patch != nil},
+		{"patch", req.Patch != nil}, {"revision", req.Revision != ""},
 	} {
 		if f.set && !slices.Contains(allowed, f.name) {
 			return refuse("%s does not take %s", req.Op, f.name)
@@ -117,6 +120,13 @@ func Validate(req model.RemoteRequest) error {
 			return refuse("invalid pool id")
 		}
 		return cleanPath(req.Path)
+	case "catalogue":
+		if !backup.ValidPoolID(req.Pool) {
+			return refuse("invalid pool id")
+		}
+		if req.Revision != "" && !revisionRE.MatchString(req.Revision) {
+			return refuse("invalid revision")
+		}
 	case "export":
 		if !backup.ValidPoolID(req.Pool) {
 			return refuse("invalid pool id")
@@ -265,7 +275,7 @@ func (c *Client) Call(ctx context.Context, req model.RemoteRequest, w io.Writer)
 		// usage error here too, not an internal one; a refusal with a code
 		// keeps it (Phase-4 spec §4.3 rule 5)
 		if m := codeRE.FindStringSubmatch(msg); m != nil {
-			return model.ErrorWithCode(model.KindUsage, m[1], "hub: %s", m[2])
+			return model.ErrorWithCode(model.KindUsage, codeFromWire(m[1]), "hub: %s", m[2])
 		}
 		return model.Errorf(model.KindUsage, "hub: %s", msg)
 	}
@@ -274,6 +284,23 @@ func (c *Client) Call(ctx context.Context, req model.RemoteRequest, w io.Writer)
 
 // codeRE is the code a hub puts in front of a refusal ("[code] text").
 var codeRE = regexp.MustCompile(`^\[([a-z][a-z_]{0,39})\] (.*)$`)
+
+// Refusal is the text in which a hub sends a refusal with its code. A side that
+// is older than a code shows the text alone, but it reads only codes that
+// codeRE takes; the one with a hyphen goes with an underscore.
+func Refusal(code, msg string) string {
+	if code == "" {
+		return msg
+	}
+	return "[" + strings.ReplaceAll(code, "-", "_") + "] " + msg
+}
+
+func codeFromWire(code string) string {
+	if code == strings.ReplaceAll(model.CodeStateGone, "-", "_") {
+		return model.CodeStateGone
+	}
+	return code
+}
 
 func lastLine(s string) string {
 	s = strings.TrimSpace(s)

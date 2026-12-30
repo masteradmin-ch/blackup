@@ -254,6 +254,14 @@ mit "the hub runs an older blackup without this feature; update blackup on the
 hub". Der vollständige Ablauf für alle Geräte, auch das Upgrade von v0.3 auf
 v0.4, steht in [`operation.de.md`](operation.de.md).
 
+**v0.7.0 und v0.8.0 nebeneinander** (betrifft die früheren Versionen, nicht die
+Synchronisation):
+
+| Hub | Client | Was geht |
+|---|---|---|
+| v0.7.0 | v0.8.0 | `pool versions` und `pool restore` wie bisher, auch vom Hub; `--beside` braucht bei einer Version vom Hub `--yes`, weil deren Grösse nicht bekannt ist, und `--dry-run` kann dafür keine Vorschau zeigen. `pool browse` zeigt nur den jetzigen Ordner mit den Versionen dieses Geräts, keine früheren Stände, und verlangt ein Update des Hubs |
+| v0.8.0 | v0.7.0 | `pool versions` und `pool restore` wie bisher; `pool browse` und `--beside` gibt es erst, wenn der Client aktualisiert ist |
+
 **Syncthing-Upgrade:** bewusst eine Code-Änderung per PR:
 
 1. `ST_VERSION` und `ST_SHA256` in `scripts/hub/lib.sh` ändern. Die Summe
@@ -493,7 +501,18 @@ nicht, die CLI fände den Socket auch ohne.)
 
 Mit diesem Schlüssel funktioniert auf dem Hub nur `remote-serve` (keine Shell,
 kein Forwarding), und nur für Pools, in denen das Gerät laut Ledger Mitglied
-ist. Auf dem Hub laufen höchstens 3 Versionslisten oder Exporte gleichzeitig
+ist. Was ein Gerät mit ihm verlangen kann:
+
+| Operation | Was sie liefert |
+|---|---|
+| `versions` | die früheren Versionen eines Pfads |
+| `catalogue` | die zusammengeführte Liste aller Sicherungen eines Pools und die Versionen, die der Hub aufbewahrt ([`backup.de.md`](backup.de.md#blättern-und-wiederherstellen-ohne-hub)) |
+| `export` | die Dateien einer Version, als tar-Strom |
+| `alarms`, `alarm-history`, `ack` | die Alarme, die das Gerät sehen darf, und deren Quittieren |
+| `info` | die blackup-Version des Hubs |
+| `backup-info`, `backup-set` | Zustand und Einstellungen der Sicherung (Abschnitt 8.6) |
+
+Auf dem Hub laufen höchstens 3 Versionslisten, Kataloge oder Exporte gleichzeitig
 (über alle Clients); weitere werden sofort mit "the hub is busy … try again in
 a minute" abgewiesen (das Abfragen von Alarmen ist nicht begrenzt). Ein Export,
 der auf den borg-Slot wartet (z. B. hinter einer laufenden Sicherung), belegt
@@ -519,7 +538,7 @@ dem Hub eintragen, wobei `blackup` wie oben durch
 |---|---|
 | borg | `~/.local/bin/borg` des Dienstbenutzers (`borg_path` in `config.json`) |
 | Hub-Schlüssel für die Storage Box | `~/.ssh/blackup_storagebox` (+ `.pub`) |
-| Backup-Einstellungen, Passphrase, Status, Index | prod `~/.local/state/blackup/backup/`, test `~/.blackup-test-home/backup/` |
+| Backup-Einstellungen, Passphrase, Status, Index, Katalog | prod `~/.local/state/blackup/backup/`, test `~/.blackup-test-home/backup/` |
 | Schalter und Grenzen der Remote-Einstellungen | `backup/remote-settings.json` in diesem Ordner (Abschnitt 8.6) |
 | Benachrichtigungen, Alarm-Log | prod `~/.local/state/blackup/notify/`, test `~/.blackup-test-home/notify/` |
 | Repositories | Storage Box, `<subdir>/blackup/<pool-id>` oder `<subdir>/blackup-test/<pool-id>` |
@@ -531,7 +550,10 @@ dem Hub eintragen, wobei `blackup` wie oben durch
   <client> --remove` (entfernt nur die Zeile dieses Geräts). Ist der Client
   nicht mehr erreichbar: auf dem Hub die Zeile mit `--device <device-id>` aus
   `~/.ssh/authorized_keys` löschen. Wer aus dem Pool entfernt wird, verliert
-  den Zugriff ohnehin.
+  den Zugriff ohnehin. Ein ausgesperrter Client behält seine Kopie der Liste,
+  samt den Namen gelöschter Dateien, und kann sie weiter durchsehen; die Kopie
+  verschwindet, wenn sich seine Hub-Einstellung ändert oder das Gerät den Pool
+  verlässt.
 - **Den Hub-Schlüssel auf der Box zurückziehen:** über den Hauptaccount
   (`sftp -P 23 uNNNNNN@uNNNNNN.your-storagebox.de`, Passwort des Hauptaccounts)
   `<subdir>/.ssh/authorized_keys` herunterladen, die Zeile mit dem Kommentar

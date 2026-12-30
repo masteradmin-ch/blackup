@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/ledger"
+	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
 )
@@ -137,6 +138,21 @@ func TestIsMemberAndPoolsOfIgnoreNonMemberPools(t *testing.T) {
 	}
 }
 
+func TestMemberPoolsAsksNoSyncthing(t *testing.T) {
+	e := newEnv(t, testDevice(1))
+	in := mustCreate(t, e, "p", filepath.Join(e.home, "p")).Pool.ID
+	p, _ := e.store.Get(mustCreate(t, e, "q", filepath.Join(e.home, "q")).Pool.ID)
+	p.Status = store.StatusLeaving
+	noErr(t, e.store.Put(p))
+	e.fake.Calls = nil
+	if got := e.m.MemberPools(); !slices.Equal(got, []string{in}) {
+		t.Fatalf("%v, want %v", got, in)
+	}
+	if len(e.fake.Calls) != 0 {
+		t.Fatalf("asked Syncthing: %v", e.fake.Calls)
+	}
+}
+
 func TestBackupPoolsNonMemberPoolAsksNoSyncthing(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	res := mustCreate(t, e, "p", filepath.Join(e.home, "p"))
@@ -211,5 +227,87 @@ func TestDevicesSeenLogsUnreadableLedger(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "cannot read the pool ledger to list devices seen") {
 		t.Fatalf("no warning:\n%s", buf)
+	}
+}
+
+func TestPoolTreeAndFile(t *testing.T) {
+	e := newEnv(t, testDevice(1))
+	res := mustCreate(t, e, "p", filepath.Join(e.home, "p"))
+	tick(t, e)
+	id, folder, ctx := res.Pool.ID, DataFolderID(res.Pool.ID), context.Background()
+	e.fake.TreeM[folder] = []syncthing.TreeEntry{{Name: "a", Type: "file"}}
+	for _, x := range []struct {
+		fs   syncthing.FolderStatus
+		want bool
+	}{
+		{syncthing.FolderStatus{GlobalFiles: 2, GlobalDirectories: 1, GlobalSymlinks: 1, LocalFiles: 2, LocalDirectories: 1, LocalSymlinks: 1}, false},
+		{syncthing.FolderStatus{GlobalFiles: 2, LocalFiles: 1}, true},
+		{syncthing.FolderStatus{GlobalDirectories: 2, LocalDirectories: 1}, true},
+		{syncthing.FolderStatus{GlobalSymlinks: 2, LocalSymlinks: 1}, true},
+		{syncthing.FolderStatus{GlobalFiles: 2, LocalFiles: 2, NeedTotalItems: 1}, true},
+	} {
+		e.fake.StatusM[folder] = x.fs
+		tr, err := e.m.PoolTree(ctx, id)
+		if err != nil || len(tr.Entries) != 1 || tr.MayHaveIgnored != x.want {
+			t.Fatalf("%+v: %+v %v", x.fs, tr, err)
+		}
+	}
+	e.fake.StatusM[folder] = syncthing.FolderStatus{}
+	e.fake.Fail["FolderStatus"] = errors.New("x")
+	if tr, err := e.m.PoolTree(ctx, id); err != nil || !tr.MayHaveIgnored {
+		t.Fatalf("%+v %v", tr, err)
+	}
+	e.fake.LocalFileM[folder+"/a"] = syncthing.FileInfo{Size: 3}
+	if fi, ok, err := e.m.PoolFile(ctx, id, "a"); err != nil || !ok || fi.Size != 3 {
+		t.Fatalf("%+v %v %v", fi, ok, err)
+	}
+	if _, ok, err := e.m.PoolFile(ctx, id, "b"); err != nil || ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if _, err := e.m.SetIgnores(ctx, "p", []string{"!/a/b", "/a"}); err != nil {
+		t.Fatal(err)
+	}
+	if tr, err := e.m.PoolTree(ctx, id); err != nil || !slices.Equal(tr.Ignores, []string{"!/a/b", "/a"}) {
+		t.Fatalf("%+v %v", tr, err)
+	}
+	e.fake.Fail["Browse"] = errors.New("x")
+	if tr, err := e.m.PoolTree(ctx, id); err == nil || len(tr.Ignores) != 2 {
+		t.Fatalf("%+v %v", tr, err)
+	}
+	delete(e.fake.Fail, "Browse")
+	if _, err := e.m.PoolTree(ctx, "nope"); err == nil {
+		t.Fatal("a tree of no pool")
+	}
+	e.m.d.Paused = func() bool { return true }
+	n := len(e.fake.Calls)
+	_, err := e.m.PoolTree(ctx, id)
+	_, _, ferr := e.m.PoolFile(ctx, id, "a")
+	if !errors.Is(err, model.ErrPaused) || !errors.Is(ferr, model.ErrPaused) || len(e.fake.Calls) != n {
+		t.Fatal(err, ferr)
+	}
+}
+
+func TestBackupPoolsKeepVersions(t *testing.T) {
+	e := newEnv(t, testDevice(1))
+	res := mustCreate(t, e, "p", filepath.Join(e.home, "p"))
+	keep := func() int {
+		t.Helper()
+		ps, err := e.m.BackupPools(context.Background())
+		if err != nil || len(ps) != 1 {
+			t.Fatalf("%+v %v", ps, err)
+		}
+		return ps[0].KeepVersionsS
+	}
+	if got := keep(); got != DefaultKeepVersionsS {
+		t.Errorf("not set: %d", got)
+	}
+	p, _ := e.m.d.Store.Get(res.Pool.ID)
+	off := 0
+	p.KeepVersionsS = &off
+	if err := e.m.d.Store.Put(p); err != nil {
+		t.Fatal(err)
+	}
+	if got := keep(); got != 0 {
+		t.Errorf("off: %d", got)
 	}
 }

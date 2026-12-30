@@ -65,7 +65,8 @@ type localTar struct {
 // Syncthing's own files (borg.IsInternal) and anything that is neither file,
 // folder nor symlink. Entries that cannot be read are left out and returned
 // (with the reason) instead of failing the restore, like borg's warnings;
-// the error is a broken stream.
+// the error is a broken stream. The headers are in PAX format, the only one
+// that keeps the nanoseconds of a time (Go rounds them otherwise).
 func writeLocalTar(w io.Writer, root *os.Root, es []localEntry) ([]string, error) {
 	t := &localTar{root: root, tw: tar.NewWriter(w), skipped: []string{}}
 	for _, e := range es {
@@ -111,12 +112,12 @@ func (t *localTar) entry(src, name string, top bool) error {
 			t.skip(name, err)
 			return nil
 		}
-		return t.tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: name, Linkname: link, ModTime: fi.ModTime(), Mode: int64(fi.Mode().Perm())})
+		return t.tw.WriteHeader(&tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeSymlink, Name: name, Linkname: link, ModTime: fi.ModTime(), Mode: int64(fi.Mode().Perm())})
 	case !fi.IsDir():
 		return nil // FIFOs, sockets, devices: like borg, never opened
 	}
 	if name != "" {
-		if err := t.tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: name + "/", ModTime: fi.ModTime(), Mode: int64(fi.Mode().Perm())}); err != nil {
+		if err := t.tw.WriteHeader(&tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeDir, Name: name + "/", ModTime: fi.ModTime(), Mode: int64(fi.Mode().Perm())}); err != nil {
 			return err
 		}
 	}
@@ -162,7 +163,7 @@ func (t *localTar) file(src, name string, fi fs.FileInfo) error {
 		t.skip(name, errors.New("changed while it was read"))
 		return nil
 	}
-	h := &tar.Header{Typeflag: tar.TypeReg, Name: name, Size: cur.Size(), ModTime: cur.ModTime(), Mode: int64(cur.Mode().Perm())}
+	h := &tar.Header{Format: tar.FormatPAX, Typeflag: tar.TypeReg, Name: name, Size: cur.Size(), ModTime: cur.ModTime(), Mode: int64(cur.Mode().Perm())}
 	if err := t.tw.WriteHeader(h); err != nil {
 		return err
 	}

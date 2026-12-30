@@ -16,6 +16,7 @@ import (
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/version"
+	"github.com/masteradmin-ch/blackup/internal/versions"
 )
 
 const (
@@ -31,6 +32,21 @@ type hub struct {
 	block, entered chan struct{}
 	// waitSlot, if set, holds ServeExport after it released its place
 	waitSlot chan struct{}
+	data     []byte // the catalogue ServeCatalogue answers with
+}
+
+const known = "0123456789abcdef"
+
+func (h *hub) ServeCatalogue(_ context.Context, pool, revision string) (model.CatalogueAnswer, error) {
+	if h.block != nil {
+		h.entered <- struct{}{}
+		<-h.block
+	}
+	a := model.CatalogueAnswer{Revision: known, Unchanged: revision == known, Kept: []model.KeptVersion{{ID: "hub:a~20261001-100000", Path: "a"}}}
+	if !a.Unchanged {
+		a.Data = h.data
+	}
+	return a, nil
 }
 
 func (h *hub) ServeVersions(_ context.Context, pool, rel string) (model.VersionsView, error) {
@@ -104,7 +120,7 @@ func TestServerChecksMembershipAndFiltersAlarms(t *testing.T) {
 	if err := s.Serve(ctx, lap, model.RemoteRequest{Op: "export", Pool: "abcd2345abcd2345", Version: "backup:a", Paths: []string{"x"}}, &out); err != nil || out.String() != "TAR:backup:a:x" {
 		t.Fatalf("%q %v", out.String(), err)
 	}
-	for _, req := range []model.RemoteRequest{{Op: "versions", Pool: "abcd2345abcd2345", Path: "a"}, {Op: "export", Pool: "abcd2345abcd2345", Version: "backup:a", Paths: []string{"x"}}} {
+	for _, req := range []model.RemoteRequest{{Op: "versions", Pool: "abcd2345abcd2345", Path: "a"}, {Op: "catalogue", Pool: "abcd2345abcd2345"}, {Op: "export", Pool: "abcd2345abcd2345", Version: "backup:a", Paths: []string{"x"}}} {
 		out.Reset()
 		err := s.Serve(ctx, evil, req, &out)
 		if err == nil || !strings.Contains(err.Error(), "not a member") || model.KindOf(err) != model.KindUsage || out.Len() != 0 {
@@ -202,6 +218,7 @@ func TestServerValidates(t *testing.T) {
 	}{
 		"bad device":   {"LAP", model.RemoteRequest{Op: "alarms"}},
 		"empty device": {"", model.RemoteRequest{Op: "alarms"}},
+		"bad revision": {lap, model.RemoteRequest{Op: "catalogue", Pool: "abcd2345abcd2345", Revision: "../../x"}},
 		"bad op":       {lap, model.RemoteRequest{Op: "shell"}},
 		"dotdot":       {lap, model.RemoteRequest{Op: "export", Pool: "abcd2345abcd2345", Version: "backup:a", Paths: []string{"../x"}}},
 	} {
@@ -237,12 +254,13 @@ func TestServerLimitsConcurrentListingsAndExports(t *testing.T) {
 	s.MaxBusy = 2
 	ctx := context.Background()
 	req := model.RemoteRequest{Op: "versions", Pool: "abcd2345abcd2345", Path: "a"}
+	cat := model.RemoteRequest{Op: "catalogue", Pool: "abcd2345abcd2345"}
 	errs := make(chan error, 2)
-	for range 2 {
-		go func() { errs <- s.Serve(ctx, lap, req, io.Discard) }()
+	for _, r := range []model.RemoteRequest{req, cat} {
+		go func() { errs <- s.Serve(ctx, lap, r, io.Discard) }()
 		<-h.entered
 	}
-	for _, r := range []model.RemoteRequest{req, {Op: "export", Pool: "abcd2345abcd2345", Version: "backup:a", Paths: []string{"x"}}} {
+	for _, r := range []model.RemoteRequest{req, cat, {Op: "export", Pool: "abcd2345abcd2345", Version: "backup:a", Paths: []string{"x"}}} {
 		err := s.Serve(ctx, lap, r, io.Discard)
 		if model.KindOf(err) != model.KindConflict || !strings.Contains(err.Error(), "busy") {
 			t.Fatalf("%s: %v", r.Op, err)
@@ -291,6 +309,52 @@ func TestServerExportWaitingForTheSlotHoldsNoPlace(t *testing.T) {
 		if err := <-errs; err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestServerCatalogue(t *testing.T) {
+	h := &hub{data: []byte("packed")}
+	s := newServer(h)
+	ask := func(revision string) (a model.CatalogueAnswer) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := s.Serve(context.Background(), lap, model.RemoteRequest{Op: "catalogue", Pool: "abcd2345abcd2345", Revision: revision}, &out); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out.Bytes(), &a); err != nil {
+			t.Fatalf("%s %v", out.String(), err)
+		}
+		return a
+	}
+	if a := ask(""); a.Unchanged || string(a.Data) != "packed" || a.Revision != known || len(a.Kept) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	if a := ask(known); !a.Unchanged || a.Data != nil || len(a.Kept) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	// a pool lap is not in
+	var out bytes.Buffer
+	err := s.Serve(context.Background(), lap, model.RemoteRequest{Op: "catalogue", Pool: "zzzz2345zzzz2345"}, &out)
+	if model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "not a member") || out.Len() != 0 {
+		t.Fatal(err)
+	}
+}
+
+// What counts is the answer as sent: base64 makes the data a third larger.
+func TestServerRefusesATooLargeCatalogue(t *testing.T) {
+	const mib = 1 << 20
+	h := &hub{data: make([]byte, versions.MaxHubAnswer/4*3-mib)}
+	s := newServer(h)
+	req := model.RemoteRequest{Op: "catalogue", Pool: "abcd2345abcd2345"}
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), lap, req, &out); err != nil || out.Len() > versions.MaxHubAnswer {
+		t.Fatal(out.Len(), err)
+	}
+	h.data = make([]byte, versions.MaxHubAnswer/4*3)
+	out.Reset()
+	err := s.Serve(context.Background(), lap, req, &out)
+	if model.CodeOf(err) != model.CodeTooLarge || model.KindOf(err) != model.KindUsage || out.Len() != 0 {
+		t.Fatal(out.Len(), err)
 	}
 }
 
