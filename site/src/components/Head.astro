@@ -1,0 +1,19 @@
+---
+import Default from '@astrojs/starlight/components/Head.astro';
+import { texts } from '../home/texts';
+
+// What a chat shows next to a link to this page: site/social/preview.html, rendered.
+const base = import.meta.env.BASE_URL.replace(/\/*$/, '/');
+const lang = Astro.locals.starlightRoute.locale === 'de' ? 'de' : 'en';
+const picture = new URL(`${base}preview-${lang}.png`, Astro.site).href;
+---
+
+<Default />
+<link rel="apple-touch-icon" href={`${base}apple-touch-icon.png`} />
+<meta property="og:image" content={picture} />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content={`blackup: ${texts[lang].heading}`} />
+<meta name="twitter:image" content={picture} />
+<script src="../scripts/films.ts"></script>

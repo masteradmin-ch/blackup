@@ -1,0 +1,91 @@
+export const texts = {
+  en: {
+    description: 'blackup keeps folders in sync between your own Linux computers, without a cloud, and brings earlier versions back.',
+    heading: 'The same files on all your devices',
+    sentence: 'blackup keeps folders in sync between your own Linux computers, without a cloud, and brings deleted and overwritten files back.',
+    title: 'blackup: the same files on all your devices',
+    download: 'Download',
+    version: (version: string) => `Version ${version} for Linux. Free and open source.`,
+    how: 'How it works',
+    film: 'A deleted folder is found and brought back',
+    does: 'What it does',
+    things: [
+      {
+        name: 'Keeps folders the same',
+        text: 'You share a folder once and get an invite code. Every device that joins with the code has the same files, and every change reaches the others by itself.',
+        slug: 'first-pool',
+      },
+      {
+        name: 'Brings files back',
+        text: 'What was deleted or overwritten stays available for a while. Look at an earlier day and take back one file, a folder or everything.',
+        slug: 'deleted-file',
+      },
+      {
+        name: 'Backs them up, if you want',
+        text: 'One computer that is always on can be the hub. It passes files on between devices that are never on at the same time, and makes encrypted backups.',
+        slug: 'need-a-hub',
+      },
+    ],
+    start: 'Start here',
+    startText: 'Four short pages, in this order. After the third your files are on two devices.',
+    films: 'Or watch: all films on one page',
+    get: {
+      command: 'Copy this into a terminal. It loads the latest release, checks the files and installs them for your user only.',
+      more: 'Step by step, with Syncthing',
+      names: { needs: 'What you need', files: 'Files', licence: 'Licence', problem: 'Problems' },
+      needs: ['Linux on a 64-bit PC (x86_64)', 'Syncthing 2, which transfers the files', 'For the window: Ubuntu 24.04, Debian 13, Fedora 40 or newer (glibc 2.39). The command line also runs on older systems.'],
+      release: 'Latest release on GitHub',
+      files: { window: 'the window', program: 'the program and the command line', sums: 'checksums' },
+      licence: 'MIT: free to use, change and share.',
+      licenceLink: 'Read the licence',
+      problem: 'Something does not work, or you have an idea?',
+      problemLink: 'Report it on GitHub',
+    },
+  },
+  de: {
+    description: 'blackup hält Ordner zwischen deinen eigenen Linux-Rechnern gleich, ohne Cloud, und holt frühere Versionen zurück.',
+    heading: 'Dieselben Dateien auf allen deinen Geräten',
+    sentence: 'blackup hält Ordner zwischen deinen eigenen Linux-Rechnern gleich, ohne Cloud, und holt gelöschte und überschriebene Dateien zurück.',
+    title: 'blackup: dieselben Dateien auf allen deinen Geräten',
+    download: 'Herunterladen',
+    version: (version: string) => `Version ${version} für Linux. Kostenlos und quelloffen.`,
+    how: 'So funktioniert es',
+    film: 'Ein gelöschter Ordner wird gefunden und zurückgeholt',
+    does: 'Was es tut',
+    things: [
+      {
+        name: 'Hält Ordner gleich',
+        text: 'Du teilst einen Ordner einmal und bekommst einen Einladungscode. Jedes Gerät, das mit dem Code beitritt, hat dieselben Dateien, und jede Änderung kommt von selbst bei den anderen an.',
+        slug: 'first-pool',
+      },
+      {
+        name: 'Holt Dateien zurück',
+        text: 'Was gelöscht oder überschrieben wurde, bleibt eine Zeit lang verfügbar. Sieh dir einen früheren Tag an und hole eine Datei, einen Ordner oder alles zurück.',
+        slug: 'deleted-file',
+      },
+      {
+        name: 'Sichert sie, wenn du willst',
+        text: 'Ein Rechner, der immer läuft, kann der Hub sein. Er gibt Dateien zwischen Geräten weiter, die nie gleichzeitig laufen, und macht verschlüsselte Backups.',
+        slug: 'need-a-hub',
+      },
+    ],
+    start: 'Hier anfangen',
+    startText: 'Vier kurze Seiten, in dieser Reihenfolge. Nach der dritten sind deine Dateien auf zwei Geräten.',
+    films: 'Oder zuschauen: alle Filme auf einer Seite',
+    get: {
+      command: 'Kopiere das in ein Terminal. Es lädt die neueste Version, prüft die Dateien und installiert sie nur für deinen Benutzer.',
+      more: 'Schritt für Schritt, mit Syncthing',
+      names: { needs: 'Was du brauchst', files: 'Dateien', licence: 'Lizenz', problem: 'Probleme' },
+      needs: ['Linux auf einem 64-Bit-PC (x86_64)', 'Syncthing 2, das die Dateien überträgt', 'Für das Fenster: Ubuntu 24.04, Debian 13, Fedora 40 oder neuer (glibc 2.39). Die Kommandozeile läuft auch auf älteren Systemen.'],
+      release: 'Neueste Version auf GitHub',
+      files: { window: 'das Fenster', program: 'das Programm und die Kommandozeile', sums: 'Prüfsummen' },
+      licence: 'MIT: frei zu nutzen, zu ändern und weiterzugeben.',
+      licenceLink: 'Lizenz lesen',
+      problem: 'Etwas geht nicht, oder du hast eine Idee?',
+      problemLink: 'Auf GitHub melden',
+    },
+  },
+};
+
+/** The pages below "Start here", in the order in which they are read. */
+export const startSlugs = ['install', 'first-pool', 'second-device', 'your-files'];

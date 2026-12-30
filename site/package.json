@@ -1,0 +1,29 @@
+{
+  "name": "blackup-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "node --test \"test/*.test.mjs\"",
+    "slugs": "node scripts/write-slugs.mjs"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "7.4.0",
+    "@astrojs/markdown-satteri": "0.4.10",
+    "@astrojs/starlight": "0.43.4",
+    "astro": "7.5.5",
+    "github-slugger": "2.0.0",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
+    "parse5": "8.1.1",
+    "sharp": "0.35.6",
+    "unist-util-visit": "5.2.0"
+  }
+}

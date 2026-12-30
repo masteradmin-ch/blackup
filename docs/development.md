@@ -65,6 +65,7 @@ On Fedora `WebKitWebDriver` comes from `webkitgtk6.0`; it drives the app's
 | `scripts/e2e/emergency/` | emergency readiness tests on real machines (restore, network cut, standby, reboot, network switch); usage in the head of each script |
 | `packaging/` | systemd user unit and `.desktop` entry templates |
 | `docs/` | documentation; `docs/diagrams/` holds the diagram sources |
+| `site/` | the documentation website, built from `docs/` ([§9](#the-website)) |
 
 ## 3. Make targets
 
@@ -73,7 +74,7 @@ On Fedora `WebKitWebDriver` comes from `webkitgtk6.0`; it drives the app's
 | `make build` | builds `bin/blackup`; the version comes from `git describe` (override with `VERSION=…`) |
 | `make test` | Go unit tests with `-race`; shell tests (`scripts/hub/lib_test.sh`, `scripts/hub/create-service-user_test.sh`, `scripts/install_test.sh`, `scripts/check-doc-links_test.sh`); Python unittests in `scripts/e2e/desk` and `test/desk` |
 | `make lint` | `gofmt`, `go vet` and `staticcheck` (also with the `integration` tag), `shellcheck` over all scripts if installed, then `make doc-links` |
-| `make doc-links` | checks every relative link and anchor in `README*.md`, and `docs/*.md` |
+| `make doc-links` | checks every relative link and anchor in `README*.md`, `docs/*.md` and `docs/guide/*.md` |
 | `make integration` | integration tests with `-race`; `COUNT=n` repeats them, the timeout is 90 min per run (`TIMEOUT=` in minutes overrides it) |
 | `make integration-prev` | starts the previous release on data this version wrote; required before a release (set `PREV_VERSION` and `PREV_SHA256` in the `Makefile` after each release) |
 | `make check` | `lint test gui-lint gui-test integration` in a row |
@@ -86,6 +87,7 @@ On Fedora `WebKitWebDriver` comes from `webkitgtk6.0`; it drives the app's
 | `make gui-e2e` | builds `bin/blackup` and a debug app, then runs WebdriverIO against two test daemons under `xvfb-run` and `dbus-run-session` |
 | `make gui-desktop-e2e` | the [desktop end-to-end suite](#desktop-end-to-end-suite) against an AppImage from CI |
 | `make gui-build` | builds the AppImage to `bin/blackup-gui.AppImage`. **For local experiments only**: AppImages for testing or release always come from CI ([§8](#8-release)) |
+| `make site` / `make site-dev` | tests and builds the [website](#the-website) into `site/dist`; shows it while you write |
 | `make install` / `make uninstall` | installs or removes `~/.local/bin/blackup` and the systemd user unit (from source, daemon only) |
 
 ## 4. Test layers
@@ -119,18 +121,27 @@ and throttle, without root privileges.
 | `topology_test.go` | chain topology, several pools, many files and Unicode names, distributed ignore lists |
 | `hub_test.go`, `hub_insight_test.go` | **H1–H9**: a third node as hub with A↔B cut: store-and-forward, conflicts (up to two copies of the same losing version are possible), join while the creator is offline, hub found via its ledger address, hub outage, leave/removal carried by the hub, removing the hub, sync state, history/statistics/events |
 | `backup_test.go`, `backup_guard_test.go`, `restore_test.go` | **B1–B11** with real borg against a local repository: first backup, change and restore, partial backup after the maximum interval, empty and shrink guards, interrupted run, retention, alarms, versions from all sources, in-place restore, restore through the hub |
+| `explorer_test.go` | earlier versions: deleted files found and brought back, states of the pool, without the hub, ignored files, while paused, restore jobs, a copy next to the original, the daemon stopping in the middle |
+| `pause_test.go` | pausing in both directions, history and conflicts afterwards, a restart while paused, running out in time, during a transfer, while joining or leaving, reading and restoring while paused |
+| `update_test.go` | `blackup update`: installing and restarting, going back when the new daemon exits, stays silent or changed the configuration |
+| `join_status_test.go` | a new member does not count as in sync before the list of files is here; an empty pool |
+| `conflict_resolve_test.go` | which device a conflict names, keeping the version in use, taking the other one, a file that changes meanwhile, kept copies survive the cleanup |
+| `prev_test.go` (`make integration-prev`) | together with the release before: new client and old hub, old client and new hub, going back and returning |
 | `watch_test.go` | **W1–W2**: the watch stream pushes changes, ends on shutdown and gets a new `boot` |
 | `remotesettings_test.go` | **R1–R2**: remote backup settings denied, allowed within limits |
 
 **GUI WebDriver tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
-`stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`)
+`stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`, `stage5-explorer.e2e.ts`,
+`stage6-explorer-window.e2e.ts`)
 start two test daemons on free loopback ports (never 22000) under one temp
 root, which is removed at the end, and drive the debug app through
 `tauri-driver`: overview, creating and joining a pool with push updates,
 "blackup is not running" and "Start blackup", ignore list, restoring a version,
 changing when something is reported, a hub that cannot be reached, links of older versions
 that now lead to a section of the settings, switching the language and the theme, keeping the one in use for three files at once,
-using the other version of one after looking at the differences, pausing and resuming.
+using the other version of one after looking at the differences, pausing and resuming, finding and bringing back earlier
+versions with a hub, and the same tab by keyboard, with long lists, without the hub and
+with an older daemon.
 
 ## Desktop end-to-end suite
 
@@ -224,6 +235,9 @@ marked "Fedora" run only in the Fedora run; all others run in both.
 | `test_pause.py::test_02` | "Until I resume" from the tray: "Paused until you resume" in tray and window, and for 15 s a new file goes neither way |
 | `test_pause.py::test_03` | creating a pool while paused is refused with a sentence and "Resume" |
 | `test_pause.py::test_04` | "Resume" from the tray: the files arrive, "Everything is fine", no conflict copy |
+| `test_update.py::test_01` | a new version is offered once |
+| `test_update.py::test_02` | "Update now" replaces daemon and GUI |
+| `test_update.py::test_03` | a broken new version goes back to the old one |
 
 **Results and artifacts** land in `out/desk-e2e/<run>/<n>/<distro>/`, where
 `<run>` is the UTC start time and `<n>` the repetition. Each distribution run
@@ -253,7 +267,8 @@ green. Before merging, locally:
 
 | Change | Gate |
 |---|---|
-| documentation only | `make doc-links` |
+| documentation only | `make doc-links`, and `make site` with the films |
+| `site/` | `make site` with the films |
 | Go code or scripts | `make lint test`, then `make integration` (or `make check` for everything) |
 | `gui/` | `make gui-lint gui-test`, plus `make gui-e2e` for changed flows |
 | `gui/`, `internal/model`, `internal/api` or the watch stream | additionally `make gui-desktop-e2e` with both distribution runs, on a CI AppImage of the commit under test |
@@ -269,9 +284,10 @@ GitHub Actions is kept small on purpose. The integration tests run locally.
 
 | Workflow | Trigger | Does |
 |---|---|---|
-| `.github/workflows/ci.yml` | pull requests to `main`, except changes only to `*.md`, `docs/**` or `gui/**`; manual start | `make lint`, `make test`; the job `integration` (`make integration` with Syncthing v2.1.3) runs only on manual start (`workflow_dispatch`) |
+| `.github/workflows/ci.yml` | pull requests to `main`, except changes only to `*.md`, `docs/**`, `gui/**` or `site/**`; manual start | `make lint`, `make test`; the job `integration` (`make integration` with Syncthing v2.1.3) runs only on manual start (`workflow_dispatch`) |
 | `.github/workflows/gui.yml` | pull requests touching `gui/**`, `internal/model/**`, `tygo.yaml`, `Makefile` or the workflow itself; manual start | `make gui-lint`, `make gui-test` on ubuntu-24.04; with `-f appimage=true` also `make gui-build` and the artifact `appimage` (kept 7 days) |
 | `.github/workflows/release.yml` | push of a tag `v*` | builds the daemon (`CGO_ENABLED=0`) and the AppImage on ubuntu-24.04 and publishes the GitHub release |
+| `.github/workflows/site.yml` | push to `main` and pull requests to `main` touching `docs/**`, `site/**` or the workflow itself; manual start | `make site` with the films of the branch `site-films`; on `main` publishes the result with GitHub Pages |
 
 ```bash
 gh workflow run ci.yml --ref <branch>                     # lint, unit and integration on demand
@@ -346,3 +362,49 @@ builds and publishes; nothing is uploaded by hand.
   `bash scripts/render-diagrams.sh` (Node.js; Playwright downloads Chromium
   once) and commit both.
 - The docs describe the current state and must stand on their own.
+
+### The website
+
+The website is built from the same files: `site/` (Astro with Starlight, its
+own `package.json`) holds only the look, the navigation and the home page.
+
+- A guide page is `docs/guide/<slug>.md` with its twin `<slug>.de.md`. The
+  slugs are listed in [site/SLUGS.md](../site/SLUGS.md); a new page is entered
+  in `site/pages.mjs`, then run `npm run slugs` in `site/`.
+- A film is a link alone on its line:
+  `[Film: Pause for an hour](https://blackup.app/films/en/pause.mp4)`.
+  The build turns it into a video with the text as its caption.
+- The build fails on a broken link, a missing anchor or picture, a page that
+  is not in the navigation, a missing film, and anything loaded from another
+  server. Planned pages that do not exist yet are listed and left out.
+- The home page takes the version from `gui/package.json` and the install
+  command from `docs/guide/install.md`. The picture that chats show next to a
+  link is `site/social/preview.html`, rendered with
+  `bash site/social/render.sh`; commit both.
+
+```bash
+make site-dev                             # look at it while writing; missing films and pages are allowed
+SITE_FILMS=/path/to/films make site       # as in CI
+cd site && npm run preview                # the finished site, with search
+```
+
+| Variable | Meaning |
+|---|---|
+| `SITE_URL`, `SITE_BASE` | address and path the site will lie under; default `https://blackup.app` and `/` |
+| `SITE_FILMS` | folder with `en/<name>.mp4`, `en/<name>.jpg` (the still picture) and the same in `de/`; default `site/films` |
+| `SITE_ALLOW_MISSING_FILMS=1`, `SITE_ALLOW_MISSING_PAGES=1` | show a placeholder, or plain text in place of a link, instead of failing |
+
+The films are not on `main`. They lie on the branch `site-films`, which has a
+single commit that is replaced each time, so that old films do not stay in
+the history:
+
+```bash
+d=$(mktemp -d) && cp -r /path/to/films/. "$d" && cd "$d"
+git init -qb site-films && git add . && git commit -qm "Films"
+git push --force git@github.com:masteradmin-ch/blackup.git site-films
+gh workflow run site.yml --repo masteradmin-ch/blackup   # new films do not start it
+```
+
+The workflow `site.yml` publishes every change on `main` with GitHub Pages
+(repository settings, Pages, source "GitHub Actions") and asks Pages for the
+address, so a changed domain needs only a new run.

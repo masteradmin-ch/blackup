@@ -36,6 +36,8 @@ jeweilige Schritt es sagt: auf einem Client oder auf dem Hub selbst nach
 
 ## 1. Was der Hub ist
 
+*Schritt für Schritt: [Brauche ich einen Hub?](guide/need-a-hub.de.md)*
+
 Der Hub ist ein **gewöhnliches Pool-Mitglied**, das immer läuft und unter einer
 festen Adresse erreichbar ist. Der Code kennt kein Hub-Konzept: Er ist ein
 reguläres Gerät (Standardname `hub`), auf dem blackup als systemd-User-Dienst
@@ -92,6 +94,8 @@ Die Reihenfolge für die Produktivinstanz. Für eine Testinstanz den Benutzer
 
 ## 2. Einrichten
 
+*Schritt für Schritt: [Einen Hub einrichten](guide/set-up-a-hub.de.md)*
+
 Auf deiner Maschine im Repository:
 
 ```bash
@@ -125,8 +129,8 @@ als Admin. Es:
   Schlüssel existiert und dessen öffentlicher Schlüssel vom Typ `ssh-ed25519`
   oder `ssh-rsa` ist, gelesen aus der danebenliegenden `.pub` oder, wenn die
   fehlt, per `ssh-keygen -y` aus dem unverschlüsselten Schlüssel abgeleitet
-  (so funktioniert ein `IdentityFile ~/.ssh/docker_key` aus `ssh_config` auch
-  ohne `docker_key.pub`; ohne Eintrag liefert ssh seine Vorgaben `id_rsa`,
+  (so funktioniert ein `IdentityFile ~/.ssh/hub_key` aus `ssh_config` auch
+  ohne `hub_key.pub`; ohne Eintrag liefert ssh seine Vorgaben `id_rsa`,
   `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`, und ein
   ECDSA-Schlüssel wird übersprungen), dann `~/.ssh/id_ed25519` oder `id_rsa`.
   `--key <file>` übersteuert die Wahl. Die Ausgabe nennt den gewählten
@@ -226,12 +230,16 @@ Der Pool landet in `<default_pool_dir>/<pool name>`, also standardmässig in
 
 ## 4. Einen Pool vom Hub entfernen
 
+*Schritt für Schritt: [Den Hub pflegen](guide/look-after-the-hub.de.md)*
+
 - Auf einem anderen Mitglied: `blackup pool remove <pool> hub` entfernt den Hub
   und erneuert das Geheimnis (er kommt mit dem alten Code nicht wieder hinein).
 - Auf dem Hub selbst: `blackup pool leave <pool>`; die Dateien bleiben im
   Pool-Ordner.
 
 ## 5. blackup und Syncthing aktualisieren
+
+*Schritt für Schritt: [Den Hub pflegen](guide/look-after-the-hub.de.md)*
 
 **blackup aktualisieren:**
 
@@ -244,8 +252,8 @@ Der Pool landet in `<default_pool_dir>/<pool name>`, also standardmässig in
    ersetzt die Binaries und die Unit und startet den Dienst neu;
    Konfiguration und Pool-Daten bleiben. Änderungen an der Unit-Vorlage
    erreichen den Hub nur mit diesem Lauf.
-3. Danach die Clients nacheinander mit `scripts/install.sh` aktualisieren; es
-   schreibt deren Unit ebenfalls bei jedem Lauf neu.
+3. Danach die Clients nacheinander aktualisieren, dort mit "Jetzt aktualisieren" im
+   Fenster oder `blackup update` ([operation.de.md, Abschnitt 2.1](operation.de.md#21-clients)).
 
 Zuerst den Hub aktualisieren: Funktionen, die Clients über den Hub nutzen,
 brauchen einen Hub, der sie hat. Zum Beispiel beantwortet ein älterer Hub eine
@@ -279,6 +287,8 @@ Synchronisation):
    ausführen.
 
 ## 6. Diagnose
+
+*Schritt für Schritt: [Den Hub pflegen](guide/look-after-the-hub.de.md)*
 
 Auf dem Hub (`ssh <hub>`; Testinstanz: `-u blackup-test` und
 `export BLACKUP_HOME=~/.blackup-test-home`, Binary unter
@@ -320,6 +330,8 @@ Kommandozeile (`ssh <hub>`, dann `blackup pause [--for 1h]` und
   zurück ist.
 
 ## 7. Abbau
+
+*Schritt für Schritt: [Den Hub pflegen](guide/look-after-the-hub.de.md)*
 
 ```bash
 scripts/hub/remove.sh <hub>                                     # service, unit, binaries
@@ -378,6 +390,8 @@ Sub-Accounts **angehängt**, und alle anderen Schlüssel bleiben. Kontonamen
 stehen nirgends im Repository; sie kommen nur als Parameter.
 
 ### 8.1 Auf dem Hub einrichten
+
+*Schritt für Schritt: [Backups einschalten](guide/turn-on-backups.de.md)*
 
 Voraussetzung: Die Instanz läuft (`setup.sh`, Abschnitt 2). Dann auf deiner
 Maschine im Repository:
@@ -465,9 +479,12 @@ einzeln einschalten und einen Test senden: Die Befehle stehen in
 
 **Was in den Passwortmanager gehört:** die Passphrase (einmal pro Hub, aus
 `backup init`) und der Papierschlüssel **jedes Pools** (aus `backup enable`).
-Ohne beides sind die Sicherungen unlesbar.
+Ist der Hub verloren, kann ohne die Passphrase niemand eine Sicherung lesen; den
+Paper-Key braucht es zusätzlich, wenn der Schlüssel im Repository beschädigt ist.
 
 ### 8.2 Clients für Wiederherstellungen berechtigen
+
+*Schritt für Schritt: [Ein Gerät mit dem Hub verbinden](guide/connect-to-hub.de.md)*
 
 Auf dem Client zuerst den Hub setzen; das erzeugt den Wiederherstellungs-Schlüssel
 (`~/.ssh/blackup_restore`, mit `BLACKUP_HOME` darunter
@@ -546,6 +563,8 @@ dem Hub eintragen, wobei `blackup` wie oben durch
 
 ### 8.4 Zugriff entziehen
 
+*Schritt für Schritt: [Den Hub pflegen](guide/look-after-the-hub.de.md)*
+
 - **Einen Client aussperren:** `scripts/hub/allow-restore.sh <hub> --client
   <client> --remove` (entfernt nur die Zeile dieses Geräts). Ist der Client
   nicht mehr erreichbar: auf dem Hub die Zeile mit `--device <device-id>` aus
@@ -575,6 +594,8 @@ allen 1.4.x.
 
 ### 8.6 Mitgliedern erlauben, Backup-Einstellungen zu ändern
 
+*Schritt für Schritt: [Wann Backups laufen und wie lange sie bleiben](guide/backup-schedule.de.md)*
+
 Standardmässig ändert nur der Hub seine eigenen Backup-Einstellungen. Der Admin
 kann den Mitgliedern eines Pools erlauben, die Backup-Einstellungen dieses
 Pools (Zeitverhalten, Aufbewahrung, Schwund-Schutz) innerhalb von Grenzen von
@@ -601,6 +622,8 @@ Mitglieder sehen, das Abschalten und die Fehlermeldungen stehen in
 
 ## 9. Grenzen
 
+*Schritt für Schritt: [Grenzen](guide/limits.de.md)*
+
 - **Volle Platte:** Syncthing hält an (`minDiskFree`), ohne zu löschen;
   `blackup notify` meldet knappen Platz (`disk_min_free`, Standard 10 %).
 - **Syncthing-Version festgenagelt (v2.1.3), borg festgenagelt (1.4.5):** kein
@@ -619,9 +642,9 @@ Mitglieder sehen, das Abschalten und die Fehlermeldungen stehen in
   `/etc/passwd`). Ist `~/.ssh` oder `authorized_keys` ein Symlink, bricht es
   ab. Ein nach `--remove` ohne `--purge` behaltenes Home wird übernommen, wenn
   der Benutzer neu angelegt wird (`chown -R`).
-- **UID-Kollision mit Containern** (aufgetreten am 2026-10-10: `useradd` gab
-  `blackup-test` die UID 1001, unter der Container auf derselben Maschine
-  liefen, womit beide gegenseitig auf Dateien und Prozesse zugreifen konnten):
+- **UID-Kollision mit Containern** (`useradd` kann dem
+  Dienstbenutzer eine UID geben, etwa 1001, unter der auf derselben Maschine schon
+  Container laufen; beide könnten dann gegenseitig auf Dateien und Prozesse zugreifen):
   Neue Dienstbenutzer bekommen daher eine ID ab 2000, die auch kein laufender
   Prozess nutzt (siehe Abschnitt 2). Läuft bei einem wiederholten Aufruf ein
   Prozess mit der UID oder GID eines bestehenden Dienstbenutzers ausserhalb

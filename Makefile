@@ -3,7 +3,7 @@ LDFLAGS := -X github.com/masteradmin-ch/blackup/internal/version.Version=$(VERSI
 PREFIX  ?= $(HOME)/.local
 UNITDIR ?= $(HOME)/.config/systemd/user
 
-.PHONY: build test lint integration integration-prev check install uninstall gui-deps gui-dist gui-lint gui-test gui-build gui-e2e gui-desktop-e2e gen-ts check-gen doc-links
+.PHONY: build test lint integration integration-prev check install uninstall gui-deps gui-dist gui-lint gui-test gui-build gui-e2e gui-desktop-e2e gen-ts check-gen doc-links site site-deps site-dev record
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/blackup ./cmd/blackup
@@ -28,7 +28,7 @@ lint:
 	$(MAKE) doc-links
 
 doc-links:
-	bash scripts/check-doc-links.sh README.md README.de.md docs/*.md
+	bash scripts/check-doc-links.sh README.md README.de.md docs/*.md $(wildcard docs/guide/*.md)
 
 integration:
 	@if [ -d test/integration ]; then \
@@ -58,6 +58,12 @@ gui-deps: gui/node_modules/.package-lock.json
 # target depends on a fresh frontend build.
 gui-dist: gui-deps
 	cd gui && npm run build
+
+# Short films of the window for the website, into out/record (scripts/record): SCENES="pause …", RECORD_ARGS="--theme light,dark --lang en,de".
+# the films show the version, so it is the one of the release and not that of a commit
+record: LDFLAGS = -X github.com/masteradmin-ch/blackup/internal/version.Version=v$$(sed -n 's/^  "version": "\(.*\)",/\1/p' gui/package.json)
+record: build gui-dist
+	cd scripts/record && npm ci --no-audit --no-fund && npm run record -- $(SCENES) $(RECORD_ARGS)
 
 # TypeScript types for the GUI (Phase 4); check-gen fails when they are stale.
 gen-ts:
@@ -91,6 +97,23 @@ gui-e2e: build gui-deps
 # Desktop end-to-end suite (docs/development.md): APPIMAGE=…, DESK_DISTROS="fedora debian", COUNT=n, K=<pytest -k>.
 gui-desktop-e2e:
 	LDFLAGS='$(LDFLAGS)' bash test/desk/run.sh
+
+# The documentation website (docs/development.md §9): SITE_FILMS=<folder with en/ and de/>, default site/films.
+site/node_modules/.package-lock.json: site/package-lock.json
+	cd site && npm ci
+
+site-deps: site/node_modules/.package-lock.json
+
+site: export ASTRO_TELEMETRY_DISABLED = 1
+site: site-deps
+	cd site && npm test && npm run build
+
+# While writing: follows changes in docs/, and shows what is still missing in place of failing.
+site-dev: export ASTRO_TELEMETRY_DISABLED = 1
+site-dev: export SITE_ALLOW_MISSING_FILMS = 1
+site-dev: export SITE_ALLOW_MISSING_PAGES = 1
+site-dev: site-deps
+	cd site && npm run dev
 
 # check: alles lokal nacheinander (vor jedem Merge), CI prüft lint + test (+ gui-Job).
 check: lint test gui-lint gui-test integration

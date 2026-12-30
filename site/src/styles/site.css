@@ -1,0 +1,236 @@
+/* The look of the window (gui/src/app.css): its font, its colours, its black side and its thin lines. */
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('../../../gui/src/assets/fonts/hanken-grotesk.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* The same values as in gui/src/app.css; test/look.test.mjs compares them. */
+:root[data-theme='light'] {
+  --bg: #f1f1f1;
+  --panel: #fff;
+  --head: #fafafa;
+  --ink: #0a0a0a;
+  --mut: #5a5a5a;
+  --line: #d4d4d4;
+  --acc: #000;
+  --accfg: #fff;
+  --ok: #16754a;
+  --warn: #b0440c;
+}
+
+:root {
+  --bg: #121212;
+  --panel: #1c1c1c;
+  --head: #232323;
+  --ink: #f3f3f3;
+  --mut: #acacac;
+  --line: #3a3a3a;
+  --acc: #fff;
+  --accfg: #000;
+  --ok: #5fd39b;
+  --warn: #ff9a5c;
+  --side: #000;
+  --smut: #a8a8a8;
+  --r: 2px;
+  --r2: 3px;
+}
+
+/* What Starlight calls them. */
+:root,
+:root[data-theme='light'] {
+  --sl-font: 'Hanken Grotesk';
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--ink);
+  --sl-color-gray-3: var(--mut);
+  --sl-color-gray-4: var(--mut);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--head);
+  --sl-color-gray-7: var(--head);
+  --sl-color-black: var(--panel);
+  --sl-color-accent-low: var(--head);
+  --sl-color-accent: var(--acc);
+  --sl-color-accent-high: var(--acc);
+  --sl-color-text: var(--ink);
+  --sl-color-text-accent: var(--acc);
+  --sl-color-text-invert: var(--accfg);
+  --sl-color-bg: var(--bg);
+  --sl-color-bg-nav: var(--bg);
+  --sl-color-bg-sidebar: var(--side);
+  --sl-color-bg-inline-code: var(--panel);
+  --sl-color-bg-accent: var(--acc);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-shade: var(--line);
+  --sl-color-backdrop-overlay: rgb(0 0 0 / 0.45);
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+  --sl-line-height: 1.65;
+  --sl-sidebar-width: 17.5rem;
+  --sl-sidebar-pad-x: 0.75rem;
+  --sl-content-width: 46rem;
+  --sl-text-body: 1.0625rem;
+  --sl-text-code-sm: 0.9em;
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.1875rem;
+  --sl-text-h4: 1.0625rem;
+  --sl-text-h5: 1.0625rem;
+  --logo-height: 7.25rem;
+}
+
+@media (min-width: 50em) {
+  :root,
+  :root[data-theme='light'] {
+    --sl-text-h1: 2.5rem;
+    --sl-text-h2: 1.625rem;
+  }
+}
+
+body { background: var(--bg); }
+:focus-visible { outline: 3px solid var(--acc); outline-offset: 2px; }
+
+/* The black side: the logo on top, below it the chapters. On a phone it is the bar on top. */
+.site-logo { display: block; color: #fff; text-decoration: none; }
+.site-logo .wordmark { display: block; width: 7.5rem; }
+.site-logo .tagline { display: none; color: var(--smut); font-size: 0.8125rem; line-height: 1.5; }
+
+.page > .header { background: var(--side); border-bottom-color: var(--side); color: #fff; }
+.page > .header :focus-visible, .sidebar :focus-visible { outline-color: #fff; }
+button.sl-menu-button.sl-menu-button { border-radius: var(--r); background: #fff; color: #000; }
+
+.sidebar .sidebar-pane { background: var(--side); color: #fff; border: 0; scrollbar-color: #555 transparent; }
+.sidebar .sidebar-content { gap: 0.5rem; padding-bottom: 1.5rem; }
+.sidebar .top-level > li + li { margin-top: 0.25rem; }
+.sidebar summary, .sidebar .top-level > li > a { padding: 0.5rem 0.75rem; }
+.sidebar .large { font-size: 0.9375rem; font-weight: 400; color: var(--smut); }
+.sidebar details[open] > summary .large, .sidebar summary:hover .large, .sidebar a.large { color: #fff; }
+.sidebar .caret { color: var(--smut); }
+.sidebar ul ul { padding-bottom: 0.5rem; }
+.sidebar ul ul li { margin: 0; padding: 0; border: 0; }
+.sidebar ul a { padding: 0.4375rem 0.75rem; border-radius: var(--r); color: #fff; font-size: 0.9375rem; }
+.sidebar ul ul a { padding-inline-start: 1.5rem; }
+.sidebar ul a:hover { background: #1f1f1f; color: #fff; }
+.sidebar ul a[aria-current='page'], .sidebar ul a[aria-current='page'] .large, .sidebar ul a.large[aria-current='page'] { background: #fff; color: #000; font-weight: 600; }
+.sidebar summary, .sidebar a { outline-offset: -3px; }
+.sidebar ul a[aria-current='page']:focus-visible { outline: 3px solid #000; box-shadow: 0 0 0 2px #fff; }
+.sidebar .mobile-preferences { color: #fff; border-top-color: #3a3a3a; }
+.sidebar .mobile-preferences label, .sidebar .mobile-preferences label:hover { color: #fff; }
+.sidebar .mobile-preferences option { background: #000; color: #fff; }
+
+@media (max-width: 49.99em) {
+  .page > .header button[data-open-modal] { color: #fff; }
+  .sidebar .sidebar-pane { scrollbar-gutter: auto; }
+  /* the way to GitHub stays in the bar, theme and language are in the menu */
+  .page > .header .right-group { display: flex; }
+  .page > .header > .header > :nth-child(2) { margin-inline-start: auto; }
+  .page > .header .right-group > :not(.social-icons), .page > .header .social-icons::after, .sidebar .mobile-preferences .social-icons { display: none; }
+  .page > .header .social-icons a { color: #fff; font-size: 1.25rem; }
+}
+
+@media (min-width: 50em) {
+  .page > .header { inset-inline: 17.5rem 0; width: auto; background: var(--bg); border-bottom-color: var(--line); color: var(--ink); }
+  .page > .header :focus-visible { outline-color: var(--acc); }
+  .page > .header > .header { display: flex; }
+  .page > .header .title-wrapper {
+    position: absolute; inset-block-start: 0; inset-inline-start: -17.5rem;
+    width: 17.5rem; height: var(--logo-height); margin: 0; padding: 1.75rem 1.5rem 0; background: var(--side);
+  }
+  .page > .header .site-logo:focus-visible { outline-color: #fff; }
+  .site-logo .wordmark { width: 11.5rem; }
+  .site-logo .tagline { display: block; }
+  .sidebar .sidebar-pane { inset-block-start: var(--logo-height); }
+  .page > .header > .header > :nth-child(2) { flex: 1; }
+  .page > .header button[data-open-modal] { height: 2.5rem; border: 1px solid var(--mut); border-radius: var(--r); background: var(--panel); color: var(--mut); font-size: 0.9375rem; }
+  html:not([data-has-sidebar]) .main-frame { padding-inline-start: 17.5rem; }
+  html:not([data-has-sidebar]) .page::before { content: ''; position: fixed; inset: 0 auto 0 0; width: 17.5rem; background: var(--side); }
+}
+
+
+/* Search */
+site-search dialog { border-radius: var(--r2); background: var(--bg); }
+site-search dialog::backdrop { backdrop-filter: none; }
+site-search button > kbd { border-radius: var(--r); background: var(--head); color: var(--mut); }
+#starlight__search { --pagefind-ui-border-radius: 2px; --sl-search-corners: 2px; }
+#starlight__search mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; }
+#starlight__search .pagefind-ui__search-input:focus { outline: 3px solid var(--acc); outline-offset: -3px; }
+
+/* On this page */
+.right-sidebar { font-size: 0.875rem; }
+.right-sidebar h2 { font-size: 0.875rem; font-weight: 600; }
+.right-sidebar a { border-inline-start: 2px solid transparent; border-radius: 0; color: var(--mut); text-decoration: none; }
+.right-sidebar a:hover { color: var(--ink); }
+.right-sidebar a[aria-current='true'] { border-inline-start-color: var(--acc); color: var(--ink); font-weight: 600; }
+mobile-starlight-toc .toggle { border-radius: var(--r); }
+
+/* Text */
+h1, .sl-markdown-content :is(h1, h2, h3, h4, h5, h6):not(:where(.not-content *)) { font-weight: 700; text-wrap: balance; }
+.content-panel + .content-panel { border-top: 0; padding-top: 0; }
+.sl-markdown-content a:not(:where(.not-content *)), .home a:not(.btn), .film-entry > a { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+.sl-markdown-content a:hover:not(:where(.not-content *)), .home a:not(.btn):hover, .film-entry > a:hover { text-decoration-thickness: 3px; }
+.sl-markdown-content code:not(:where(.not-content *)) { border: 1px solid var(--line); border-radius: var(--r); padding: 0.0625rem 0.3125rem; overflow-wrap: anywhere; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.sl-markdown-content table:not(:where(.not-content *)) { width: fit-content; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r2); font-size: 0.9375rem; line-height: 1.5; }
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) { min-width: 7rem; padding: 0.625rem 1rem; }
+.sl-markdown-content :is(th:first-child, td:first-child):not(:where(.not-content *)) { padding-inline-start: 1rem; }
+.sl-markdown-content :is(th:last-child, td:last-child):not(:where(.not-content *)) { padding-inline-end: 1rem; }
+.sl-markdown-content th:not(:where(.not-content *)) { background: var(--head); }
+.sl-markdown-content tr:last-child td:not(:where(.not-content *)) { border-bottom: 0; }
+/* What is worth a second look has a line on top, as the messages in the window. */
+.sl-markdown-content blockquote:not(:where(.not-content *)) { padding: 0.75rem 1.125rem; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--mut); }
+.sl-markdown-content img:not(:where(.not-content *)) { border: 1px solid var(--line); }
+.pagination-links a { border-radius: var(--r2); background: var(--panel); }
+.pagination-links .link-title { font-size: 1.125rem; font-weight: 600; }
+
+/* Films */
+.film { margin-inline: 0; }
+.sl-markdown-content .film { margin-block: 1.5rem; }
+/* Until a film has run once, a square button lies on its still picture in place of the browser's controls. */
+.film-frame { position: relative; }
+.film-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
+.film-play::before { content: ''; grid-area: 1 / 1; width: 4rem; height: 4rem; background: #000; border: 2px solid #fff; border-radius: var(--r); }
+.film-play::after { content: ''; grid-area: 1 / 1; width: 1.25rem; height: 1.5rem; margin-inline-start: 0.25rem; background: #fff; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.film-play:hover::before { background: #fff; border-color: #000; }
+.film-play:hover::after { background: #000; }
+.film video, .film-missing { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #000; }
+.film-missing { display: grid; place-items: center; aspect-ratio: 16 / 10; border-style: dashed; border-color: var(--mut); background: var(--panel); color: var(--mut); }
+.film figcaption { padding-top: 0.5rem; color: var(--mut); font-size: 0.9375rem; }
+.film-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); gap: 2rem 1.5rem; }
+.film-list .film { margin-block: 0; }
+.film-entry figcaption { color: var(--ink); font-weight: 600; }
+.film-entry > a { font-size: 0.9375rem; }
+
+/* Home */
+.btn { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); font-weight: 600; text-decoration: none; }
+.btn:hover { border-color: var(--ink); }
+.btn.primary { background: var(--acc); border-color: var(--acc); color: var(--accfg); }
+.btn.primary:hover { text-decoration: underline; }
+.home > * + * { margin-top: 1.5rem; }
+.home h2 { margin-top: 3rem; font-size: var(--sl-text-h2); font-weight: 700; line-height: 1.2; }
+.home h2 + * { margin-top: 1rem; }
+.home .status { padding: 2.5rem 1.5rem; background: var(--panel); border: 1px solid var(--line); border-top: 6px solid var(--ok); border-radius: var(--r2); text-align: center; }
+.home .status h1 { font-size: var(--sl-text-h1); line-height: 1.15; }
+.home .status p { max-width: 34rem; margin: 0.75rem auto 0; font-size: 1.125rem; text-wrap: pretty; }
+.home .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.75rem; margin-top: 1.5rem; }
+.home .quiet { color: var(--mut); }
+.home .rows, .home .steps { margin-bottom: 0; padding: 0; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r2); }
+.home .rows > li { display: grid; gap: 0.25rem 2rem; padding: 1.25rem 1.5rem; }
+.home .rows h3 { font-size: 1.0625rem; font-weight: 700; line-height: 1.4; }
+.home .rows a { display: inline-block; margin-top: 0.5rem; }
+.home .rows > li + li, .home .steps li + li { border-top: 1px solid var(--line); }
+/* file names are long on a phone */
+.home .lines { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.home .lines li + li { margin-top: 0.375rem; }
+.home .lines a { margin-top: 0; }
+.home .status .quiet { margin-top: 1.25rem; font-size: 0.9375rem; }
+.home .steps { counter-reset: step; }
+.home .steps a { display: flex; gap: 1rem; padding: 0.875rem 1.5rem; font-weight: 600; text-decoration: none; }
+.home .steps a::before { counter-increment: step; content: counter(step); min-width: 1ch; color: var(--mut); font-weight: 400; }
+.home .steps a:hover { background: var(--head); text-decoration: underline; }
+
+@media (min-width: 50em) {
+  .home .status { padding: 3.5rem 2.5rem; }
+  .home .rows > li { grid-template-columns: 13rem 1fr; }
+}

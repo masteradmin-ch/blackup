@@ -202,7 +202,8 @@ Without a connection it stays silent and keeps the last result. Switch it off wi
 
    It replaces the binaries and the unit and restarts the service; details
    in [hub.md, section 5](hub.md#5-updating-blackup-and-syncthing).
-2. **Clients**, one after another, with `scripts/install.sh` (2.1). Check
+2. **Clients**, one after another, with "Update now" in the window
+   ("Settings", "Updates") or `blackup update` (2.1). Check
    each with `blackup version` and `blackup status` before the next.
 
 Devices with different versions keep syncing while you go round. What a
@@ -211,7 +212,7 @@ version gap looks like:
 | Situation | What you see |
 |---|---|
 | a client is newer than the hub | features the old hub lacks answer "the hub runs an older blackup without this feature; update blackup on the hub" (code `hub_unsupported`), for example changing hub backup settings from a client |
-| the GUI is newer than the daemon on the same device | the GUI says "blackup is older than this window"; `install.sh` updates both together, so this only happens after a partial update |
+| the GUI is newer than the daemon on the same device | the GUI says "blackup is older than this window"; an update replaces both together, so this only happens after a partial update |
 
 ### 2.3 From v0.3 to v0.4
 
@@ -247,8 +248,8 @@ Example (a device whose own pools live under `~/sync`, with Syncthing from
 ```json
 {
   "device_name": "laptop",
-  "syncthing_path": "/home/me/.local/bin/syncthing",
-  "default_pool_dir": "/home/me/sync"
+  "syncthing_path": "/home/you/.local/bin/syncthing",
+  "default_pool_dir": "/home/you/sync"
 }
 ```
 
@@ -294,7 +295,7 @@ seconds.
 
 | Variable | Effect |
 |---|---|
-| `BLACKUP_HOME` | puts configuration, state and socket below one folder (tests, several instances on one machine); see the [file table in the README](../README.md#where-blackup-keeps-its-data) |
+| `BLACKUP_HOME` | puts configuration, state and socket below one folder (tests, several instances on one machine); see the [file table](guide/files-and-folders.md#the-files-of-blackup-itself) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME` | move `~/.config` and `~/.local/state` as usual (ignored when `BLACKUP_HOME` is set) |
 | `XDG_RUNTIME_DIR` | folder of the daemon socket `blackup.sock`; without it `/run/user/<uid>` if usable, else the state folder (see below) |
 | `BLACKUP_LOG_LEVEL=debug` | more detail in the daemon log |
@@ -367,6 +368,8 @@ daemon in either place, [3.3](#33-environment-variables)) but harmless.
 
 ## 5. Troubleshooting
 
+*Step by step: [Start here when something is wrong](guide/something-is-wrong.md)*
+
 ### 5.1 Where the logs are
 
 | How the daemon runs | Log |
@@ -391,6 +394,8 @@ per member, errors).
 
 ### 5.2 The daemon does not start or cannot be reached
 
+*Step by step: [blackup does not start](guide/does-not-start.md)*
+
 | Message | Cause and fix |
 |---|---|
 | `blackup daemon is not running — start it with …` | the daemon is down, or the CLI looks for the socket in another place (different `BLACKUP_HOME`, or the daemon runs as another user; see [3.3](#33-environment-variables)). `systemctl --user status blackup` shows which |
@@ -408,6 +413,8 @@ installed by then: fix the cause and run `systemctl --user restart blackup`.
 
 ### 5.3 Devices do not connect
 
+*Step by step: [Devices do not find each other](guide/devices-do-not-connect.md)*
+
 - **Port taken.** blackup's Syncthing listens on 22000 by default, the same
   port as a Syncthing you may run yourself. Check with
   `ss -tulpn | grep 22000`, and look for listen errors in the log. Move
@@ -424,6 +431,8 @@ installed by then: fix the cause and run `systemctl --user restart blackup`.
   `blackup pool pending <pool> --device <device>` what a member still lacks.
 
 ### 5.4 A join stays "waiting-for-member" or becomes "rejected"
+
+*Step by step: [Joining does not finish](guide/joining-does-not-finish.md)*
 
 A join needs a member that is online, a valid current invite code and an
 open pool. `blackup pool show <pool>` on the joining device explains the
@@ -453,6 +462,8 @@ state.
   leave it, then join.
 
 ### 5.5 A pool shows an error
+
+*Step by step: [A pool shows an error](guide/pool-error.md)*
 
 `blackup status`, `pool list` and `pool show` list pool problems; the daemon
 logs each one once when it appears and once when it goes away.
@@ -532,12 +543,16 @@ Overwritten and deleted files are not conflicts: they are in `.stversions`
 
 ### 5.7 GUI
 
+*Step by step: [Tray icon and window](guide/tray-and-window.md)*
+
 GNOME tray icon, "blackup is older than this window", an AppImage that does not start:
 [gui.md, Troubleshooting](gui.md#troubleshooting). A grey tray icon while the
 daemon runs means the GUI looks for the socket elsewhere
 ([3.3](#33-environment-variables)).
 
 ### 5.8 Earlier versions
+
+*Step by step: [Earlier versions are missing](guide/versions-missing.md)*
 
 How to browse and restore: [backup.md, section 6](backup.md#6-versions-and-restore).
 
@@ -609,7 +624,7 @@ Version:   blackup v0.8.0
 Syncthing: v2.2.0 stopped while paused
 
 NAME      STATUS  STATE   MEMBERS  ONLINE  SYNCED  UP-TO-DATE  PATH
-projects  member  paused  2        0       -       -           /home/me/projects
+Projects  member  paused  2        0       -       -           /home/you/projects
 ```
 
 (Example.) While paused this device hears nobody: `ONLINE` is 0, `SYNCED` and
@@ -656,8 +671,8 @@ a borg backup that is already under way.
   because blackup does not see changes then. `backup status` says "syncing is
   paused"; due backups follow after resuming. Waiting raises no "backup is
   failing" alarm; an alarm raised before stays.
-- **Forgotten pause.** After 24 hours an ordinary alarm is raised, "Syncing on
-  <device> has been paused for over 24 hours". It is sent through the channels
+- **Forgotten pause.** After 24 hours an ordinary alarm is raised,
+  `Syncing on <device> has been paused for over 24 hours`. It is sent through the channels
   set up on this device (Kuma turns to down), shows in `blackup status`, and
   resolves once Syncthing runs again after you resume.
 - **"Not seen" hints** ([backup.md, section 5](backup.md#5-notifications)) stay
@@ -688,8 +703,8 @@ is a problem. The actions of 6.1 are refused with
 still starting, try again shortly`). Look at the [log](#51-where-the-logs-are)
 and fix the cause; nothing else is needed. `blackup pause` ends the attempts.
 
-After 10 minutes without Syncthing an alarm is raised, "Syncing on <device> has
-not started again after a pause". It goes the same ways as the one for a
+After 10 minutes without Syncthing an alarm is raised,
+`Syncing on <device> has not started again after a pause`. It goes the same ways as the one for a
 forgotten pause, names no reason, and resolves when Syncthing runs; pausing
 again does not resolve it.
 

@@ -1,0 +1,7 @@
+# built from ../docs and the films
+/.astro/
+/dist/
+/films/
+/public/films/
+/src/content/docs/
+/src/generated/

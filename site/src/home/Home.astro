@@ -1,0 +1,104 @@
+---
+import { Code, Icon } from '@astrojs/starlight/components';
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import site from '../generated/site.json';
+import { filmHtml } from '../../lib/convert.mjs';
+import { startSlugs, texts } from './texts';
+
+const { lang } = Astro.props as { lang: 'en' | 'de' };
+const t = texts[lang];
+const base = import.meta.env.BASE_URL.replace(/\/*$/, '/');
+const home = base + (lang === 'en' ? '' : `${lang}/`);
+// Pages that are not written yet are left out here too.
+const titles = site.titles[lang] as Record<string, string>;
+const address = (slug: string) => (titles[slug] ? `${home}${slug}/` : undefined);
+const start = startSlugs.filter((slug) => titles[slug]);
+const github = 'https://github.com/masteradmin-ch/blackup';
+const files = [
+	['blackup-gui-linux-amd64.AppImage', t.get.files.window],
+	['blackup-linux-amd64', t.get.files.program],
+	['SHA256SUMS', t.get.files.sums],
+];
+// The defaults would only say "blackup".
+const head = [
+	{ tag: 'title' as const, content: t.title },
+	{ tag: 'meta' as const, attrs: { property: 'og:title', content: t.title } },
+];
+const film = filmHtml({ name: site.home.name, lang, caption: t.film, base, size: site.home.sizes[lang] });
+---
+
+<StarlightPage frontmatter={{ title: 'blackup', description: t.description, hero: {}, head, tableOfContents: false, prev: false, next: false }}>
+	<div class="home not-content">
+		<section class="status">
+			<h1 id="_top">{t.heading}</h1>
+			<p>{t.sentence}</p>
+			<div class="actions">
+				<a class="btn primary" href={address('install') ?? '#download'}>{t.download}</a>
+				<a class="btn" href={github}><Icon name="github" size="1.25rem" />GitHub</a>
+			</div>
+			<p class="quiet">{t.version(site.version)} {address('how-it-works') && <a href={address('how-it-works')}>{t.how}</a>}</p>
+		</section>
+
+		<Fragment set:html={film} />
+
+		<h2>{t.does}</h2>
+		<ul class="rows">
+			{t.things.map(({ name, text, slug }) => (
+				<li>
+					<h3>{name}</h3>
+					<div>
+						<p>{text}</p>
+						{address(slug) && <a href={address(slug)}>{titles[slug]}</a>}
+					</div>
+				</li>
+			))}
+		</ul>
+
+		{start.length > 0 && (
+			<>
+				<h2>{t.start}</h2>
+				{start.length === startSlugs.length && <p class="quiet">{t.startText}</p>}
+				<ol class="steps">
+					{start.map((slug) => <li><a href={address(slug)}>{titles[slug]}</a></li>)}
+				</ol>
+			</>
+		)}
+		<p><a href={`${home}films/`}>{t.films}</a></p>
+
+		<h2 id="download">{t.download}</h2>
+		{site.install && (
+			<>
+				<p>{t.get.command}</p>
+				<Code code={site.install} lang="bash" wrap />
+				<p><a href={address('install')}>{t.get.more}</a></p>
+			</>
+		)}
+		<ul class="rows">
+			<li>
+				<h3>{t.get.names.needs}</h3>
+				<ul class="lines">{t.get.needs.map((need) => <li>{need}</li>)}</ul>
+			</li>
+			<li>
+				<h3>{t.get.names.files}</h3>
+				<div>
+					<ul class="lines">{files.map(([name, what]) => <li><a href={`${github}/releases/latest/download/${name}`}>{name}</a>, {what}</li>)}</ul>
+					<a href={`${github}/releases/latest`}>{t.get.release}</a>
+				</div>
+			</li>
+			<li>
+				<h3>{t.get.names.licence}</h3>
+				<div>
+					<p>{t.get.licence}</p>
+					<a href={`${github}/blob/main/LICENSE`}>{t.get.licenceLink}</a>
+				</div>
+			</li>
+			<li>
+				<h3>{t.get.names.problem}</h3>
+				<div>
+					<p>{t.get.problem}</p>
+					<a href={`${github}/issues`}>{t.get.problemLink}</a>
+				</div>
+			</li>
+		</ul>
+	</div>
+</StarlightPage>

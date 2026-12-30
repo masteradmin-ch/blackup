@@ -23,7 +23,7 @@ machine (see [`hub.md`](hub.md) for all placeholders).
 
 - The **data folder** of every pool for which `blackup backup enable <pool>`
   was run (by default none). An archive is named `<pool-name>-<UTC time>`,
-  e.g. `projekte-2026-10-09T16:02:11Z`; characters other than
+  e.g. `Projects-2026-10-09T16:02:11Z`; characters other than
   `A–Z a–z 0–9 . _ -` in the pool name become `_`.
 - **Not** backed up: Syncthing's own files in the pool root folder
   (`.stfolder`, `.stversions`, `.stignore`; blackup rewrites `.stignore`
@@ -41,6 +41,8 @@ machine (see [`hub.md`](hub.md) for all placeholders).
   passphrase (one per hub).
 
 ## 2. Setting up on the hub
+
+*Step by step: [Turn on backups](guide/turn-on-backups.md)*
 
 Prerequisite: the hub instance is running (`scripts/hub/setup.sh`, see
 [`hub.md`](hub.md) section 2). Then, on your machine in a checkout of the
@@ -70,7 +72,7 @@ Put it into the password manager immediately. On the hub it lives in
 Afterwards, add the pools one by one on the hub:
 
 ```bash
-blackup backup enable projekte     # creates the repository, shows the paper key once
+blackup backup enable Projects     # creates the repository, shows the paper key once
 blackup backup status
 ```
 
@@ -88,6 +90,8 @@ A local target (`blackup backup init --target /abs/folder`) works too, e.g.
 for tests or a USB disk; then without `--ssh-key`.
 
 ## 3. When a backup is made
+
+*Step by step: [When backups run and how long they stay](guide/backup-schedule.md)*
 
 The daemon checks every enabled pool every minute. A backup is made when
 **all** conditions are met:
@@ -129,8 +133,8 @@ Settings (without a pool: global; with a pool: a deviation for that pool;
 
 ```bash
 blackup backup set --keep-daily 14              # global
-blackup backup set projekte --quiet 5m          # this pool only
-blackup backup set projekte --reset             # back to the global values
+blackup backup set Projects --quiet 5m          # this pool only
+blackup backup set Projects --reset             # back to the global values
 ```
 
 **Back up now:** `blackup backup run <pool>` waits and shows the result;
@@ -176,14 +180,16 @@ run ends with `FAILING`, `CONFIG ERROR` or `SUSPICIOUS`, the exit code is 1
 
 ## 4. Status and log
 
+*Step by step: [States and messages](guide/states-and-messages.md)*
+
 ```bash
 blackup backup status [<pool>]
 ```
 
 ```
 POOL      STATE    LAST SUCCESS  NEXT       ARCHIVES  SIZE (dedup)
-projekte  OK       today 14:02   on change  38        1.2 GB
-notizen   FAILING  2 days ago    in 12 min  12        80 MB
+Projects  OK       today 14:02   on change  38        1.2 GB
+Photos    FAILING  2 days ago    in 12 min  12        80 MB
                    since 2026-10-11 03:10: ssh: connect to host … timed out
 ```
 
@@ -202,9 +208,9 @@ notizen   FAILING  2 days ago    in 12 min  12        80 MB
 More tools:
 
 ```bash
-blackup backup log projekte                 # last runs (start, result, archive, files, new, deleted)
-blackup backup log projekte --failed --since 7d
-blackup backup reindex projekte             # rebuild the archive index from the repository
+blackup backup log Projects                 # last runs (start, result, archive, files, new, deleted)
+blackup backup log Projects --failed --since 7d
+blackup backup reindex Projects             # rebuild the archive index from the repository
 journalctl --user -u blackup -f             # service log (every borg run, every delivery)
 ```
 
@@ -226,6 +232,8 @@ traceback). borg's whole output of the failed run is in the service log
 (`borg_output`).
 
 ### 4.1 Changing hub backup settings from a client
+
+*Step by step: [When backups run and how long they stay](guide/backup-schedule.md)*
 
 By default only the hub itself can change its backup settings. The hub
 admin can let the members of a pool change that pool's backup settings from
@@ -283,8 +291,8 @@ next `allow`.
    repeats it (such a request succeeds and changes nothing). A violation
    rejects the whole request; nothing is applied partially.
 4. Every accepted change triggers a notice via the hub's configured
-   channels (title "Backup settings of projekte changed", text "laptop
-   changed the backup settings of projekte: keep_daily 14 → 7") and is
+   channels (title "Backup settings of Projects changed", text "laptop
+   changed the backup settings of Projects: keep_daily 14 → 7") and is
    recorded in the backup log (result `settings`) and the hub log with
    device, old and new values. The notice is a one-off hint: if the hub
    restarts before it is delivered, it is lost, but both logs keep the
@@ -301,7 +309,7 @@ On a client that has a hub set up (`blackup backup remote set`, section 6):
 
 ```bash
 blackup backup status --via-hub                    # the hub's backups of this device's pools, their settings, and whether they can be changed from here
-blackup backup set projekte --via-hub --keep-daily 14
+blackup backup set Projects --via-hub --keep-daily 14
 ```
 
 `--via-hub` needs a pool for `backup set`, and `--reset` is only available
@@ -334,6 +342,8 @@ Errors:
   "The hub cannot be reached"; try again once the hub is back.
 
 ## 5. Notifications
+
+*Step by step: [Get told when something is wrong](guide/alerts.md)*
 
 Normally only the hub reports (channels are set up only there). Each
 channel is independent: its own credentials, its own on/off switch; ntfy
@@ -373,7 +383,7 @@ travel unencrypted over the network; an older `notify.json` with another
 `--token-file <file>`.
 
 ntfy deliberately gets only the **title and time** (e.g. "Backup of
-projekte is failing", "2026-10-10 03:10 UTC"), never file names, paths or
+Projects is failing", "2026-10-10 03:10 UTC"), never file names, paths or
 error texts. Details are in the mail and in `blackup notify status`.
 Alarms arrive with high priority.
 
@@ -435,7 +445,7 @@ What triggers an alarm:
 
 The backup alarms are re-evaluated after every run and additionally every
 minute, also while a long run of another pool is in progress. The disk
-alarm is called "Low disk space on <device>"; which folder is affected is
+alarm is called `Low disk space on <device>`; which folder is affected is
 only in the text (mail, `notify status`), not in the title (ntfy).
 
 The alarm for a failing backup names when the failures began (the first
@@ -479,6 +489,10 @@ log, space on the state folder).
 
 ## 6. Versions and restore
 
+*Step by step: [Where versions come from](guide/where-versions-come-from.md),
+[Find a deleted file](guide/deleted-file.md), [Get an older version of a file](guide/older-version.md),
+[On the command line](guide/versions-command-line.md)*
+
 The window offers this in the tab "Earlier versions" of a pool, see
 [gui.md](gui.md#earlier-versions). There are four sources of earlier states:
 
@@ -516,8 +530,8 @@ backup at or before that time, whose ID it prints for
 `pool restore --version`:
 
 ```
-$ blackup pool browse projects notes --at "2026-12-20 12:00"
-State of 2026-12-20 11:05 (backup:projects-2026-12-20T10:05:00Z)
+$ blackup pool browse Projects notes --at "2026-12-20 12:00"
+State of 2026-12-20 11:05 (backup:Projects-2026-12-20T10:05:00Z)
 NAME        CHANGED           SIZE      NOTE
 archive/    -                 12 files
 budget.ods  2026-12-18 09:30  48.2 kB   Deleted before 2026-12-19 08:00
@@ -599,8 +613,8 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>)
 ### `--beside`: a copy next to the original
 
 ```bash
-blackup pool restore projects notes/budget.ods --version backup:projects-2026-12-18T08:30:00Z --beside
-# → Copied next to the original: /home/me/projects/notes/budget_2026-12-18_09-30.ods
+blackup pool restore Projects notes/budget.ods --version backup:Projects-2026-12-18T08:30:00Z --beside
+# → Copied next to the original: /home/you/projects/notes/budget_2026-12-18_09-30.ods
 ```
 
 - Takes exactly one file or folder, not the whole pool. (A copy of the whole
@@ -623,7 +637,7 @@ blackup pool restore projects notes/budget.ods --version backup:projects-2026-12
 `--dry-run` writes nothing and works with every target:
 
 ```
-$ blackup pool restore projects notes --version backup:projects-2026-12-18T08:30:00Z --in-place --dry-run
+$ blackup pool restore Projects notes --version backup:Projects-2026-12-18T08:30:00Z --in-place --dry-run
 Nothing is written now. A restore would do this:
   3 files come back
   2 files get their old content
@@ -642,29 +656,29 @@ restore may choose differently.
 ### Recipe: find a deleted file
 
 ```bash
-blackup pool browse projects --search budget        # where was it?
-blackup pool versions projects notes/budget.ods     # which versions are there?
-blackup pool restore projects notes/budget.ods --version backup:projects-2026-12-18T08:30:00Z --in-place
+blackup pool browse Projects --search budget        # where was it?
+blackup pool versions Projects notes/budget.ods     # which versions are there?
+blackup pool restore Projects notes/budget.ods --version backup:Projects-2026-12-18T08:30:00Z --in-place
 ```
 
 ### Recipe: get a file from yesterday
 
 ```bash
-blackup pool versions projekte notizen/plan.md
-blackup pool restore projekte notizen/plan.md --at "yesterday 18:00"
-# → ~/blackup-restore/projekte-2026-10-09T18-00-00/notizen/plan.md
-diff ~/blackup-restore/projekte-2026-10-09T18-00-00/notizen/plan.md ~/projects/notizen/plan.md
+blackup pool versions Projects notes/plan.md
+blackup pool restore Projects notes/plan.md --at "yesterday 18:00"
+# → ~/blackup-restore/Projects-2026-10-09T18-00-00/notes/plan.md
+diff ~/blackup-restore/Projects-2026-10-09T18-00-00/notes/plan.md ~/projects/notes/plan.md
 ```
 
 Instead of `--at`, an ID from the list works too, e.g.
-`--version backup:projekte-2026-10-09T16:02:11Z` or
-`--version local:notizen/plan~20261009-160211.md`.
+`--version backup:Projects-2026-10-09T16:02:11Z` or
+`--version local:notes/plan~20261009-160211.md`.
 
 ### Recipe: bring back a deleted folder
 
 ```bash
-blackup pool versions projekte berichte/2025       # points in time of the folder
-blackup pool restore projekte berichte/2025 --version backup:projekte-2026-10-08T22:00:05Z --in-place
+blackup pool versions Projects reports/2025       # points in time of the folder
+blackup pool restore Projects reports/2025 --version backup:Projects-2026-10-08T22:00:05Z --in-place
 ```
 
 If you are unsure, first restore into a new folder without `--in-place` and
@@ -674,7 +688,7 @@ last archive from before two days ago.
 ### Recipe: the whole pool state into a new folder
 
 ```bash
-blackup pool restore projekte . --at "2026-10-08 18:00" --to ~/projekte-stand-0810
+blackup pool restore Projects . --at "2026-10-08 18:00" --to ~/projects-october
 ```
 
 ### `--in-place`: what happens to the current state
@@ -745,6 +759,8 @@ asking the hub. To lock out: `allow-restore.sh … --client laptop --remove`.
 
 ### Browsing and restoring without the hub
 
+*Step by step: [Without the hub](guide/without-the-hub.md)*
+
 A client keeps a copy of its hub's catalogue for each pool. It is fetched when
 you run `pool browse`, and also by a `--dry-run`, or a `--beside` without
 `--yes`, of a version from the hub (at most once a minute; the list of backups
@@ -768,13 +784,15 @@ past states. A line on standard error says why.
 
 ## 7. Emergencies: using borg directly
 
+*Step by step: [Emergency: files without blackup](guide/emergency.md)*
+
 ### On the hub
 
 ```bash
-eval "$(blackup backup env projekte)"
+eval "$(blackup backup env Projects)"
 borg list                                   # archives
-borg list ::projekte-2026-10-09T16:02:11Z notizen/
-mkdir /tmp/r && cd /tmp/r && borg extract ::projekte-2026-10-09T16:02:11Z notizen/plan.md
+borg list ::Projects-2026-10-09T16:02:11Z notes/
+mkdir /tmp/r && cd /tmp/r && borg extract ::Projects-2026-10-09T16:02:11Z notes/plan.md
 mkdir -p /tmp/mnt && borg mount :: /tmp/mnt && ls /tmp/mnt; borg umount /tmp/mnt
 ```
 
@@ -829,13 +847,15 @@ binary** and an **SSH key** that the sub-account accepts.
 
 ## 8. Limits
 
+*Step by step: [Limits](guide/limits.md)*
+
 - **The hub is the only backup source.** If it is off for a long time,
   nothing is backed up; Kuma reports that (no more pushes).
 - **Whoever takes over the hub** can read the backups and delete them with
   the Storage Box key (the passphrase is on the hub; deliberately accepted,
   not append-only).
 - **Shared sub-account:** the hub key can write in the whole sub-account,
-  also in the old restic repository next to it.
+  also where other data lies next to the backup.
 - **Consistency:** the backup is taken while Syncthing may be writing; quiet
   time and completeness help, a consistent state is guaranteed only without
   `partial_sync`. Git repos are backed up as files.
