@@ -248,7 +248,8 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	svcs := services(mgr, bk, nt)
 	var wh *watch.Hub // created below; jobs start with the API
 	vs = versions.NewService(versions.Deps{Pools: mgr, Tree: mgr.PoolTree, File: mgr.PoolFile, Backup: archivesOf(bk), RestoreDir: cfg.RestoreDir,
-		FreeSpace: freeSpace, Paused: pz.Active, Conflicts: func(id string) int { v, _ := conflicts.Value(); return v[id].Copies },
+		WatcherDelay: time.Duration(cfg.FSWatcherDelayS) * time.Second,
+		FreeSpace:    freeSpace, Paused: pz.Active, Conflicts: func(id string) int { v, _ := conflicts.Value(); return v[id].Copies },
 		JobEnded: func() { wh.Trigger() },
 		Self:     self, DeviceName: cfg.DeviceName, RemoteDir: paths.RemoteDir(), KeyFile: paths.RemoteKey, CatalogueDir: paths.CatalogueDir(),
 		Dial: func(target, key string) func(context.Context, model.RemoteRequest, io.Writer) error {

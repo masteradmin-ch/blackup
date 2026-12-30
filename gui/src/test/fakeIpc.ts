@@ -24,6 +24,7 @@ export class FakeIpc implements Ipc {
   info: AppInfo = { version: '0.4.0-test', hidden: false, system_locale: 'en-US' };
   clipboard = '';
   folder: string | null = '/home/u/data';
+  downloads: string | null = '/home/u/Downloads';
   startResult: 'systemd' | 'spawn' = 'spawn';
   startError: IpcError | null = null;
   startCalls = 0;
@@ -86,6 +87,7 @@ export class FakeIpc implements Ipc {
   async appInfo(): Promise<AppInfo> { return structuredClone(this.info); }
   async hasBattery(): Promise<boolean> { return this.battery; }
   async pickFolder(): Promise<string | null> { return this.folder; }
+  async downloadTarget(name: string, dir = this.downloads): Promise<string | null> { return dir && `${dir}/${name}`; }
   async writeClipboard(text: string): Promise<void> { this.clipboard = text; }
   async readClipboard(): Promise<string> { return this.clipboard; }
   async onTray(cb: (e: TrayEvent) => void): Promise<() => void> {
@@ -96,7 +98,7 @@ export class FakeIpc implements Ipc {
 }
 
 const SPIED = [
-  'appInfo', 'getSettings', 'setSettings', 'pickFolder', 'writeClipboard', 'readClipboard', 'setTray', 'notify', 'startDaemon',
+  'appInfo', 'getSettings', 'setSettings', 'pickFolder', 'downloadTarget', 'writeClipboard', 'readClipboard', 'setTray', 'notify', 'startDaemon',
 ] as const;
 
 /**

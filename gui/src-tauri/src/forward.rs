@@ -21,12 +21,12 @@ pub const MAX_RESPONSE: usize = 64 << 20;
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 pub const LONG_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const NOTE_HEADER: &str = "blackup-note";
-/// Requests that may run for minutes (restore, backup run, hub listings).
+/// The code of the error for an answer over the limit, as in lib/ipc.ts.
+const ANSWER_TOO_LARGE: &str = "answer_too_large";
+/// Requests that may run for minutes (backup run, hub listings).
 const LONG_ROUTES: &[(&str, &str)] = &[
-    ("POST", "/v1/restore"),
     ("POST", "/v1/restore/preview"),
     ("POST", "/v1/backup/run"),
-    ("POST", "/v1/versions"),
     // the first list from the hub can take 2 minutes
     ("POST", "/v1/explorer/states"),
     ("GET", "/v1/backup/hub-settings"),
@@ -46,8 +46,15 @@ fn is_long_pool_route(method: &str, route: &str) -> bool {
 
 /// Daemon routes the GUI never uses (spec §7: `backup init` with its
 /// passphrase and paper key stays on the command line; the watch stream
-/// has its own command).
-const DENIED_ROUTES: &[&str] = &["/v1/backup/init", "/v1/watch"];
+/// has its own command). The daemon keeps `/v1/restore` and `/v1/versions`
+/// for the command line and older windows; this one starts jobs
+/// (`/v1/restore/start`) and asks the explorer.
+const DENIED_ROUTES: &[&str] = &[
+    "/v1/backup/init",
+    "/v1/watch",
+    "/v1/restore",
+    "/v1/versions",
+];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ApiOk {
@@ -183,8 +190,8 @@ pub fn check_request(method: &str, path: &str, body_len: usize) -> Result<Method
 }
 
 /// The time limit for a request. Matched on the route as the allow-list
-/// sees it (decoded, without query and trailing `/`), so `/v1/restore/` or
-/// `/v1/%72estore` gets the long limit, too (P4-85b1).
+/// sees it (decoded, without query and trailing `/`), so `/v1/backup/run/` or
+/// `/v1/backup/%72un` gets the long limit, too (P4-85b1).
 pub fn timeout_for(method: &str, path: &str) -> Duration {
     let route = decoded_route(path).unwrap_or_default();
     let route = route.trim_end_matches('/');
@@ -333,7 +340,10 @@ async fn send(
         .await
         .map_err(|e| {
             if e.is::<LengthLimitError>() {
-                internal(format!("cannot read the daemon's answer: {e}"))
+                ApiErr {
+                    code: Some(ANSWER_TOO_LARGE.to_string()),
+                    ..internal(format!("cannot read the daemon's answer: {e}"))
+                }
             } else {
                 // the daemon died or dropped the connection mid-answer
                 unreachable(format!("its answer broke off: {e}"))
@@ -466,6 +476,11 @@ mod tests {
         refused("POST", "/v1/backup/%69nit", 0);
         refused("GET", "/v1/watch", 0);
         refused("GET", "/v1/watch?x=1", 0);
+        // for the command line and older windows
+        refused("POST", "/v1/restore", 0);
+        refused("POST", "/v1/restore/", 0);
+        refused("POST", "/v1/%72estore?x=1", 0);
+        refused("POST", "/v1/versions", 0);
         refused("GET", "/v1/pools/a b", 0);
         refused("GET", "/v1/pools/a\nb", 0);
         refused("GET", "/v1/pools#x", 0);
@@ -476,27 +491,26 @@ mod tests {
 
     #[test]
     fn long_routes_get_the_long_timeout() {
-        assert_eq!(timeout_for("POST", "/v1/restore"), LONG_TIMEOUT);
+        assert_eq!(timeout_for("POST", "/v1/restore/preview"), LONG_TIMEOUT);
         assert_eq!(timeout_for("POST", "/v1/backup/run"), LONG_TIMEOUT);
-        assert_eq!(timeout_for("POST", "/v1/versions"), LONG_TIMEOUT);
         assert_eq!(timeout_for("GET", "/v1/backup/hub-settings"), LONG_TIMEOUT);
         assert_eq!(timeout_for("POST", "/v1/backup/hub-settings"), LONG_TIMEOUT);
         // a test mail may take the daemon's whole 2-minute mail timeout
         assert_eq!(timeout_for("POST", "/v1/notify/test"), LONG_TIMEOUT);
-        assert_eq!(timeout_for("GET", "/v1/restore"), TIMEOUT);
+        assert_eq!(timeout_for("GET", "/v1/backup/run"), TIMEOUT);
         assert_eq!(timeout_for("GET", "/v1/pools"), TIMEOUT);
     }
 
     /// Review P4-85b1: the daemon routes the decoded path, so a trailing
-    /// slash, an escape or a query must not cut a restore to 30 s.
+    /// slash, an escape or a query must not cut a backup run to 30 s.
     #[test]
     fn the_timeout_is_matched_on_the_normalised_route() {
-        assert_eq!(timeout_for("POST", "/v1/restore/"), LONG_TIMEOUT);
-        assert_eq!(timeout_for("POST", "/v1/%72estore"), LONG_TIMEOUT);
+        assert_eq!(timeout_for("POST", "/v1/backup/run/"), LONG_TIMEOUT);
+        assert_eq!(timeout_for("POST", "/v1/backup/%72un"), LONG_TIMEOUT);
         assert_eq!(timeout_for("POST", "/v1/backup/%72un/?x=1"), LONG_TIMEOUT);
-        assert_eq!(timeout_for("POST", "/v1/restore?dry=1"), LONG_TIMEOUT);
-        assert_eq!(timeout_for("GET", "/v1/%72estore/"), TIMEOUT);
-        assert_eq!(timeout_for("POST", "/v1/restorex"), TIMEOUT);
+        assert_eq!(timeout_for("POST", "/v1/backup/run?dry=1"), LONG_TIMEOUT);
+        assert_eq!(timeout_for("GET", "/v1/backup/%72un/"), TIMEOUT);
+        assert_eq!(timeout_for("POST", "/v1/backup/runx"), TIMEOUT);
         assert_eq!(timeout_for("POST", "/v1/%zz"), TIMEOUT);
     }
 
@@ -753,6 +767,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e.kind, "internal");
+        assert_eq!(e.code.as_deref(), Some(ANSWER_TOO_LARGE));
         assert!(e.message.contains("answer"), "{}", e.message);
     }
 }

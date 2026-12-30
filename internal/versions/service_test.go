@@ -347,9 +347,16 @@ func TestRestoreTargetInsideThePoolIsRefused(t *testing.T) {
 	ctx := context.Background()
 	for _, to := range []string{filepath.Join(e.pool, "restored"), filepath.Join(e.pool, "restored") + "/", e.pool, e.pool + "/",
 		filepath.Join(link, "restored"), link + "/sub/../r2/", filepath.Join(e.pool, "sub")} {
-		_, err := e.s.Restore(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"."}, Version: "current", To: to})
+		sum, err := e.s.Restore(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"."}, Version: "current", To: to})
 		if model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "outside the pool") {
 			t.Errorf("%s: %v", to, err)
+		}
+		if sum.Skipped == nil || sum.SkippedEntries == nil { // null in the answer
+			t.Errorf("%s: no list", to)
+		}
+		req := model.RestoreRequest{Pool: "projects", Paths: []string{"."}, Version: "current", To: to}
+		if _, preErr := e.s.RestorePreview(ctx, req); model.CodeOf(err) != model.CodeInsidePool || model.CodeOf(preErr) != model.CodeInsidePool {
+			t.Errorf("%s: code %q, in the preview %q", to, model.CodeOf(err), model.CodeOf(preErr))
 		}
 	}
 	if _, err := os.Lstat(filepath.Join(e.pool, "restored")); !errors.Is(err, os.ErrNotExist) {
@@ -357,14 +364,14 @@ func TestRestoreTargetInsideThePoolIsRefused(t *testing.T) {
 	}
 	// The default restore folder inside the pool (pool = home) is refused too.
 	s := NewService(Deps{Pools: pools{e.pool}, Backup: archives{e.fake}, RestoreDir: filepath.Join(link, "blackup-restore")})
-	if _, err := s.Restore(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: "backup:a2"}); model.KindOf(err) != model.KindUsage {
+	if _, err := s.Restore(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: "backup:a2"}); model.KindOf(err) != model.KindUsage || model.CodeOf(err) != model.CodeInsidePool {
 		t.Fatal(err)
 	}
 	// A dangling symlink as target gets a clear error.
 	dangling := filepath.Join(t.TempDir(), "dangling")
 	os.Symlink(filepath.Join(t.TempDir(), "gone"), dangling)
 	for _, to := range []string{dangling, filepath.Join(dangling, "sub")} {
-		if _, err := e.s.Restore(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: "current", To: to}); model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "symlink to a missing folder") {
+		if _, err := e.s.Restore(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: "current", To: to}); model.KindOf(err) != model.KindUsage || model.CodeOf(err) != "" || !strings.Contains(err.Error(), "symlink to a missing folder") {
 			t.Errorf("%s: %v", to, err)
 		}
 	}
@@ -433,6 +440,14 @@ func TestRestoreCurrentSkipsUnreadableEntries(t *testing.T) {
 	sum, err := e.s.Restore(context.Background(), model.RestoreRequest{Pool: "projects", Paths: []string{"sub"}, Version: "current", To: to})
 	if err != nil || sum.Files != 2 || len(sum.Skipped) != 1 || !strings.HasPrefix(sum.Skipped[0], "sub/locked: ") {
 		t.Fatalf("%+v %v", sum, err)
+	}
+	if es := sum.SkippedEntries; len(es) != 1 || es[0].Path != "sub/locked" || es[0].Code != model.SkipNoPermission || es[0].Text == "" {
+		t.Errorf("%+v", es)
+	}
+	os.Chmod(filepath.Join(e.pool, "a.txt"), 0) // a file, not a folder
+	sum, err = e.s.Restore(context.Background(), model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: "current", To: to + "2"})
+	if es := sum.SkippedEntries; err != nil || len(es) != 1 || es[0].Path != "a.txt" || es[0].Code != model.SkipNoPermission {
+		t.Errorf("%+v %v", es, err)
 	}
 }
 

@@ -9,6 +9,13 @@ afterEach(() => setLanguage('en', 'en-US'));
 
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
+it('tells screen readers in which language the page is', () => {
+  setLanguage('de', '');
+  expect(document.documentElement.lang).toBe('de');
+  setLanguage('en', '');
+  expect(document.documentElement.lang).toBe('en');
+});
+
 describe('language files', () => {
   it('de has exactly the keys of en', () => {
     expect(Object.keys(de).sort()).toEqual(Object.keys(en).sort());
@@ -26,11 +33,11 @@ describe('language files', () => {
       if (k.endsWith('.one')) expect(Object.keys(en), k).toContain(k.replace(/\.one$/, '.other'));
     }
   });
-  // G10: an in-place restore keeps the replaced state as a local version (.stversions), not as a copy next to it
-  it('the in-place restore text names where the replaced state goes', () => {
-    for (const [lang, d] of [['en', en], ['de', de]] as const) {
-      expect(d['versions.inPlaceText'], lang).toContain(`"${d['versions.source.local']}"`);
-      expect(d['versions.inPlaceText'], lang).toContain('.stversions');
+  // G10: a reset keeps the replaced state as an earlier version on this device, not as a copy next to it
+  it('the reset texts name where the replaced state goes', () => {
+    for (const k of ['explorer.restore.keep', 'explorer.restore.keepOpen'] as const) {
+      expect(en[k]).toContain(`${en['explorer.source.local']} as an earlier version`);
+      expect(de[k]).toContain(`${de['explorer.source.local']} als frühere Version`);
     }
   });
   it('the conflict texts speak of files and versions, not of copies', () => {

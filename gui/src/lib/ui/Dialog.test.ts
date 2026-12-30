@@ -31,6 +31,28 @@ describe('focus of a dialog', () => {
   /** false: the browser would not move the focus itself any more. */
   const tab = (from: Element, shiftKey = false) => fireEvent.keyDown(from, { key: 'Tab', shiftKey });
 
+  it('careful: "Cancel" has it at first; while busy both are off but keep it, and neither answers', async () => {
+    const onconfirm = vi.fn();
+    oncancel.mockClear();
+    const { rerender, cancel, ok } = await show({ careful: true, onconfirm });
+    expect(cancel).toHaveFocus();
+    ok.focus();
+    await rerender(props(true, { careful: true, busy: true, onconfirm }));
+    expect(ok).toHaveFocus();
+    for (const b of [cancel, ok]) {
+      expect(b).toHaveAttribute('aria-disabled', 'true');
+      await fireEvent.click(b);
+    }
+    expect([onconfirm.mock.calls.length, oncancel.mock.calls.length]).toEqual([0, 0]);
+  });
+
+  it('takes Shift+Tab as WebKitGTK names it', async () => {
+    const { cancel, ok } = await show();
+    cancel.focus();
+    expect(await fireEvent.keyDown(cancel, { key: 'Unidentified', code: 'Tab', shiftKey: true })).toBe(false);
+    expect(ok).toHaveFocus();
+  });
+
   it('wraps Tab and Shift+Tab', async () => {
     const { cancel, ok } = await show();
     ok.focus();

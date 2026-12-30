@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { APP, createCluster, readRun, startDaemon, stopDaemon, waitUp, writeRun } from './cluster';
+import { writeDownloads, writePrograms, xdgConfig } from './hub';
 
 let driver: ChildProcess | undefined;
 
@@ -25,6 +26,8 @@ export const config: WebdriverIO.Config = {
     // Recorded before anything starts, so onComplete cleans up even if this fails.
     writeRun(nodes);
     try {
+      writePrograms(nodes[0], nodes[1]);
+      writeDownloads(nodes[0]);
       for (const n of nodes) startDaemon(n);
       for (const n of nodes) await waitUp(n);
     } catch (e) {
@@ -42,7 +45,7 @@ export const config: WebdriverIO.Config = {
     const [a] = readRun();
     driver = spawn(join(homedir(), '.cargo/bin/tauri-driver'), [], {
       stdio: [null, process.stdout, process.stderr],
-      env: { ...process.env, BLACKUP_HOME: a.home },
+      env: { ...process.env, BLACKUP_HOME: a.home, XDG_CONFIG_HOME: xdgConfig(a) }, // so that Downloads is not that of the person
     });
   },
 

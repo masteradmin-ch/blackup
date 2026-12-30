@@ -41,9 +41,9 @@
       {:else if route.current.name === 'add'}
         <AddPool way={route.current.way} />
       {:else if route.current.name === 'pool'}
-        {@const { ref, tab, part } = route.current}
+        {@const { ref, tab, part, path } = route.current}
         <!-- one page for all tabs: the focus stays on them -->
-        {#key ref}<PoolDetail {ref} {tab} {part} />{/key}
+        {#key ref}<PoolDetail {ref} {tab} {part} {path} />{/key}
       {:else if route.current.name === 'invite'}
         {#key route.current.ref}<Invite ref={route.current.ref} />{/key}
       {:else if route.current.name === 'hub'}

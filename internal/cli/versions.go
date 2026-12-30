@@ -296,7 +296,7 @@ func (a *App) poolRestoreCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "restore <pool> <path>... (--at <time> | --version <id>) [--to <dir> | --in-place | --beside] [--dry-run]",
 		Short: "Bring files or folders back to an earlier state", Args: minArgs(2),
 		Long: `Without --to, --in-place or --beside the files go into a new folder below the
-restore folder, outside the pool.
+restore folder, outside of all pools.
 
 --at goes by the changed time of each file, across everything that is known of
 it: the version that was in place then. For a folder it is the newest backup
@@ -378,12 +378,12 @@ version's time in its name. The copy goes to every device of the pool, so from
 			if err != nil {
 				return err
 			}
-			sum.Skipped = nonNil(sum.Skipped)
+			sum.Skipped, sum.SkippedEntries = nonNil(sum.Skipped), nonNil(sum.SkippedEntries)
 			return a.out(sum, func(w io.Writer) { printRestored(w, sum, beside) })
 		}}
 	cmd.Flags().StringVar(&at, "at", "", "the state at that time, by each file's changed time (2h, 3d, \"yesterday 18:00\", 2026-10-08 18:00)")
 	cmd.Flags().StringVar(&version, "version", "", "a version id from blackup pool versions")
-	cmd.Flags().StringVar(&to, "to", "", "restore into this (new or empty) folder")
+	cmd.Flags().StringVar(&to, "to", "", "restore into this (new or empty) folder outside of all pools")
 	cmd.Flags().BoolVar(&inPlace, "in-place", false, "write back into the pool (replaced files are kept in .stversions)")
 	cmd.Flags().BoolVar(&beside, "beside", false, "put a copy next to the original, on every device of the pool")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "write nothing, tell what would happen")
@@ -402,6 +402,9 @@ func printRestored(w io.Writer, sum model.RestoreSummary, beside bool) {
 	default:
 		fmt.Fprintf(w, "Restored %d files, %d folders, %d links (%s) from %s to %s\n", sum.Files, sum.Dirs, sum.Links,
 			humanBytes(sum.Bytes), escapeControl(sum.Source), escapeControl(sum.Target))
+	}
+	if sum.PoolFolderMissing {
+		fmt.Fprintln(w, "note: the pool folder is not there; versions on this device were not considered")
 	}
 	if sum.Replaced > 0 {
 		fmt.Fprintf(w, "%d replaced files were kept in .stversions\n", sum.Replaced)

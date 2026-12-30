@@ -30,6 +30,12 @@ describe('ErrorText', () => {
     expect(resume()).toBeNull();
   });
 
+  it('shows what cannot be seen in the message, apart from the words around it', () => {
+    render(ErrorText, { props: { error: new ApiError('conflict', 'open a\u202Egpj.exe: denied') } });
+    expect(text()).toBe('Not possible right now open a<U+202E>gpj.exe: denied');
+    expect(screen.getByRole('alert').querySelector('bdi')).toHaveTextContent('open a<U+202E>gpj.exe: denied');
+  });
+
   it('refused while paused: says so and offers "Resume", then to try again', async () => {
     render(ErrorText, { props: { error: refused() } });
     expect(text()).toBe('Syncing is paused. This does not work while paused. Resume first, then try again. Resume');

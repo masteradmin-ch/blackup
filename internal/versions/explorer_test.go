@@ -34,6 +34,7 @@ type exEnv struct {
 	treeOf   []borg.Item
 	ignored  bool     // Tree.MayHaveIgnored
 	ignores  []string // Tree.Ignores
+	scanning bool     // not Tree.Idle
 	treeErr  error
 	fileErr  error // of every question about a single file
 	loads    int   // of the tree
@@ -58,7 +59,7 @@ func newExEnv(t testing.TB) *exEnv {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			e.loads++
-			return Tree{Entries: treeEntries(e.treeOf), MayHaveIgnored: e.ignored, Ignores: e.ignores}, e.treeErr
+			return Tree{Entries: treeEntries(e.treeOf), MayHaveIgnored: e.ignored, Ignores: e.ignores, Idle: !e.scanning}, e.treeErr
 		},
 		File: func(_ context.Context, _, p string) (syncthing.FileInfo, bool, error) {
 			e.mu.Lock()
@@ -519,6 +520,36 @@ func TestBrowseJustDeleted(t *testing.T) {
 	}
 }
 
+// A copy that was just made beside the original is listed at once, though
+// Syncthing has not looked at the folder yet. Anything else that it does not
+// know could be ignored and stays out.
+func TestBrowseJustCopied(t *testing.T) {
+	e := newExEnv(t)
+	a, d := ct.File("a", 1, 0), ct.Folder("dir", 0)
+	e.synced(t, a, d, ct.File("dir/x", 2, 0))
+	e.browse(t, model.BrowseRequest{}) // the tree is cached now
+	e.put(t, ct.File("a_1", 4, 0), ct.Folder("dir_1", 0), ct.Folder("dir_1/sub", 0), ct.File("dir_1/sub/x", 8, 0),
+		ct.File("other", 16, 0))
+	for _, c := range []string{"a_1", "dir_1"} {
+		e.s.copied.add(pid, c, e.now)
+	}
+	v := e.browse(t, model.BrowseRequest{Deleted: true})
+	wantRows(t, v, "dir dir here 1", "dir dir_1 here 1", "file a here 1", "file a_1 here 4")
+	if v.Files != 4 || v.Bytes != 1+2+4+8 {
+		t.Fatalf("%+v", v)
+	}
+	wantRows(t, e.browse(t, model.BrowseRequest{Dir: "dir_1"}), "dir dir_1/sub here 1")
+	wantRows(t, e.browse(t, model.BrowseRequest{Dir: "dir_1/sub"}), "file dir_1/sub/x here 8")
+	wantRows(t, e.browse(t, model.BrowseRequest{Search: "_1"}), "dir dir_1 here 1", "dir dir_1/sub here 1", "file a_1 here 4", "file dir_1/sub/x here 8")
+
+	e.files["a_1"] = syncthing.FileInfo{Ignored: true} // the ignore list has such names
+	if err := os.RemoveAll(filepath.Join(e.dir, "dir_1")); err != nil {
+		t.Fatal(err)
+	}
+	e.later()
+	wantRows(t, e.browse(t, model.BrowseRequest{Deleted: true}), "dir dir here 1", "file a here 1")
+}
+
 // Deleted rows are left out before the pages are cut.
 func TestBrowseJustDeletedPages(t *testing.T) {
 	e := newExEnv(t)
@@ -942,6 +973,43 @@ func TestHistoryOfAFile(t *testing.T) {
 	wantLines(t, e.history(t, "a.txt", 0), want...)
 }
 
+// The history of a file comes in pages like that of a folder. What says that
+// there is a file now can be on a later page, so it is told beside the entries.
+func TestHistoryPages(t *testing.T) {
+	e := newExEnv(t)
+	l := &ct.Lists{}
+	for i := range 45 {
+		l.Add(ct.File("a", int64(i), 100+i))
+	}
+	e.hubSays(l)
+	e.put(t, ct.File("a", 1000, 0)) // older than all versions
+	var ids []string
+	for _, p := range []struct {
+		offset, n int
+		more      bool
+	}{{0, 20, true}, {20, 20, true}, {40, 6, false}, {46, 0, false}} {
+		v := e.history(t, "a", p.offset)
+		if len(v.Entries) != p.n || v.More != p.more || !v.There {
+			t.Fatalf("from %d: %d, more %v, there %v", p.offset, len(v.Entries), v.More, v.There)
+		}
+		for _, x := range v.Entries {
+			ids = append(ids, x.ID)
+		}
+	}
+	if slices.Sort(ids); len(slices.Compact(ids)) != 46 || e.history(t, "a", 45).Entries[0].ID != "current" {
+		t.Fatal(ids)
+	}
+	os.Remove(filepath.Join(e.dir, "a"))
+	if v := e.history(t, "a", 0); v.There || len(v.Entries) != 20 {
+		t.Fatalf("%+v", v)
+	}
+	for path, there := range map[string]bool{"": true, "never": false} {
+		if v := e.history(t, path, 0); v.There != there {
+			t.Errorf("%q: %v", path, v.There)
+		}
+	}
+}
+
 func TestHistoryOfALink(t *testing.T) {
 	e := newExEnv(t)
 	l := &ct.Lists{}
@@ -956,6 +1024,33 @@ func TestHistoryOfALink(t *testing.T) {
 	v := e.history(t, "l", 0)
 	if v.Kind != model.KindLink || len(v.Entries) != 2 || v.Entries[0].ID != "current" {
 		t.Fatalf("%q", lines(v))
+	}
+}
+
+// Each version says what it was, whatever is at the path now.
+func TestHistoryKinds(t *testing.T) {
+	e := newExEnv(t)
+	l := &ct.Lists{}
+	l.Add(ct.File("p", 1, 10), ct.Folder("d", 0))
+	l.Add(ct.Link("p", "a"), ct.Folder("d", 0))
+	e.hubSays(l)
+	kinds := func(path string) string {
+		v := e.history(t, path, 0)
+		got := v.Kind + ":"
+		for _, h := range v.Entries {
+			got += " " + h.ID + " " + h.Kind
+		}
+		return got
+	}
+	for path, want := range map[string]string{"p": "link: backup:docs-001 file backup:docs-002 link", "d": "dir: backup:docs-001 dir"} {
+		if got := kinds(path); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	write(t, e.dir, ".stversions/p~20261230-100000", "x", ct.T0.Add(-time.Hour))
+	e.put(t, ct.Link("p", "b"))
+	if got, want := kinds("p"), "link: current link backup:docs-001 file backup:docs-002 link local:p~20261230-100000 file"; got != want {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 

@@ -100,4 +100,29 @@ describe('api', () => {
     expect(await api.notifyHistory()).toEqual({ alarms: [], hubError: 'ssh: timeout' });
     expect(api.notes.list).toEqual(['something else']);
   });
+
+  it('explorer: paths, bodies, and lists that are never null', async () => {
+    fake.on('POST', '/v1/explorer/states', { pool: 'docs', pool_id: 'p1', states: null, list: { origin: 'none', reachable: false, incomplete: false } });
+    fake.on('POST', '/v1/explorer/browse', { dir: '', at: '', entries: null, total: 0, more: false, bytes: 0, files: 0 });
+    fake.on('POST', '/v1/explorer/history', { path: 'a', kind: 'missing', entries: null, more: false });
+    expect((await api.explorerStates({ pool: 'p1', refresh: true })).states).toEqual([]);
+    expect((await api.explorerBrowse({ pool: 'p1', dir: '', search: 'x' })).entries).toEqual([]);
+    expect((await api.explorerHistory({ pool: 'p1', path: 'a' })).entries).toEqual([]);
+    expect(fake.calls.map((c) => c.body)).toEqual([{ pool: 'p1', refresh: true }, { pool: 'p1', dir: '', search: 'x' }, { pool: 'p1', path: 'a' }]);
+  });
+
+  it('restore as a job: preview, start, look, cancel', async () => {
+    const job = { id: 'j1', pool: 'docs', state: 'done', request: { pool: 'docs', paths: null }, files: 1, summary: { target: '/x', skipped: null } };
+    fake.on('POST', '/v1/restore/preview', { back: 1, dirs: 2, fits: false, reasons: null });
+    fake.on('POST', '/v1/restore/start', job);
+    fake.on('GET', '/v1/restore/job', job);
+    fake.on('POST', '/v1/restore/cancel', { ...job, summary: undefined });
+    const req = { pool: 'p1', paths: ['a'], version: 'backup:x', in_place: true };
+    expect(await api.restorePreview(req)).toEqual({ back: 1, dirs: 2, fits: false, reasons: [] });
+    expect((await api.restoreStart(req)).summary!.skipped).toEqual([]);
+    expect((await api.restoreJob('M\u00fcller & x')).request.paths).toEqual([]);
+    expect((await api.restoreCancel('p1')).summary).toBeUndefined();
+    expect(fake.calls.map((c) => c.path)).toEqual(['/v1/restore/preview', '/v1/restore/start', '/v1/restore/job?pool=M%C3%BCller+%26+x', '/v1/restore/cancel']);
+    expect(fake.calls.map((c) => c.body)).toEqual([req, req, undefined, { pool: 'p1' }]);
+  });
 });

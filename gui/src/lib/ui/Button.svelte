@@ -6,6 +6,7 @@
     type = 'button',
     disabled = false,
     busy = false,
+    keepsFocus = false,
     onclick,
     testid,
     label,
@@ -18,6 +19,8 @@
     type?: 'button' | 'submit';
     disabled?: boolean;
     busy?: boolean;
+    /** Off without the attribute disabled: with that the browser would take the focus from the button that was just pressed. */
+    keepsFocus?: boolean;
     onclick?: (e: MouseEvent) => void;
     testid?: string;
     /** Accessible name, if the text alone is not enough; it must contain the text. */
@@ -29,8 +32,14 @@
     controls?: string;
     children: Snippet;
   } = $props();
+
+  const off = $derived(disabled || busy);
+  function click(e: MouseEvent) {
+    if (!off) onclick?.(e);
+    else e.preventDefault(); // a submit button
+  }
 </script>
 
-<button class="btn {variant}" {type} disabled={disabled || busy} aria-busy={busy} aria-label={label} aria-describedby={describedby} aria-expanded={expanded} aria-controls={controls} data-testid={testid} {onclick}>
+<button class="btn {variant}" {type} disabled={off && !keepsFocus} aria-disabled={keepsFocus ? off : undefined} aria-busy={busy} aria-label={label} aria-describedby={describedby} aria-expanded={expanded} aria-controls={controls} data-testid={testid} onclick={click}>
   {@render children()}
 </button>

@@ -47,10 +47,6 @@ def _gi():
     return _G
 
 
-def joined(texts):
-    return match.norm(" ".join(texts))
-
-
 def png_bytes(width, height, rowstride, n_channels, pixels):
     """PNG (8 bit RGB or RGBA) of GdkPixbuf pixel data. Pixbuf.savev fails
     in the Fedora container (glycin loader in bwrap), so encode by hand."""
@@ -197,7 +193,19 @@ def walk(root=None, only_showing=True):
 
 
 def subtree_text(x):
-    return joined([text_of(y) or y.get_name() or "" for y in walk(x, only_showing=False)])
+    """All that x says, in the order it is read: the text of a child stands in
+    the place that the text of its parent keeps for it."""
+    def read(y):
+        try:
+            text = text_of(y) or y.get_name() or ""
+            children = [read(y.get_child_at_index(i)) for i in range(y.get_child_count())]
+        except Exception:  # noqa: BLE001 - it has gone meanwhile
+            return ""
+        places = min(text.count(match.OBJ), len(children))
+        for c in children[:places]:
+            text = text.replace(match.OBJ, f" {c.replace(match.OBJ, ' ')} ", 1)
+        return " ".join([text.replace(match.OBJ, " "), *children[places:]])
+    return match.norm(read(x))
 
 
 def elements(role_re, name_re=None, root=None, contains=False):
@@ -229,6 +237,32 @@ def containers(role_re):
         except Exception:  # noqa: BLE001
             continue
     return hits
+
+
+def _wait_on(fn, timeout, what, pattern, candidates):
+    """As _wait, for fn that gives (element, more): until the element is on.
+    A click on one that is off (disabled or aria-disabled) does nothing."""
+    off = None                      # the name of what was found, but off
+
+    def on():
+        nonlocal off
+        found = fn()                # looked up afresh: the page may have drawn it anew
+        if not found:
+            off = None
+            return None
+        try:
+            if _state(found[0], "SENSITIVE"):
+                return found
+            off = label(found[0])
+        except Exception:  # noqa: BLE001 - it is being drawn anew: not on yet
+            pass
+        return None
+    try:
+        return poll.until(on, timeout, what)
+    except poll.Timeout:
+        if off is not None:
+            raise Disabled(off) from None
+        raise match.NotFound(pattern, match.closest(candidates(), pattern)) from None
 
 
 def _activate(x):
@@ -266,11 +300,11 @@ def first_match(texts, pattern):
 def cmd_click(a):
     role, name = a.rest
 
-    def enough():
+    def find():
         hits = elements(role, name)
-        return hits if len(hits) > a.nth else None
-    hits = _wait(enough, a.timeout, f"{role} {name!r} #{a.nth}", name, lambda: _labels(role))
-    return _activate(hits[a.nth])
+        return (hits[a.nth], None) if len(hits) > a.nth else None
+    x, _ = _wait_on(find, a.timeout, f"{role} {name!r} #{a.nth}", name, lambda: _labels(role))
+    return _activate(x)
 
 
 def cmd_click_in(a):
@@ -282,9 +316,9 @@ def cmd_click_in(a):
         if i is None:
             return None
         inner = elements(role, name, root=rows[i])  # only the first container, never a later one
-        return (subtree_text(rows[i]), inner[0]) if inner else None
-    text, x = _wait(find, a.timeout, f"{role} {name!r} in {crole} containing {ctext!r}",
-                    name, lambda: _labels(role))
+        return (inner[0], subtree_text(rows[i])) if inner else None
+    x, text = _wait_on(find, a.timeout, f"{role} {name!r} in {crole} containing {ctext!r}",
+                       name, lambda: _labels(role))
     _activate(x)  # the click may remove the row: its text was read before
     return text
 
@@ -364,6 +398,12 @@ def cmd_texts(a):
 
 def cmd_items(a):
     return [subtree_text(x) for x in containers(a.rest[0])]
+
+
+def cmd_names(a):
+    """The names of all elements of a role, scrolled-out ones too."""
+    role, name = a.rest
+    return [n for n in map(label, containers(role)) if match.matches(n, name, a.contains)]
 
 
 def cmd_find(a):
@@ -468,7 +508,8 @@ def cmd_tree(a):
 
 COMMANDS = {
     "tray": cmd_tray, "tray-click": cmd_tray_click, "click": cmd_click, "click-in": cmd_click_in,
-    "fill": cmd_fill, "select": cmd_select, "texts": cmd_texts, "items": cmd_items, "find": cmd_find,
+    "fill": cmd_fill, "select": cmd_select, "texts": cmd_texts, "items": cmd_items, "names": cmd_names,
+    "find": cmd_find,
     "windows": cmd_windows, "file-dialog": cmd_file_dialog, "close-window": cmd_close_window,
     "screenshot": cmd_screenshot, "tree": cmd_tree,
 }
@@ -476,7 +517,7 @@ COMMANDS = {
 
 # (min, max) number of positional arguments after the command name
 ARITY = {"tray": (0, 0), "tray-click": (1, 1), "click": (2, 2), "click-in": (4, 4), "fill": (2, 2),
-         "select": (2, 2), "texts": (0, 1), "items": (1, 1), "find": (2, 2), "windows": (0, 0),
+         "select": (2, 2), "texts": (0, 1), "items": (1, 1), "names": (2, 2), "find": (2, 2), "windows": (0, 0),
          "file-dialog": (1, 1), "close-window": (1, 1), "screenshot": (1, 1), "tree": (0, 0)}
 
 

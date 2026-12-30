@@ -190,9 +190,9 @@ DESK_DISTROS=debian K=test_stage1 COUNT=3 make gui-desktop-e2e
 Das Ziel baut ein statisches `blackup` und die zwei Images (nach dem ersten
 Lauf aus dem Cache), legt `.venv-desk/` an (von Git ignoriert) und führt pytest
 auf dem Host aus, ein Compose-Projekt pro Testmodul und Distributionslauf. Die
-Zielwerte sind etwa 20 Minuten für den Fedora-Lauf und 7 Minuten für den
+Zielwerte sind etwa 20 Minuten für den Fedora-Lauf und 8 Minuten für den
 Debian-Lauf, zusammen also etwa 25 bis 30 Minuten für den Pflichtlauf; der
-zuletzt gemessene Lauf dauerte etwa 5 Minuten für Fedora und 2
+zuletzt gemessene Lauf dauerte etwa 13 Minuten für Fedora und 8
 für Debian (Images im Cache). Jeder Test hat ein Limit von 600 Sekunden.
 
 **Szenarien.** Die Geräte sind `gui` (das getestete AppImage), `peer` (ein
@@ -219,7 +219,13 @@ beiden.
 | `test_hub_network.py::test_05` (Fedora) | Remote-Einstellungen mit `allow`: ein Speichern wird auf dem Hub angewendet und einmal in seinem Backup-Log festgehalten |
 | `test_hub_network.py::test_06` (Fedora) | ein fehlgeschlagenes Hub-Backup steht nach einem Neustart der GUI in der Übersicht und stellt das Tray auf "One thing needs you"; sein Alarm erscheint als eine kurze Zeile, wird einmal gemeldet, führt zu "Hub & backup", lässt sich quittieren und löst sich, sobald die Hub-Sicherung wieder läuft |
 | `test_hub_network.py::test_07` (Fedora) | `peer` geht offline, während beide Dateien ändern: die Mitgliederliste zeigt es, danach gleichen sich die Dateien mit einer Konfliktkopie und einer Benachrichtigung an |
-| `test_hub_network.py::test_08` (Fedora) | stiller Hub-Ausfall (Pakete verworfen): "Earlier versions" und "Hub & backup" melden "hub not reachable", statt zu hängen, und erholen sich |
+| `test_hub_network.py::test_08` (Fedora) | stiller Hub-Ausfall (Pakete verworfen): "Earlier versions" zeigt den Hinweis mit dem Stand der Liste, die Version auf dem Hub ist mit Grund gesperrt, die auf diesem Gerät nicht; "Hub & backup" meldet den Ausfall, statt zu hängen; danach ist die Version auf dem Hub wieder zu haben |
+| `test_explorer.py::test_01` | eine auf `peer` gelöschte Datei steht mit Zeitpunkt als "Deleted" in der Liste; "Bring back" fragt, dann ist die Datei mit Inhalt und Zeit auf allen Geräten zurück |
+| `test_explorer.py::test_02` | der Stand des Backups zeigt einen Ordner, wie er war; "Reset folder" nennt die richtigen Zahlen, stellt die Inhalte auf allen Geräten wieder her, lässt die neue Datei stehen und bewahrt das Ersetzte auf |
+| `test_explorer.py::test_03` | "Copy next to it": die Datei mit der Zeit der Version im Namen steht sofort in der Liste und liegt auf allen Geräten, das Original ist unverändert |
+| `test_explorer.py::test_04` | die Suche findet eine gelöschte Datei in einem anderen Ordner |
+| `test_explorer.py::test_05` | Hub weg: Hinweis mit dem Datum der Liste, Ansehen geht weiter, was auf diesem Gerät liegt, lässt sich zurücksetzen, der Rest ist mit Grund gesperrt; danach geht alles wieder |
+| `test_explorer.py::test_06` | alle Zeilen eines Ordners mit 500 Dateien stehen im Accessibility-Baum, und die letzte lässt sich öffnen |
 | `test_pause.py::test_01` | Fixture: Dateien gehen zwischen `gui` und `peer` in beide Richtungen; das Tray bietet die drei Pausen an |
 | `test_pause.py::test_02` | "Until I resume" aus dem Tray: "Paused until you resume" in Tray und Fenster, und 15 s lang geht eine neue Datei in keine Richtung |
 | `test_pause.py::test_03` | Pool erstellen während der Pause wird mit einem Satz und "Resume" abgelehnt |

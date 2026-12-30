@@ -19,6 +19,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/catalogue"
 	"github.com/masteradmin-ch/blackup/internal/catalogue/cataloguetest"
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
 
 // catEnv is a Catalogues over an index, with the lists it reads counted.
@@ -868,5 +869,37 @@ func TestCatalogueLeavesOutTooLong(t *testing.T) {
 	}
 	if len(e.reads) != 1 {
 		t.Errorf("read %q", e.reads)
+	}
+}
+
+// That entries were left out is stored with the catalogue: after a new start the
+// list still is not taken for complete.
+func TestCatalogueRemembersLeftOut(t *testing.T) {
+	long := strings.Repeat("x", syncname.MaxPath+1)
+	a := cataloguetest.Random(1, 2).Archives
+	items := []borg.Item{cataloguetest.File("a", 1, 0), cataloguetest.File(long, 1, 0)}
+	e := newCatEnv(t)
+	e.write(t, a[0], items)
+	e.cs.Reconciled(pid, a[:1])
+	if c := e.get(t); c.LeftOut != 1 || c.Incomplete {
+		t.Fatalf("%d %v", c.LeftOut, c.Incomplete)
+	}
+	e.restart()
+	if c := e.get(t); c.LeftOut != 1 || len(e.reads) != 0 {
+		t.Fatalf("after a new start: %d, %q read", c.LeftOut, e.reads)
+	}
+	e.write(t, a[1], items[:1])
+	e.cs.Added(pid, a[1], items[:1])
+	e.restart()
+	if c := e.get(t); c.LeftOut != 1 {
+		t.Fatalf("after another backup: %d", c.LeftOut)
+	}
+	// built anew without the long name, the list is complete
+	e.write(t, a[0], items[:1])
+	e.cs.Forget(pid)
+	e.cs.Reconciled(pid, a[:2])
+	e.restart()
+	if c := e.get(t); c.LeftOut != 0 {
+		t.Fatalf("built anew: %d", c.LeftOut)
 	}
 }

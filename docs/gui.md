@@ -182,9 +182,10 @@ three devices changed it. Choosing a version needs blackup 0.5 or newer on this 
   not be done stays in the list with the reason (for example, changed since it was
   listed).
 - **What you do not use is kept** in the pool's `.stversions` folder, as long as the
-  pool keeps versions (default 7 days). The tab "Earlier versions" lists it with
-  the file; another version put away there is marked "other version …" and comes
-  back next to the file.
+  pool keeps versions (default 7 days). The tab "Earlier versions" shows it in the
+  history of the file, and the line after your choice links there. Another version that
+  was put away is marked "other version …"; "Bring back" puts it next to the file
+  under its own name.
 - **Not listed:** versions of Syncthing's own files (such as
   `.stignore.sync-conflict-…`) and files Syncthing is still downloading.
 
@@ -201,14 +202,97 @@ The tab "Activity" has four parts.
 
 ### Earlier versions
 
-The tab "Earlier versions" lists the versions of a file or folder (an empty path means the
-whole pool), from this device and from the hub. When the hub is asked this can take
-a while. "Restore" writes a version into a new folder (nothing is
-overwritten) or, after a confirmation, in place. In place, blackup first keeps
-the current state as an earlier version "on this device" (a `local:` version in
-the pool's `.stversions` folder, kept as long as the pool keeps local
-versions), so it can be restored again. The result shows the restored files,
-folders and size, and what was skipped.
+![Earlier versions: the list of the pool, with a deleted folder and the history of one file](screenshots/versions.png)
+
+The tab "Earlier versions" is a file list of the pool, as it is now or as it was on an
+earlier day, with what was deleted. Folders open with a click. It needs blackup 0.8 on
+this device; earlier days also need backups of the pool, and a hub that runs 0.8 or
+newer (or this device makes the backup itself). If blackup on this device is older, the
+tab says so and leads to the updates.
+
+- **Deleted files** are grey, with "Deleted …" and the time as far as it is known
+  ("Deleted before …" if only that is certain). "Show deleted" hides them. "Not on
+  this device yet" is not deleted: the file has not arrived here.
+- **Search the whole pool** finds text in names and folder names, deleted entries
+  included while "Show deleted" is on. In an earlier state it searches that state. It
+  shows the first 200 hits.
+- **History** opens below a row. For a file it lists the versions that are known, with
+  time, size and place ("on this device", "on the hub", "in the backup"). For a folder
+  it lists the states in which something below it changed; "Look" opens the folder as
+  it was then. The first 20 are shown, "Show more" adds the next ones.
+
+Names must not deceive: what cannot be seen in one, also a blank at its end, is shown as
+its number, for example `<U+202E>`, and in sentences names have quotation marks.
+
+Right after a start, or after many files were added at once, blackup reads the folder
+first: new files show up in the list as they are read.
+
+#### An earlier state
+
+![An earlier state of the whole pool](screenshots/versions-past.png)
+
+A state is the pool at the time of one backup. Choose one with "State: now": days with a
+state are bold, below them are the times of that day (the newest 100), and "Now". The
+arrows go to the next older or newer state. You are only looking, nothing changes on your
+devices, and "Back to now" returns.
+
+#### Getting something back
+
+The history offers, for each earlier version:
+
+- **Copy next to it:** a copy in the same folder, with the time in its name
+  (`budget-2026.ods` becomes `budget-2026_2026-12-20_10-41.ods`). Nothing is
+  overwritten. The copy is part of the pool, so it goes to all devices and into the
+  backup. From 1 GB on, blackup asks first.
+- **Reset** (for something deleted: **Bring back**): puts the earlier content in its
+  old place, **on all devices**.
+- **Save elsewhere…:** choose a folder that is not part of any pool. blackup makes a new
+  folder in it, and what you get there is not synced. The message at the end names this
+  folder and the path of the file in it. A folder in a pool, also in another one, is
+  refused: what is in it goes to all devices of that pool.
+
+In an earlier state, the folder you are in also has "Copy next to it" and "Reset
+folder". At the top of the pool they are "Save a copy on this device" and "Reset whole
+pool". The copy of the whole pool is not put into a pool: it goes to your Downloads
+folder, or to `~/blackup-restore` (the restore folder) if there is no Downloads folder or
+it is part of a pool. If the restore folder is part of one, too, no copy is made and the
+window says so.
+
+![The question before the whole pool is reset](screenshots/versions-reset.png)
+
+**Reset and bring back always ask first** and say what will happen:
+
+- how many files come back and how many get their old content;
+- files that did not exist then **stay**, nothing is deleted;
+- files with the same size and time as then count as the same and are not written;
+- what cannot be restored, and why;
+- what is replaced is kept on this device as an earlier version, for as long as the pool
+  keeps versions (default 7 days), shorter if the file changes often. You find it in the
+  history of each file. If the pool is set to keep none, the replaced files still go to
+  `.stversions` and nothing removes them.
+
+The question also warns if syncing is paused, the pool is not in sync, or there are open
+conflicts. In the first half second it takes no click on "Reset", so that a double click
+does not answer it.
+
+While it runs, a line at the bottom shows how far it is, with "Cancel". You may leave the
+tab or close the window. One restore runs per pool at a time; one that was started in a
+terminal counts, too. The result stays until you dismiss it. It says when it finished and
+names what was left out. After a cancel or an error, what was already
+restored stays; a "Copy next to it" appears complete or not at all.
+
+#### Without the hub
+
+- With a list from an earlier visit, browsing, search and states still work, and a
+  notice says how old the list is. Only what is on this device can be brought back;
+  the other buttons say "Not possible right now: the hub cannot be reached."
+- Without such a list, or with neither a hub nor a backup of its own, you only see what
+  this device keeps, and there are no earlier states to choose.
+- A hub older than 0.8 sends no list: update it.
+- "This list is not complete" means some earlier versions may be missing. Right after an
+  update or a restart this is normal; the notice says what to do if it stays.
+
+The command line does the same: [backup.md, section 6](backup.md#6-versions-and-restore).
 
 ### Pool settings
 
@@ -220,7 +304,8 @@ The tab "Settings" has:
   first shows you the new list and changes nothing: take it over with "Use this
   list", or save again to replace it with your text.
 - **Earlier versions on this device:** how many days replaced and deleted files
-  can be brought back from this device.
+  can be brought back from this device. With 0 none are kept, except what a reset
+  replaces.
 - **New devices:** open or close the pool. A closed pool rejects new devices
   even with a valid invite code.
 - **Remove a device:** remove another device (its files stay on that device).

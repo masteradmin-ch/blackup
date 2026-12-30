@@ -589,8 +589,9 @@ catalogue, as soon as no borg job runs.
 
 Limits hold wherever a list is made, sent or received: paths and link targets of
 4096 bytes, 512 levels, archive names of 200 bytes, 2 million versions, 2 million
-folders and 256 MiB unpacked. Single entries over them are left out (and logged),
-a list over them is refused as too large. In memory a list at the limit takes
+folders and 256 MiB unpacked. Single entries over them are left out (logged, and
+the list counts as incomplete; the number is kept beside the catalogue file in
+`<pool-id>.cat.leftout`), a list over them is refused as too large. In memory a list at the limit takes
 about 1 GiB; that is also what the daemon needs for a pool with 500 000 files.
 
 ### The device's copy
@@ -622,7 +623,14 @@ restore as a job that belongs to the daemon, not to the request; `GET
 /v1/restore/job` and `POST /v1/restore/cancel` follow and end it (the state
 of a job is not part of the watch stream). Per pool only one restore runs,
 whether as a job or through `POST /v1/restore`. The last job of a pool is
-kept until the daemon restarts.
+kept until the daemon restarts. A failed job has a code beside its text where
+there is one (`error_code`), and so has each skipped or refused entry
+(`skipped_entries`, `refused_entries`: path, code and text of the same entries
+as in `skipped` and `reasons`). A copy whose target lies in the folder of
+any pool is refused with the code `inside_pool`, checked again when the restore
+starts; one that blackup may not write fails with `no_permission`. With
+`new_folder` the restore makes the target itself and fails with `target_exists`
+if the name is taken.
 
 A **copy beside the original** is unpacked in
 `.stversions/.blackup-restore-<random>/` inside the pool: Syncthing does not
@@ -715,8 +723,9 @@ keep running.
   tar end marker) is an error. In place, nothing is ever deleted: the new
   file is created completely under `.syncthing.<name>.<random>.tmp`, the old
   one is saved to `.stversions` by hardlink, then renamed atomically.
-- **Target outside the pool:** a restore without `--in-place` refuses any
-  target inside the pool (also written through symlinks).
+- **Target outside of all pools:** a restore without `--in-place` or `--beside`
+  refuses any target inside the folder of a pool, this one or another (also
+  written through symlinks, or where the folder is not there).
 
 ## 11. GUI
 
@@ -818,13 +827,14 @@ JSON response and the note headers. It allows:
 
 - only the methods `GET`, `POST`, `PUT`, `DELETE`;
 - only paths with the prefix `/v1/`, without `..`, not `/v1/remote/serve`,
-  `/v1/backup/init` (passphrase and paper key stay on the command line) or
-  `/v1/watch` (it has its own command), at most 2048 bytes;
+  `/v1/backup/init` (passphrase and paper key stay on the command line),
+  `/v1/watch` (it has its own command), `/v1/restore` or `/v1/versions` (for the
+  command line and windows before 0.8), at most 2048 bytes;
 - a request body of at most 1 MiB, a daemon answer of at most 64 MiB (an
   error answer on `/v1/watch` is read up to 64 KiB);
-- a timeout of 30 s; long requests (`POST /v1/restore`, `POST
-  /v1/restore/preview`, `POST /v1/explorer/states`, `POST /v1/backup/run`, `POST /v1/versions`, `GET|POST /v1/backup/hub-settings`,
-  `POST /v1/notify/test`) get 30 min.
+- a timeout of 30 s; long requests (`POST /v1/restore/preview`, `POST
+  /v1/explorer/states`, `POST /v1/backup/run`, `GET|POST
+  /v1/backup/hub-settings`, `POST /v1/notify/test`) get 30 min.
 
 The `watch` subscription and the other own commands (tray, notifications,
 daemon start, settings, state, app info) are separate Tauri commands with

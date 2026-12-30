@@ -627,8 +627,9 @@ kein borg-Job läuft.
 Obergrenzen gelten überall, wo eine Liste entsteht, verschickt oder empfangen
 wird: Pfade und Link-Ziele 4096 Bytes, 512 Ebenen, Archivnamen 200 Bytes, 2
 Millionen Versionen, 2 Millionen Ordner und 256 MiB entpackt. Einzelne Einträge
-darüber werden weggelassen (und protokolliert), eine Liste darüber wird als zu
-gross abgelehnt. Im Arbeitsspeicher braucht eine Liste an der Obergrenze rund
+darüber werden weggelassen (protokolliert, und die Liste gilt als
+unvollständig; die Anzahl steht neben der Katalogdatei in
+`<pool-id>.cat.leftout`), eine Liste darüber wird als zu gross abgelehnt. Im Arbeitsspeicher braucht eine Liste an der Obergrenze rund
 1 GiB; so viel braucht der Daemon auch für einen Pool mit 500 000 Dateien.
 
 ### Die Kopie auf dem Gerät
@@ -661,7 +662,14 @@ Job, der dem Daemon gehört und nicht der Anfrage; `GET /v1/restore/job` und
 `POST /v1/restore/cancel` verfolgen und beenden ihn (der Zustand eines Jobs
 gehört nicht zum Watch-Strom). Pro Pool läuft nur eine Wiederherstellung, ob als
 Job oder über `POST /v1/restore`. Der letzte Job eines Pools bleibt bis zum
-Neustart des Daemons abrufbar.
+Neustart des Daemons abrufbar. Ein fehlgeschlagener Job hat neben dem Text einen
+Code, wo es einen gibt (`error_code`), ebenso jeder ausgelassene oder verweigerte
+Eintrag (`skipped_entries`, `refused_entries`: Pfad, Code und Text derselben
+Einträge wie in `skipped` und `reasons`). Eine Kopie, deren Ziel im Ordner
+irgendeines Pools liegt, wird mit dem Code `inside_pool` abgelehnt, geprüft
+noch einmal beim Start; eine, die blackup nicht schreiben darf, scheitert mit
+`no_permission`. Mit `new_folder` legt die Wiederherstellung das Ziel selbst an
+und scheitert mit `target_exists`, wenn der Name vergeben ist.
 
 Eine **Kopie neben dem Original** wird in
 `.stversions/.blackup-restore-<random>/` innerhalb des Pools entpackt: Syncthing
@@ -759,8 +767,9 @@ an (Alarm `backup:<pool-id>:status`), die anderen laufen weiter.
   Stelle wird nie etwas gelöscht: Die neue Datei wird vollständig unter
   `.syncthing.<name>.<random>.tmp` angelegt, die alte per Hardlink nach
   `.stversions` gesichert, dann atomar umbenannt.
-- **Ziel ausserhalb des Pools:** Eine Wiederherstellung ohne `--in-place`
-  verweigert jedes Ziel innerhalb des Pools (auch über Symlinks geschrieben).
+- **Ziel ausserhalb aller Pools:** Eine Wiederherstellung ohne `--in-place` oder
+  `--beside` verweigert jedes Ziel im Ordner eines Pools, dieses oder eines
+  anderen (auch über Symlinks geschrieben, oder wenn der Ordner nicht da ist).
 
 ## 11. GUI
 
@@ -866,13 +875,14 @@ JSON-Antwort und die Hinweis-Header zurückgibt. Er erlaubt:
 - nur die Methoden `GET`, `POST`, `PUT`, `DELETE`;
 - nur Pfade mit dem Präfix `/v1/`, ohne `..`, nicht `/v1/remote/serve`,
   `/v1/backup/init` (Passphrase und Papierschlüssel bleiben auf der
-  Kommandozeile) oder `/v1/watch` (dafür gibt es einen eigenen Befehl),
+  Kommandozeile), `/v1/watch` (dafür gibt es einen eigenen Befehl),
+  `/v1/restore` oder `/v1/versions` (für die Kommandozeile und Fenster vor 0.8),
   höchstens 2048 Bytes;
 - einen Anfragekörper von höchstens 1 MiB, eine Daemon-Antwort von höchstens
   64 MiB (eine Fehlerantwort auf `/v1/watch` wird bis 64 KiB gelesen);
-- ein Timeout von 30 s; lange Anfragen (`POST /v1/restore`, `POST
-  /v1/restore/preview`, `POST /v1/explorer/states`, `POST /v1/backup/run`, `POST /v1/versions`, `GET|POST /v1/backup/hub-settings`,
-  `POST /v1/notify/test`) bekommen 30 min.
+- ein Timeout von 30 s; lange Anfragen (`POST /v1/restore/preview`, `POST
+  /v1/explorer/states`, `POST /v1/backup/run`, `GET|POST
+  /v1/backup/hub-settings`, `POST /v1/notify/test`) bekommen 30 min.
 
 Das `watch`-Abonnement und die anderen eigenen Befehle (Tray,
 Benachrichtigungen, Daemon-Start, Einstellungen, Zustand, App-Info) sind

@@ -19,9 +19,9 @@ import (
 // from the lists this device has; only States asks the hub, and only if told to.
 
 const (
-	folderPage = 500 // rows of a folder in one answer
-	searchHits = 200 // hits of a search, which has no second page
-	statesPage = 20  // states of a folder's history in one answer
+	folderPage  = 500 // rows of a folder in one answer
+	searchHits  = 200 // hits of a search, which has no second page
+	historyPage = 20  // entries of a history in one answer
 )
 
 // SameTime reports whether two changed times can be of the same version. Borg
@@ -200,6 +200,8 @@ type row struct {
 	node  *node // where it comes from: the pool now …
 	trace trace // … or the past
 	disk  *node // a folder that is here though the tree does not have it
+	// copied: only from reading a copy made just now, some seconds ago.
+	copied bool
 	// ignored: a folder that is shown only because something below it is shared.
 	ignored bool
 }

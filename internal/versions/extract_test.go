@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -621,14 +622,15 @@ func TestExtractCountsSkipped(t *testing.T) {
 		t.Fatalf("%d of %d %v", len(sum.Skipped), sum.SkippedTotal, err)
 	}
 	var all model.RestoreSummary
-	all.Skip(1, "first")
-	all.Skip(sum.SkippedCount(), sum.Skipped...)
-	all.Skip(2, "a", "b")
-	if len(all.Skipped) != model.MaxSkipped || all.Skipped[0] != "first" || all.SkippedCount() != n+3 {
+	first, a, b := model.SkippedEntry{Path: "first", Text: "t"}, model.SkippedEntry{Path: "a"}, model.SkippedEntry{Path: "b"}
+	all.Skip(1, first)
+	all.Skip(sum.SkippedCount(), sum.SkippedEntries...)
+	all.Skip(2, a, b)
+	if len(all.Skipped) != model.MaxSkipped || len(all.SkippedEntries) != model.MaxSkipped || all.Skipped[0] != "first: t" || all.SkippedEntries[0] != first || all.SkippedCount() != n+3 {
 		t.Fatalf("%d of %d", len(all.Skipped), all.SkippedCount())
 	}
 	few := model.RestoreSummary{Skipped: []string{}}
-	few.Skip(2, "a", "b")
+	few.Skip(2, a, b)
 	if len(few.Skipped) != 2 || few.SkippedTotal != 0 || few.SkippedCount() != 2 {
 		t.Fatalf("%+v", few)
 	}
@@ -898,5 +900,87 @@ func TestExtractFailedInstallLeavesNoEmptyVersionDirs(t *testing.T) {
 	want := ".stversions,.stversions/keep,s,s/t,s/t/a.txt"
 	if got := strings.Join(listTree(t, pool), ","); got != want {
 		t.Fatalf("tree %s", got)
+	}
+}
+
+// Each entry that is left out has a code for the reason, as far as there is one.
+func TestSkippedCodes(t *testing.T) {
+	pool := t.TempDir()
+	for _, d := range []string{"dir", "ro"} {
+		if err := os.Mkdir(filepath.Join(pool, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(pool, "file"), nil, 0o644)
+	os.Chmod(filepath.Join(pool, "ro"), 0o500)
+	defer os.Chmod(filepath.Join(pool, "ro"), 0o700)
+	es := []entry{
+		{name: "abs", link: "/etc/passwd", typ: tar.TypeSymlink},
+		{name: "dir", body: "x", typ: tar.TypeReg},
+		{name: "file", typ: tar.TypeDir},
+		{name: "file/below", body: "x", typ: tar.TypeReg},
+		{name: "hard", link: "x", typ: tar.TypeLink},
+		{name: strings.Repeat("n", 256), body: "x", typ: tar.TypeReg},
+		{name: strings.Repeat("n/", 2100) + "f", body: "x", typ: tar.TypeReg},
+		{name: ".stversions/x", body: "x", typ: tar.TypeReg},
+		{name: "../evil", body: "x", typ: tar.TypeReg},
+	}
+	want := []string{model.SkipLinkOutside, model.SkipFolderThere, model.SkipNoFolder, model.SkipBelow, model.SkipUnsupported, model.SkipTooLong, model.SkipTooLong, model.SkipInternal, ""}
+	if os.Geteuid() != 0 { // root writes everywhere
+		es, want = append(es, entry{name: "ro/a", body: "x", typ: tar.TypeReg}), append(want, model.SkipNoPermission)
+	}
+	sum, err := Extract(mkTar(t, es, false), pool, inPlace(reviewNow))
+	if err != nil || len(sum.SkippedEntries) != len(want) || len(sum.Skipped) != len(want) {
+		t.Fatalf("%+v %v", sum, err)
+	}
+	for i, e := range sum.SkippedEntries {
+		if e.Code != want[i] || e.Text == "" || e.Line() != sum.Skipped[i] {
+			t.Errorf("%+v, want %q", e, want[i])
+		}
+	}
+	for err, want := range map[error]string{syscall.ENOSPC: model.CodeDiskFull, syscall.EDQUOT: model.CodeDiskFull, syscall.EIO: ""} {
+		if got := because(&os.PathError{Op: "write", Path: "a", Err: err}); got.code != want {
+			t.Errorf("%v: %q", err, got.code)
+		}
+	}
+}
+
+// A link that no restore would make is no reason to complain if it is there
+// already; one that is different is still refused, and nothing goes through it.
+func TestExtractSameLink(t *testing.T) {
+	pool, out := t.TempDir(), t.TempDir()
+	for name, target := range map[string]string{"same": out, "other": "/etc/hosts", "up": "../../x", "alias": "."} {
+		if err := os.Symlink(target, filepath.Join(pool, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Symlink(out, filepath.Join(pool, "below"))
+	before := listTree(t, pool)
+	es := []entry{
+		{name: "same", link: out, typ: tar.TypeSymlink},
+		{name: "up", link: "../../x", typ: tar.TypeSymlink},
+		{name: "other", link: "/etc/passwd", typ: tar.TypeSymlink},
+		{name: "gone/abs", link: "/etc/passwd", typ: tar.TypeSymlink},
+		{name: "alias/below", link: out, typ: tar.TypeSymlink}, // is there, but behind a link
+		{name: "same/evil", body: "x", typ: tar.TypeReg},
+		{name: "through", link: "same/x", typ: tar.TypeSymlink},
+	}
+	sum, err := Extract(mkTar(t, es, false), pool, inPlace(reviewNow))
+	if err != nil || sum.Unchanged != 2 || sum.Links+sum.Files+sum.Replaced != 0 || len(sum.Skipped) != 5 {
+		t.Fatalf("%+v %v", sum, err)
+	}
+	if after := listTree(t, pool); !slices.Equal(before, after) {
+		t.Errorf("%q, was %q", after, before)
+	}
+	if es, err := os.ReadDir(out); err != nil || len(es) != 0 {
+		t.Errorf("%v %v", es, err)
+	}
+	if target, _ := os.Readlink(filepath.Join(pool, "other")); target != "/etc/hosts" {
+		t.Error(target)
+	}
+	// anywhere else than in place it is not there
+	sum, err = Extract(mkTar(t, es[:1], false), t.TempDir(), ExtractOptions{Now: reviewNow})
+	if err != nil || sum.Unchanged != 0 || len(sum.Skipped) != 1 {
+		t.Errorf("%+v %v", sum, err)
 	}
 }

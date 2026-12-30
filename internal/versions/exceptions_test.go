@@ -3,6 +3,7 @@ package versions
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,6 +34,10 @@ func TestExceptions(t *testing.T) {
 		{"!/a/**/z", "a/x", true, true}, // cannot tell
 		{"!/a/{b,c}", "a/x", true, true},
 		{"!/a/[", "a/x", true, true},
+		{"!/a/[^x]", "a/x", true, true},
+		{"!/a/*.[ch]", "a/x.c", true, true},
+		{"!/a/*.[ch]", "a/x.o", false, false},
+		{"!/a/[!x]", "a/y", true, true}, // Syncthing negates with "!", path.Match with "^"
 		{"!keep", "x/y", false, true},
 		{"!keep", "x/keep", true, true},
 		{"!keep/z", "x/keep", false, true},
@@ -118,6 +123,10 @@ func TestBrowseOnlyDeletedBelowIgnored(t *testing.T) {
 // A big ignored folder that others share does not cost a question per file.
 func TestBrowseBigIgnoredFolder(t *testing.T) {
 	for exception, most := range map[string]int{"!/a/b": 5, "!keep.txt": 5, "!*.txt": maxBelow + 5} {
+		want := []string{"file top here 1"}
+		if exception == "!*.txt" { // not found out: it is shown
+			want = []string{"dir big deleted 20000", "file top here 1"}
+		}
 		e := newExEnv(t)
 		e.ignored, e.ignores = true, []string{exception, "/big"}
 		e.synced(t, ct.File("top", 1, 0))
@@ -128,7 +137,7 @@ func TestBrowseBigIgnoredFolder(t *testing.T) {
 			e.treeOf = append(e.treeOf, ct.File(p, 1, 0))
 			e.files[p] = syncthing.FileInfo{Ignored: true}
 		}
-		wantRows(t, e.browse(t, model.BrowseRequest{Deleted: true}), "file top here 1")
+		wantRows(t, e.browse(t, model.BrowseRequest{Deleted: true}), want...)
 		if len(e.asked) > most {
 			t.Errorf("%s: %d questions", exception, len(e.asked))
 		}
@@ -140,5 +149,26 @@ func TestBrowseBigIgnoredFolder(t *testing.T) {
 		if len(e.asked) != before {
 			t.Errorf("%s: %d more questions", exception, len(e.asked)-before)
 		}
+	}
+}
+
+// With more to ask than maxBelow, a folder is shown rather than left out: what
+// is shared may be among what was not asked about.
+func TestBrowseShownWhenTooMuchToAsk(t *testing.T) {
+	e := newExEnv(t)
+	e.ignored, e.ignores = true, []string{"!/big/**/keep", "/big"}
+	e.synced(t, ct.File("top", 1, 0))
+	e.files["top"], e.files["big"] = syncthing.FileInfo{Version: []string{"X:1"}}, syncthing.FileInfo{Ignored: true}
+	e.treeOf = append(e.treeOf, ct.Folder("big", 0))
+	for i := range maxBelow + 500 {
+		p := fmt.Sprintf("big/f%05d", i)
+		e.treeOf = append(e.treeOf, ct.File(p, 1, 0))
+		e.files[p] = syncthing.FileInfo{Ignored: true}
+	}
+	e.treeOf = append(e.treeOf, ct.Folder("big/z", 0), ct.File("big/z/keep", 1, 0))
+	e.files["big/z/keep"] = syncthing.FileInfo{Version: []string{"X:1"}}
+	v := e.browse(t, model.BrowseRequest{Deleted: true})
+	if !slices.ContainsFunc(v.Entries, func(x model.BrowseEntry) bool { return x.Path == "big" }) {
+		t.Fatalf("%q", rows(v))
 	}
 }

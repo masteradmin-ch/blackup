@@ -3,11 +3,13 @@ package versions
 import (
 	"context"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
@@ -26,6 +28,14 @@ type nowView struct {
 	hides   map[string]bool // for hidden
 	below   map[string]bool // for sharedBelow
 	deleted bool            // deleted files are asked for, too
+	// copied is what the tree may lack something of (see copied).
+	copied map[string]newcomer
+	// around are the folders above them that the tree does not have either: a
+	// copy brings back the folder of its original.
+	around map[string]bool
+	lacks  []*node // of the copies: what the tree lacks, without what is below
+	// gain is what the lacks add to the sums of a folder.
+	gain map[string]sums
 	// names are the kinds of what is in the folder that is shown, "" for what
 	// does not belong into a pool; nil: not read, each path is looked at.
 	names    map[string]string
@@ -38,7 +48,7 @@ type nowView struct {
 const maxGone = 1000
 
 func (s *Service) newNow(p model.BackupPool, c *content, l listing) *nowView {
-	n := &nowView{s: s, p: p, c: c, old: newPast(l), folders: map[string]presence{"": isThere}, hides: map[string]bool{"": false}, below: map[string]bool{}, mayAskOf: maxGone}
+	n := &nowView{s: s, p: p, c: c, old: newPast(l), folders: map[string]presence{"": isThere}, copied: s.copied.waiting(p.ID, c, s.d.WatcherDelay), around: map[string]bool{}, gain: map[string]sums{}, hides: map[string]bool{"": false}, below: map[string]bool{}, mayAskOf: maxGone}
 	n.old.addLocal(c.kept, l.info)
 	if l.cat != nil {
 		for _, st := range l.cat.States {
@@ -57,11 +67,16 @@ func (s *Service) browseNow(ctx context.Context, p model.BackupPool, c *content,
 	if top := c.nodes[dir]; top != nil {
 		v.Files, v.Bytes = top.files, top.bytes
 	}
+	if err := n.readCopies(ctx, dir); err != nil {
+		return model.BrowseView{}, err
+	}
 	rows, err := n.candidates(ctx, pick)
 	if err != nil {
 		return model.BrowseView{}, err
 	}
 	if pick.deep {
+		v.Files += n.gain[dir].files
+		v.Bytes += n.gain[dir].bytes
 		rows, v.More, err = n.hits(ctx, rows, req.Deleted)
 		v.Total = len(rows)
 	} else if rows, err = n.shown(ctx, dir, rows); err == nil {
@@ -146,7 +161,169 @@ func (n *nowView) candidates(ctx context.Context, pick picker) ([]row, error) {
 			}
 		}
 	}
-	return rows, nil
+	// What restores just added.
+	var copied func(nd *node)
+	copied = func(nd *node) {
+		if key, ok := pick.key(nd.path); ok && !seen[nd.path] {
+			seen[nd.path] = true
+			r := newRow(nd.path, key, nd.kind)
+			r.copied = true
+			rows = append(rows, r)
+		}
+		if pick.deep || nd.path == pick.dir {
+			for _, ch := range nd.children {
+				copied(ch)
+			}
+		}
+	}
+	for _, nd := range n.lacks {
+		copied(nd)
+	}
+	return rows, ctx.Err()
+}
+
+// sums are the files below a folder and their bytes.
+type sums struct {
+	files int
+	bytes int64
+}
+
+// readCopies finds what the tree lacks of what restores just added, as far as
+// the rows of the folder dir and what is below it need that. Reading a big copy
+// from the disk takes a moment, so those elsewhere are left alone. It forgets
+// those that are gone, ignored or complete in the tree.
+func (n *nowView) readCopies(ctx context.Context, dir string) error {
+	now := n.s.d.Now() // what is made from here on stays remembered
+	var near []string
+	for _, rel := range slices.Sorted(maps.Keys(n.copied)) {
+		if _, is := n.lstatKind(rel); is == isGone {
+			n.forget(rel, now)
+		} else if is == isThere && (isIn(rel, dir) || isIn(dir, rel)) {
+			near = append(near, rel)
+		}
+	}
+	var ask []string
+	for _, rel := range near {
+		if n.c.nodes[rel] == nil {
+			ask = append(ask, rel)
+		}
+	}
+	if err := n.s.ask(ctx, n.p.ID, n.c, ask); err != nil {
+		return err
+	}
+	near = slices.DeleteFunc(near, func(rel string) bool {
+		if n.c.known(rel) == ignoredRecord {
+			n.forget(rel, now)
+			return true
+		}
+		return n.c.fromDisk && n.c.nodes[rel] != nil && n.copied[rel].before(n.c.at) // it was read as a whole
+	})
+	// All are read before any is used: reading one can renew what was read of
+	// another one around it.
+	for _, rel := range near {
+		top, err := n.copyNow(ctx, rel, dir)
+		if err != nil {
+			return err
+		}
+		// While the restore still ran, not all of it was there to be read.
+		if a := n.copied[rel]; top != nil && top.kind == model.KindDir && a.inPlace && !a.running && !n.c.readSince(top.path, a.at) {
+			if _, err := n.c.readFolder(ctx, n.p.Path, top.path, n.s.d.Now()); err != nil {
+				return err
+			}
+		}
+	}
+	lacking := map[string]bool{}
+	for _, rel := range near {
+		top, err := n.copyNow(ctx, rel, dir)
+		if err != nil {
+			return err
+		}
+		for up := parentOf(rel); up != "" && n.c.nodes[up] == nil; up = parentOf(up) {
+			n.around[up] = true
+		}
+		if top != nil && n.addLacks(top, lacking) && top.path == rel && !n.c.fromDisk {
+			n.forget(rel, n.c.at)
+		}
+	}
+	return nil
+}
+
+func (n *nowView) forget(rel string, at time.Time) {
+	n.s.copied.forget(n.p.ID, rel, at)
+	delete(n.copied, rel)
+}
+
+// copyNow is the copy rel as it is on the disk, or only the folder dir if that
+// is in it; nil if there is no such folder.
+func (n *nowView) copyNow(ctx context.Context, rel, dir string) (*node, error) {
+	if isIn(dir, rel) {
+		rel = dir
+	}
+	fi, is := n.lstat(rel)
+	if is != isThere {
+		return nil, nil
+	}
+	if fi.IsDir() {
+		return n.c.onDisk(ctx, n.p.Path, rel, n.s.d.Now())
+	}
+	if up := parentOf(rel); up != "" && n.c.nodes[up] == nil {
+		// It has to be among what was read of the folder it is in.
+		if n.c.read(rel) == nil {
+			if _, err := n.c.readFolder(ctx, n.p.Path, up, n.s.d.Now()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &node{path: rel, kind: kindOf(fi.Mode()), size: fi.Size()}, nil
+}
+
+// addLacks adds to lacks and gain what the tree does not have of nd, unless it
+// is lacking already, and reports whether it has all.
+func (n *nowView) addLacks(nd *node, lacking map[string]bool) bool {
+	if n.c.nodes[nd.path] != nil {
+		all := true
+		for _, ch := range nd.children {
+			all = n.addLacks(ch, lacking) && all
+		}
+		return all
+	}
+	for up := nd.path; up != ""; up = parentOf(up) {
+		if lacking[up] {
+			return false
+		}
+	}
+	lacking[nd.path] = true
+	if now := n.c.read(nd.path); now != nil {
+		nd = now
+	}
+	n.lacks = append(n.lacks, nd)
+	add := sums{nd.files, nd.bytes}
+	if nd.kind == model.KindDir {
+		n.gain[nd.path] = add
+	} else if nd.kind == model.KindFile {
+		add = sums{1, nd.size}
+	}
+	for up := nd.path; up != ""; {
+		up = parentOf(up)
+		g := n.gain[up]
+		n.gain[up] = sums{g.files + add.files, g.bytes + add.bytes}
+	}
+	return false
+}
+
+// isIn reports whether rel is the folder dir or in it.
+func isIn(rel, dir string) bool {
+	return dir == "" || rel == dir || strings.HasPrefix(rel, dir+"/")
+}
+
+// isCopied reports whether a restore just added rel, or a folder it is in.
+func (n *nowView) isCopied(rel string) bool {
+	for ; len(n.copied) > 0; rel = parentOf(rel) {
+		if _, ok := n.copied[rel]; ok || rel == "" {
+			return ok
+		}
+	}
+	return false
 }
 
 // correct brings the sums of the tree up to date with the rows of the folder.
@@ -161,6 +338,9 @@ func (n *nowView) correct(ctx context.Context, v *model.BrowseView, rows []row) 
 				v.Files--
 				v.Bytes -= r.node.size
 			}
+		case r.node != nil && r.Status == model.StatusHere:
+			v.Files += n.gain[r.Path].files
+			v.Bytes += n.gain[r.Path].bytes
 		case r.node == nil && r.Status == model.StatusHere:
 			if err := n.stat(ctx, r); err != nil {
 				return err
@@ -247,6 +427,10 @@ func (n *nowView) look(rel string) (kind string, is presence) {
 		}
 		return kind, isThere
 	}
+	return n.lstatKind(rel)
+}
+
+func (n *nowView) lstatKind(rel string) (kind string, is presence) {
 	fi, is := n.lstat(rel)
 	if is == isThere {
 		kind = kindOf(fi.Mode())
@@ -322,7 +506,9 @@ func (n *nowView) decide(ctx context.Context, rows []row) ([]row, error) {
 		}
 		switch {
 		case there[i] != isGone:
-			if r.node == nil || n.c.mayHaveIgnored {
+			// Of what a restore just added only the top was asked about, if nothing
+			// can be ignored: it can be a big folder.
+			if r.node == nil && !n.isCopied(r.Path) || n.c.mayHaveIgnored {
 				ask = append(ask, r.Path)
 			}
 		case r.node != nil || n.inNewest(r.trace):
@@ -350,11 +536,15 @@ func (n *nowView) decide(ctx context.Context, rows []row) ([]row, error) {
 	}
 	out := rows[:0]
 	for i, r := range rows {
+		if r.copied && there[i] == isGone {
+			continue // deleted from a copy since that was read
+		}
 		known := n.c.known(r.Path)
 		if known == ignoredRecord || under[i] ||
 			// It is ignored, or Syncthing has not looked at it yet. Only what was in
-			// the pool before (and so has a record) is known not to be ignored.
-			there[i] != isGone && r.node == nil && !known.inPool() && !n.c.fromDisk {
+			// the pool before (and so has a record) is known not to be ignored. What
+			// a restore just added is shown until Syncthing had the time to take it.
+			there[i] != isGone && r.node == nil && !known.inPool() && !n.c.fromDisk && !n.isCopied(r.Path) && !n.around[r.Path] {
 			if keep, err := n.except(ctx, &r, under[i]); err != nil {
 				return nil, err
 			} else if !keep {
@@ -494,12 +684,12 @@ func (n *nowView) stat(ctx context.Context, r *row) error {
 	}
 	r.Size = 0
 	if r.node != nil && r.node.kind == model.KindDir {
-		r.Files = r.node.files
+		r.Files = r.node.files + n.gain[r.Path].files
 		return nil
 	}
 	if r.disk == nil {
 		var err error
-		if r.disk, err = n.c.onDisk(ctx, n.p.Path, r.Path); err != nil {
+		if r.disk, err = n.c.onDisk(ctx, n.p.Path, r.Path, n.s.d.Now()); err != nil {
 			return err
 		}
 	}

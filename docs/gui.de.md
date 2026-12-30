@@ -185,8 +185,9 @@ blackup 0.5 oder neuer auf diesem Gerät.
   geändert).
 - **Was du nicht verwendest, bleibt erhalten:** im Ordner `.stversions` des Pools,
   solange der Pool Versionen behält (Standard 7 Tage). Im Tab "Frühere Versionen"
-  steht es bei der Datei; eine dort abgelegte andere Version ist
-  mit "andere Version …" markiert und kommt neben der Datei zurück.
+  steht es im Verlauf der Datei, und die Zeile nach deiner Wahl führt dorthin. Eine andere
+  dort abgelegte Version ist mit "andere Version …" markiert; "Zurückholen" legt sie unter
+  ihrem eigenen Namen neben die Datei.
 - **Nicht aufgelistet:** Versionen von Syncthings eigenen Dateien (etwa
   `.stignore.sync-conflict-…`) und Dateien, die Syncthing noch herunterlädt.
 
@@ -204,15 +205,107 @@ Der Tab "Aktivität" hat vier Teile.
 
 ### Frühere Versionen
 
-Der Tab "Frühere Versionen" listet die Versionen einer Datei oder eines Ordners
-(ein leerer Pfad bedeutet den ganzen Pool), von diesem Gerät und vom Hub. Wenn der Hub gefragt
-wird, kann das eine Weile dauern. "Wiederherstellen" schreibt eine Version in einen
-neuen Ordner (nichts wird überschrieben) oder, nach einer Bestätigung, an
-Ort und Stelle. An Ort und Stelle behält blackup zuerst den aktuellen Stand
-als frühere Version "auf diesem Gerät" (eine `local:`-Version im Ordner
-`.stversions` des Pools, so lange, wie der Pool lokale Versionen behält), er
-lässt sich also wiederherstellen. Das Ergebnis zeigt die wiederhergestellten
-Dateien, Ordner und die Grösse sowie das, was übersprungen wurde.
+![Frühere Versionen: die Liste des Pools mit einem gelöschten Ordner und dem Verlauf einer Datei](screenshots/versions.png)
+
+Der Tab "Frühere Versionen" ist eine Dateiliste des Pools, wie er jetzt ist oder an einem
+früheren Tag war, samt Gelöschtem. Ordner öffnen sich mit einem Klick. Er braucht
+blackup 0.8 auf diesem Gerät; frühere Tage brauchen ausserdem Backups des Pools und
+einen Hub mit blackup 0.8 oder neuer (oder dieses Gerät sichert selbst). Ist blackup auf
+diesem Gerät älter, sagt es der Tab und führt zu den Updates.
+
+- **Gelöschte Dateien** sind grau, mit "Gelöscht …" und der Zeit, soweit sie bekannt ist
+  ("Gelöscht vor: …", wenn nur das sicher ist). "Gelöschte zeigen" blendet sie aus.
+  "Noch nicht auf diesem Gerät" heisst nicht gelöscht: Die Datei ist hier noch nicht
+  angekommen.
+- **Im ganzen Pool suchen** findet Text in Datei- und Ordnernamen, auch bei Gelöschtem,
+  solange "Gelöschte zeigen" an ist. In einem früheren Stand wird dieser Stand
+  durchsucht. Gezeigt werden die ersten 200 Treffer.
+- **Verlauf** öffnet sich unter einer Zeile. Bei einer Datei stehen dort die bekannten
+  Versionen mit Zeit, Grösse und Ort ("auf diesem Gerät", "auf dem Hub", "im Backup").
+  Bei einem Ordner stehen dort die Stände, in denen sich darunter etwas geändert hat;
+  "Ansehen" öffnet den Ordner, wie er damals war. Zuerst sind es 20, "Mehr zeigen" holt
+  die nächsten.
+
+Namen sollen nicht täuschen: Was man in einem nicht sieht, auch ein Leerzeichen am Ende,
+steht als Nummer da, zum Beispiel `<U+202E>`, und in Sätzen stehen Namen in
+Anführungszeichen.
+
+Gleich nach einem Start, oder wenn viele Dateien auf einmal dazukamen, liest blackup
+zuerst den Ordner: Neue Dateien erscheinen in der Liste, sobald sie gelesen sind.
+
+#### Ein früherer Stand
+
+![Ein früherer Stand des ganzen Pools](screenshots/versions-past.png)
+
+Ein Stand ist der Pool zum Zeitpunkt eines Backups. Wähle ihn mit "Stand: Jetzt": Tage mit
+einem Stand sind fett, darunter stehen die Zeiten des Tages (die neuesten 100) und
+"Jetzt". Die Pfeile gehen zum nächsten früheren oder neueren Stand. Du schaust nur, auf
+deinen Geräten ändert sich nichts, und "Zurück zu jetzt" führt zurück.
+
+#### Etwas zurückholen
+
+Der Verlauf bietet bei jeder früheren Version:
+
+- **Als Kopie daneben:** eine Kopie im selben Ordner, mit der Zeit im Namen
+  (aus `budget-2026.ods` wird `budget-2026_2026-12-20_10-41.ods`). Nichts wird
+  überschrieben. Die Kopie gehört zum Pool, geht also auf alle Geräte und ins Backup.
+  Ab 1 GB fragt blackup zuerst.
+- **Zurücksetzen** (bei Gelöschtem: **Zurückholen**): bringt den früheren Inhalt an den
+  alten Ort, **auf allen Geräten**.
+- **Woanders speichern…:** Wähle einen Ordner, der zu keinem Pool gehört. blackup legt
+  darin einen neuen Ordner an, und was dort liegt, wird nicht synchronisiert. Die Meldung
+  am Schluss nennt diesen Ordner und den Pfad der Datei darin. Ein Ordner in einem Pool,
+  auch in einem anderen, wird abgelehnt: Was darin liegt, geht auf alle Geräte dieses
+  Pools.
+
+In einem früheren Stand gibt es für den geöffneten Ordner ausserdem "Als Kopie daneben"
+und "Ordner zurücksetzen". Zuoberst im Pool heissen sie "Kopie auf diesem Gerät
+speichern" und "Ganzen Pool zurücksetzen". Die Kopie des ganzen Pools kommt nicht in
+einen Pool: Sie kommt in deinen Downloads-Ordner, oder nach `~/blackup-restore` (den
+Wiederherstellungsordner), wenn es keinen Downloads-Ordner gibt oder er zu einem Pool
+gehört. Gehört auch der Wiederherstellungsordner zu einem, wird keine Kopie gemacht, und
+das Fenster sagt es.
+
+![Die Frage, bevor der ganze Pool zurückgesetzt wird](screenshots/versions-reset.png)
+
+**Zurücksetzen und Zurückholen fragen immer zuerst** und sagen, was passiert:
+
+- wie viele Dateien zurückkommen und wie viele wieder den alten Inhalt bekommen;
+- Dateien, die es damals noch nicht gab, **bleiben**, nichts wird gelöscht;
+- Dateien mit derselben Grösse und Zeit wie damals gelten als gleich und werden nicht
+  geschrieben;
+- was sich nicht wiederherstellen lässt, und warum;
+- was ersetzt wird, bleibt auf diesem Gerät als frühere Version, so lange der Pool
+  Versionen behält (Standard 7 Tage), kürzer, wenn sich die Datei oft ändert. Du findest
+  es im Verlauf jeder Datei. Behält der Pool keine, kommen die ersetzten Dateien trotzdem
+  nach `.stversions`, und nichts räumt sie weg.
+
+Die Frage warnt auch, wenn pausiert ist, der Pool nicht synchron ist oder Konflikte offen
+sind. In der ersten halben Sekunde nimmt sie keinen Klick auf "Zurücksetzen" an, damit
+ein Doppelklick sie nicht beantwortet.
+
+Während es läuft, zeigt eine Zeile unten, wie weit es ist, mit "Abbrechen". Du darfst
+den Tab verlassen oder das Fenster schliessen. Pro Pool läuft nur eine Wiederherstellung
+aufs Mal; eine, die in einem Terminal gestartet wurde, zählt auch. Das Ergebnis bleibt,
+bis du es ausblendest. Es sagt, wann es fertig wurde, und nennt, was ausgelassen wurde.
+Nach Abbruch oder Fehler bleibt, was schon wiederhergestellt ist; eine Kopie mit "Als
+Kopie daneben" erscheint ganz oder gar nicht.
+
+#### Ohne den Hub
+
+- Mit einer Liste von einem früheren Besuch gehen Ansehen, Suchen und Stände weiter, und
+  ein Hinweis sagt, von wann die Liste ist. Zurückholen lässt sich nur, was auf diesem
+  Gerät liegt; die anderen Knöpfe sagen "Gerade nicht möglich: Der Hub ist nicht
+  erreichbar."
+- Ohne eine solche Liste, oder ohne Hub und ohne eigenes Backup, siehst du nur, was dieses
+  Gerät aufbewahrt, und es gibt keine früheren Stände zur Wahl.
+- Ein Hub, der älter als 0.8 ist, schickt keine Liste: aktualisiere ihn.
+- "Diese Liste ist nicht vollständig" heisst, dass frühere Versionen fehlen können. Kurz
+  nach einem Update oder Neustart ist das normal; der Hinweis sagt, was zu tun ist, wenn
+  es so bleibt.
+
+Die Befehlszeile kann dasselbe:
+[backup.de.md, Abschnitt 6](backup.de.md#6-versionen-und-wiederherstellen).
 
 ### Pool-Einstellungen
 
@@ -225,7 +318,8 @@ Der Tab "Einstellungen" hat:
   nichts: Übernimm sie mit "Diese Liste übernehmen", oder speichere noch einmal,
   dann ersetzt dein Text sie.
 - **Frühere Versionen auf diesem Gerät:** wie viele Tage ersetzte und gelöschte
-  Dateien von diesem Gerät zurückgeholt werden können.
+  Dateien von diesem Gerät zurückgeholt werden können. Mit 0 bleiben keine, ausser was
+  beim Zurücksetzen ersetzt wird.
 - **Neue Geräte:** den Pool öffnen oder schliessen. Ein geschlossener
   Pool weist neue Geräte auch mit gültigem Einladungscode ab.
 - **Gerät entfernen:** ein anderes Gerät entfernen (seine Dateien bleiben

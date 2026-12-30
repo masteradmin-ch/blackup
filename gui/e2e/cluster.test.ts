@@ -22,7 +22,10 @@ describe('buildConfigs', () => {
       reconcile_interval_s: 2,
       fs_watcher_delay_s: 1,
       reconnect_interval_s: 2,
+      ssh_path: '/t/ssh',
     });
     expect(b.peer_addresses).toEqual({ IDA: ['tcp://127.0.0.1:30001'] });
+    expect(b).toMatchObject({ borg_path: '/t/borg' });
+    expect(a).not.toHaveProperty('borg_path');
   });
 });

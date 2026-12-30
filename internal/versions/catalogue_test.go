@@ -213,3 +213,72 @@ func TestKeptImpossibleTime(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 }
+
+// leftOut is a backup whose catalogue had to leave entries out.
+type leftOut struct{ archives }
+
+func (l leftOut) Catalogue(id string) (*catalogue.Catalogue, error) {
+	c, err := l.archives.Catalogue(id)
+	if err == nil {
+		c.LeftOut = 1
+	}
+	return c, err
+}
+
+// A catalogue with entries left out says so, apart from other gaps, on this
+// device and to one that asks it, also after that one stored its copy.
+func TestCatalogueWithEntriesLeftOut(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	s := NewService(Deps{Pools: pools{e.pool}, Backup: leftOut{archives{e.fake}}})
+	a, err := s.ServeCatalogue(ctx, pid, "")
+	if err != nil || !a.LeftOut || a.KeptIncomplete {
+		t.Fatalf("%v %v %v", a.LeftOut, a.KeptIncomplete, err)
+	}
+	if again, err := s.ServeCatalogue(ctx, pid, a.Revision); err != nil || !again.Unchanged || !again.LeftOut {
+		t.Fatalf("%+v %v", again, err)
+	}
+	states := func() model.ListInfo {
+		t.Helper()
+		v, err := s.States(ctx, model.StatesRequest{Pool: "projects"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.List
+	}
+	if l := states(); !l.LeftOut || !l.Incomplete || l.OtherGaps {
+		t.Fatalf("%+v", l)
+	}
+	// with something else missing, too
+	write(t, e.pool, ".stversions/locked/x~20261009-110000", "x", e.clock)
+	lock(t, filepath.Join(e.pool, ".stversions", "locked"))
+	if l, err := s.listing(ctx, model.BackupPool{ID: pid, Path: e.pool, Member: true}, false); err != nil ||
+		!l.info.LeftOut || !l.info.Incomplete || !l.info.OtherGaps {
+		t.Fatalf("%+v %v", l.info, err)
+	}
+}
+
+// The device keeps with its copy what the hub said about paths left out.
+func TestHubCopyLeftOut(t *testing.T) {
+	e := newExEnv(t)
+	b, err := json.Marshal(model.CatalogueAnswer{Kept: []model.KeptVersion{}, LeftOut: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := readAnswer(b, hubList{})
+	if err != nil || !l.leftOut || l.incomplete || l.same(hubList{}) {
+		t.Fatalf("%+v %v", l, err)
+	}
+	e.s.d.CatalogueDir = t.TempDir()
+	if err := e.s.writeCopy(pid, "hub", l); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := e.s.readCopy(pid, "hub"); err != nil || !read.leftOut {
+		t.Fatalf("%+v %v", read, err)
+	}
+	e.hubSays(nil).list.leftOut = true
+	v, err := e.s.States(context.Background(), model.StatesRequest{Pool: "projects"})
+	if err != nil || !v.List.LeftOut || !v.List.Incomplete || v.List.OtherGaps {
+		t.Fatalf("%+v %v", v.List, err)
+	}
+}

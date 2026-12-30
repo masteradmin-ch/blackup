@@ -2,18 +2,24 @@ package versions
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/masteradmin-ch/blackup/internal/api"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
@@ -127,7 +133,7 @@ func TestJob(t *testing.T) {
 	ctx := context.Background()
 	refused := func(t *testing.T, err error) {
 		t.Helper()
-		if model.KindOf(err) != model.KindConflict || err == nil || err.Error() != "a restore of this pool is already running" {
+		if model.KindOf(err) != model.KindConflict || model.CodeOf(err) != model.CodeRestoreRunning || err == nil || err.Error() != "a restore of this pool is already running" {
 			t.Errorf("%v", err)
 		}
 	}
@@ -155,7 +161,7 @@ func TestJob(t *testing.T) {
 		refused(t, err)
 		sum, err := e.s.Restore(ctx, jobRequest)
 		refused(t, err)
-		if sum.Skipped == nil {
+		if sum.Skipped == nil || sum.SkippedEntries == nil {
 			t.Error("no list")
 		}
 		<-e.begun
@@ -215,7 +221,67 @@ func TestJob(t *testing.T) {
 		if j.State != model.RestoreFailed || !strings.Contains(j.Error, `borg says \x1b[31mno`) || j.Files != 1 {
 			t.Fatalf("%+v", j)
 		}
+		if strings.Contains(j.Error, "already restored") || j.ErrorCode != "" { // the summary has the number
+			t.Errorf("%+v", j)
+		}
 		e.contents(t, "new 1", "old 2")
+	})
+	t.Run("failure with a code", func(t *testing.T) {
+		for err, want := range map[error]string{
+			model.ErrorWithCode(model.KindConflict, model.CodeHubUnreachable, "gone"): model.CodeHubUnreachable,
+			fmt.Errorf("writing: %w", syscall.ENOSPC):                                 model.CodeDiskFull,
+		} {
+			e := newJobEnv(t)
+			e.start(t)
+			e.cont <- err
+			if j := e.until(t, ended); j.State != model.RestoreFailed || j.ErrorCode != want || j.Error != err.Error() || j.Summary == nil || j.Summary.Files != 1 {
+				t.Errorf("%v: %+v", err, j)
+			}
+		}
+	})
+	t.Run("a target without permission", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root writes everywhere")
+		}
+		e, folder := newJobEnv(t), t.TempDir()
+		t.Cleanup(func() { os.Chmod(folder, 0o700) })
+		req := model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: "current", To: filepath.Join(folder, "new")}
+		os.Chmod(folder, 0) // what is in it cannot be looked at: known before it starts
+		for _, f := range []func() error{
+			func() error { _, err := e.s.RestorePreview(ctx, req); return err },
+			func() error { _, err := e.s.RestoreStart(ctx, req); return err },
+		} {
+			if err := f(); model.CodeOf(err) != model.CodeNoPermission || !strings.Contains(err.Error(), "permission denied") {
+				t.Errorf("%v", err)
+			}
+		}
+		os.Chmod(folder, 0o500)
+		if _, err := e.s.RestoreStart(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if j := e.until(t, ended); j.State != model.RestoreFailed || j.ErrorCode != model.CodeNoPermission || !strings.Contains(j.Error, "permission denied") || j.Summary != nil {
+			t.Errorf("%+v", j)
+		}
+		// The restore folder of blackup is a target like any other.
+		e.s.d.RestoreDir, req.To = folder, ""
+		if _, err := e.s.Restore(ctx, req); model.CodeOf(err) != model.CodeNoPermission {
+			t.Errorf("%v", err)
+		}
+	})
+	t.Run("names the conflict copy", func(t *testing.T) {
+		const cpy = "a.sync-conflict-20261008-100000-ABCDEFG"
+		for version, want := range map[string]string{"local:" + cpy + "~20261009-110000.txt": cpy + ".txt", "local:a~20261009-110000.txt": ""} {
+			e := newJobEnv(t)
+			write(t, e.pool, "a.txt", "now", e.clock)
+			write(t, e.pool, ".stversions/"+strings.TrimPrefix(version, "local:"), "old", e.clock.Add(-time.Hour))
+			j, err := e.s.RestoreStart(ctx, model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, Version: version, InPlace: true})
+			if err != nil || j.Name != want {
+				t.Fatalf("%+v %v", j, err)
+			}
+			if j := e.until(t, ended); j.Name != want || j.State != model.RestoreDone || j.Summary.Files != 1 {
+				t.Errorf("%+v", j)
+			}
+		}
 	})
 	t.Run("none", func(t *testing.T) {
 		e := newJobEnv(t)
@@ -480,4 +546,37 @@ func TestJobConcurrent(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+// noPool is for a server that is asked about restores only. Handler takes these
+// two methods before any request.
+type noPool struct{ api.Service }
+
+func (noPool) OpenPool(context.Context, string) error  { return nil }
+func (noPool) ClosePool(context.Context, string) error { return nil }
+
+// The window tells a refused second start by its code, through the API.
+func TestAPIRestoreRunningCode(t *testing.T) {
+	e := newJobEnv(t)
+	srv := httptest.NewServer(api.NewServer(api.Services{Pool: noPool{}, Versions: e.s}, slog.New(slog.DiscardHandler)).Handler())
+	defer srv.Close()
+	e.start(t)
+	body, err := json.Marshal(jobRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/restore/start", "/v1/restore"} {
+		resp, err := http.Post(srv.URL+path, "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got model.Error
+		err = json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if err != nil || got.Code != "restore_running" || got.Kind != model.KindConflict || got.Message != "a restore of this pool is already running" {
+			t.Errorf("%s: %d %+v %v", path, resp.StatusCode, got, err)
+		}
+	}
+	e.cont <- nil
+	e.until(t, ended)
 }

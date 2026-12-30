@@ -20,7 +20,7 @@
   import PoolSettings from './PoolSettings.svelte';
   import Versions from './Versions.svelte';
 
-  let { ref, tab = 'devices', part }: { ref: string; tab?: PoolTab; part?: Part } = $props();
+  let { ref, tab = 'devices', part, path }: { ref: string; tab?: PoolTab; part?: Part; /** Of the tab "versions". */ path?: string } = $props();
 
   const pools = poolsStore();
   // The details take a search for conflicts, and "pools" comes every second while something is transferred.
@@ -142,14 +142,13 @@
         <!-- after a failure the list stays, with what is selected in it, but it cannot say that there is nothing -->
         {#if conflicts.value}
           {@const failed = !!(conflicts.error || detail.value?.conflicts_error)}
-          <ConflictList {ref} view={conflictsView} apiLevel={connection.apiLevel} versionsHref={to('/versions')}
-                        current={connection.state === 'up' && !failed} />
+          <ConflictList {ref} view={conflictsView} apiLevel={connection.apiLevel} current={connection.state === 'up' && !failed} />
           {#if files === 0 && !failed && connection.state !== 'up'}<p class="muted">{t('board.unknown')}</p>{/if}
         {/if}
       {:else if tab === 'activity'}
         <PoolActivity id={ref} {part} />
       {:else if tab === 'versions'}
-        <Versions id={ref} />
+        <Versions id={ref} {path} />
       {:else}
         {@render waiting(detail)}
         {#if settings}

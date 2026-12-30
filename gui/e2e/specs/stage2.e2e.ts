@@ -2,6 +2,7 @@ import { browser, $, expect } from '@wdio/globals';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cli, readRun } from '../cluster';
+import { byId, confirm, go, inSight, openExplorer, openHistory, outcome } from '../page';
 
 const [A, B] = readRun();
 
@@ -20,10 +21,6 @@ const read = (p: string) => {
     return '';
   }
 };
-
-async function go(hash: string): Promise<void> {
-  await browser.execute((h) => { location.hash = h; }, hash);
-}
 
 describe('stage 2', () => {
   before(() => {
@@ -53,17 +50,22 @@ describe('stage 2', () => {
     writeFileSync(bfile, 'v2');
     await until(() => read(afile) === 'v2', 180_000, 'A never got v2');
 
-    await go('#/pool/e2e2/versions');
-    await $('#vpath').setValue('note.txt');
-    await $('button=Show versions').click();
-    const restore = $('button=Restore');
-    await restore.waitForDisplayed({ timeout: 60_000 });
-    await restore.click();
-    const target = $('section[role=status] code');
-    await target.waitForDisplayed({ timeout: 60_000 });
-    const dir = await target.getText();
-    expect(dir.startsWith(join(A.home, 'restore'))).toBe(true);
-    expect(read(join(dir, 'note.txt'))).toBe('v1');
+    await openExplorer('e2e2');
+    await byId('explorer-list-notice').waitForDisplayed(); // without a hub there is only what this device keeps
+    await expect(byId('explorer-list-hub')).toBeDisplayed();
+    await expect(byId('explorer-state')).toHaveAttribute('aria-disabled', 'true');
+    await openHistory('note.txt');
+    await byId('history-copy').click();
+    const said = await outcome();
+    const copy = /note_[\d_-]+\.txt/.exec(said)?.[0];
+    expect(read(join(A.data, 'e2e2', copy ?? 'no name'))).toBe('v1');
+    expect(read(afile)).toBe('v2');
+    await until(() => read(join(B.data, 'e2e2', copy!)) === 'v1', 180_000, 'B never got the copy');
+
+    await byId('history-reset').click();
+    await confirm();
+    await until(() => read(afile) === 'v1', 60_000, 'the file was not reset');
+    await until(() => read(bfile) === 'v1', 180_000, 'B never got the old version');
   });
 
   it('changes when something is reported, and keeps what is typed on another tab', async () => {
@@ -122,7 +124,8 @@ describe('stage 2', () => {
         { timeout: 10_000, timeoutMsg: `${hash}: heading ${heading} has no focus` });
     }
     const theme = async (value: string) => {
-      await $(`label:has(input[name="theme"][value="${value}"])`).click();
+      // the page may still be on its way to the section
+      await (await inSight($(`label:has(input[name="theme"][value="${value}"])`))).click();
       await browser.waitUntil(async () => {
         try {
           return JSON.parse(readFileSync(join(A.home, 'gui', 'gui.json'), 'utf8')).theme === value;

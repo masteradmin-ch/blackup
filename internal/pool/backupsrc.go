@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/ledger"
 	"github.com/masteradmin-ch/blackup/internal/model"
@@ -71,6 +72,7 @@ func (m *Manager) PoolTree(ctx context.Context, poolID string) (versions.Tree, e
 		t.Ignores = st.Ignores
 	}
 	m.mu.Unlock()
+	from := time.Now().Truncate(time.Second) // as StateChanged is cut
 	var err error
 	if t.Entries, err = m.d.API.Browse(ctx, DataFolderID(poolID)); err != nil {
 		return t, err
@@ -81,6 +83,7 @@ func (m *Manager) PoolTree(ctx context.Context, poolID string) (versions.Tree, e
 	all := err == nil && fs.NeedTotalItems == 0 && fs.LocalFiles == fs.GlobalFiles &&
 		fs.LocalDirectories == fs.GlobalDirectories && fs.LocalSymlinks == fs.GlobalSymlinks
 	t.MayHaveIgnored = !all
+	t.Idle = err == nil && fs.State == "idle" && !fs.StateChanged.IsZero() && fs.StateChanged.Before(from)
 	return t, nil
 }
 

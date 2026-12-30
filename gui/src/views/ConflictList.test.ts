@@ -50,7 +50,7 @@ const ok = (req: ResolveRequest): ResolveResult => ({
   items: req.items.map((i) => ({ path: i.path, current_path: '', result: 'resolved' })), resolved: req.items.length, skipped: 0,
 });
 const show = (items: ConflictItem[], over: Partial<Conflicts> = {}, apiLevel = 4) => render(ConflictList, {
-  props: { ref: 'p1', view: { files: [], items, file_count: items.length, keep_versions_s: 7 * 86400, ...over }, apiLevel, versionsHref: '#/pool/p1/versions' },
+  props: { ref: 'p1', view: { files: [], items, file_count: items.length, keep_versions_s: 7 * 86400, ...over }, apiLevel },
 });
 const file = (path: string) => screen.getByTestId(`conflict-file-${path}`);
 const click = (id: string) => fireEvent.click(screen.getByTestId(id));
@@ -118,7 +118,7 @@ describe('one entry per file', () => {
 
   it('works with a daemon at level 3 without the new facts', async () => {
     connection.apiLevel = 3;
-    render(ConflictList, { props: { ref: 'p1', view: { files: [], items: [a1] }, apiLevel: 3, versionsHref: '#' } });
+    render(ConflictList, { props: { ref: 'p1', view: { files: [], items: [a1] }, apiLevel: 3 } });
     expect(screen.queryByTestId('conflicts-retention')).toBeNull();
     await click('conflict-keep-docs/a.txt');
     await accept();
@@ -153,7 +153,14 @@ describe('choosing for one file', () => {
       { path: A2, expect: { copy: a2.copy, current: a2.current } }, { path: A1, expect: { copy: a1.copy, current: a1.current } }] }]);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByTestId('conflicts-result')).toHaveTextContent('Done for 1 file.');
-    expect(within(screen.getByTestId('conflicts-result')).getByRole('link').getAttribute('href')).toBe('#/pool/p1/versions');
+    expect(within(screen.getByTestId('conflicts-result')).getByRole('link', { name: 'Look at the earlier version' })).toHaveAttribute('href', '#/pool/p1/versions?path=docs%2Fa.txt');
+  });
+
+  it('nothing was put away: no link', async () => {
+    show([b1]);
+    await click(`conflict-take-${B1}`);
+    await accept();
+    expect(within(screen.getByTestId('conflicts-result')).queryByRole('link')).toBeNull();
   });
 
   it('uses one of several versions and puts the others away', async () => {
@@ -172,7 +179,7 @@ describe('choosing for one file', () => {
     await click(`conflict-take-${A1}`);
     await accept();
     expect(screen.getByTestId('conflict-reason-docs/a.txt')).toHaveTextContent('The version you chose is in use, but other versions are still there. Not done: disk full');
-    expect(screen.getByTestId('conflicts-result')).toHaveTextContent('1 file is left, the reason is shown there. Restore a version you did not use');
+    expect(screen.getByTestId('conflicts-result')).toHaveTextContent('1 file is left, the reason is shown there. Look at the earlier version');
   });
 
   it.each([['changed', 'changed since it was listed'], ['not_found', 'no longer there'], ['error: permission denied', 'permission denied'], ['new_reason', 'new_reason']])(
@@ -224,6 +231,7 @@ describe('bulk actions', () => {
     expect(sent().flatMap((r) => r.items.map((i) => i.path)).sort()).toEqual([A1, A2, B1, C1, I1].sort());
     expect(sent()[0]!.keep).toBe('current');
     expect(screen.getByTestId('conflicts-result')).toHaveTextContent('Done for 4 files.');
+    expect(within(screen.getByTestId('conflicts-result')).getByRole('link', { name: 'Look at the earlier versions' })).toHaveAttribute('href', '#/pool/p1/versions');
   });
 
   it('acts on the files the filter shows only', async () => {

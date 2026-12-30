@@ -197,7 +197,6 @@
   .name { flex: 1 1 220px; font-weight: 600; }
   select { min-height: 44px; min-width: 200px; padding: 0 12px; border: 1px solid var(--mut); border-radius: var(--r); background: var(--bg); color: var(--ink); }
   fieldset { border: 0; border-top: 1px solid var(--line); min-width: 0; }
-  .silent { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* one of several, side by side; the radios lie invisible on their names */
   .choice { display: flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
   .choice label { position: relative; display: flex; }

@@ -494,7 +494,8 @@ nur Alarme seiner eigenen Pools und die allgemeinen des Hubs
 
 ## 6. Versionen und Wiederherstellen
 
-Es gibt vier Quellen früherer Stände:
+Im Fenster findest du das im Tab "Frühere Versionen" eines Pools, siehe
+[gui.de.md](gui.de.md#frühere-versionen). Es gibt vier Quellen früherer Stände:
 
 | Quelle | ID | Wo |
 |---|---|---|
@@ -549,7 +550,9 @@ plan.md     2026-12-20 09:30  2.1 kB
   höchstens 200 Treffer gezeigt; gibt es mehr, steht das dabei.
 - Ohne `--at` erscheinen ignorierte Dateien nicht; mit `--at` erscheint alles,
   was die Sicherung enthält. Eine Datei, welche die Ausschlussliste ausnimmt
-  (`!/a/b` vor `/a`), erscheint samt dem ignorierten Ordner, in dem sie liegt.
+  (`!/a/b` vor `/a`), erscheint samt dem ignorierten Ordner, in dem sie liegt;
+  ein ignorierter Ordner, in dem zu viel liegt, um das herauszufinden, erscheint
+  auf jeden Fall.
   Syncthings eigene Dateien erscheinen nie;
   symbolische Links sind als `link` aufgeführt.
 - Eine Sicherung ohne Dateiliste wird ausgelassen: `--at` wählt sie nicht, und
@@ -589,8 +592,10 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>)
   `~/blackup-restore/<pool>-<timestamp>/`, mit den Pfaden relativ zum Pool
   (konfigurierbar über `restore_dir` in `config.json`). Der Pool bleibt
   unverändert.
-- `--to <folder>` muss leer sein oder noch nicht existieren und **ausserhalb**
-  des Pools liegen.
+- `--to <folder>` muss leer sein oder noch nicht existieren und **ausserhalb aller
+  Pools** dieses Geräts liegen, auch wenn ein Symlink dorthin führt: Was im
+  Ordner eines Pools liegt, geht auf alle seine Geräte. Dasselbe gilt für
+  `restore_dir`.
 - Mehrere Pfade, Dateien und Ordner gemischt sind erlaubt; Ordner kommen
   rekursiv mit Struktur. Der ganze Pool (`.`) muss allein stehen.
 - Am Ende: Ziel, Anzahl der Dateien/Ordner/Links, Bytes und was übersprungen
@@ -600,15 +605,17 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>)
   einer Version vom Hub kommt die Grösse aus der Liste auf diesem Gerät: zuerst
   `pool browse` oder `--dry-run` ausführen.
 - Pro Pool läuft immer nur eine Wiederherstellung.
-- Höchstens 1000 ausgelassene Einträge werden genannt, der Rest wird gezählt
-  ("and N more").
+- Höchstens 1000 ausgelassene Einträge werden genannt, bei sehr langen Namen
+  weniger, der Rest wird gezählt ("and N more").
 - **`the pool folder … is not there (disk not connected?)`:** Der Ordner des
   Pools oder die Markierung `.stfolder` darin fehlt, zum Beispiel weil die Platte
   nicht eingehängt ist. Dann erscheint nichts als gelöscht, und in den Pool wird
   nichts geschrieben. Stände aus der Vergangenheit lassen sich weiterhin
   durchsehen, und die Wiederherstellung in einen Ordner ausserhalb des Pools
   (`--to` oder der Standard) funktioniert für Versionen aus der Sicherung oder
-  vom Hub.
+  vom Hub. Mit `--at` sagt das Ergebnis dann, dass die Versionen auf diesem
+  Gerät nicht berücksichtigt wurden (`pool_folder_missing` mit `--json`): Das
+  Wiederhergestellte kann älter sein als das, was im Ordner liegt.
 
 ### `--beside`: eine Kopie neben dem Original
 
@@ -617,7 +624,9 @@ blackup pool restore projects notes/budget.ods --version backup:projects-2026-12
 # → Copied next to the original: /home/me/projects/notes/budget_2026-12-18_09-30.ods
 ```
 
-- Gilt für genau eine Datei oder einen Ordner, nicht für den ganzen Pool.
+- Gilt für genau eine Datei oder einen Ordner, nicht für den ganzen Pool. (Eine im Fenster
+  gemachte Kopie des ganzen Pools kommt in den Downloads-Ordner oder nach
+  `restore_dir`, nie in einen Pool.)
 - Der Name enthält die Zeit der Version (Ortszeit): bei einer Datei deren
   Änderungszeit, bei einem Ordner die Zeit des Stands. Sie steht vor der
   Dateiendung; ist der Name schon vergeben, folgen `_2`, `_3` usw.
@@ -912,5 +921,6 @@ und einen **SSH-Schlüssel**, den der Sub-Account akzeptiert.
   gelesen wurde, wird nach einigen Sekunden freigegeben, die zusammengeführten
   Listen aller Sicherungen bleiben.
 - **Pfade über 4096 Bytes oder 512 Ebenen** und Links mit einem längeren Ziel
-  stehen nicht in den Listen. Das Log des Hubs sagt, wie viele fehlen; in der
-  Sicherung sind sie trotzdem.
+  stehen nicht in den Listen. Die Liste gilt dann als unvollständig (bis keine Sicherung
+  mehr einen solchen Pfad hat und `backup reindex` gelaufen ist), das Log des Hubs sagt, wie viele fehlen, und
+  in der Sicherung sind sie trotzdem.

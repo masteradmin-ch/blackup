@@ -38,7 +38,7 @@ func readAnswer(b []byte, old hubList) (hubList, error) {
 	if err := json.Unmarshal(b, &a); err != nil {
 		return bad("%v", err)
 	}
-	l := hubList{revision: a.Revision, incomplete: a.KeptIncomplete}
+	l := hubList{revision: a.Revision, incomplete: a.KeptIncomplete, leftOut: a.LeftOut}
 	switch {
 	case a.Unchanged:
 		if a.Revision == "" || a.Revision != old.revision || len(a.Data) > 0 {
@@ -169,7 +169,7 @@ func (s *Service) writeCopy(poolID, target string, l hubList) error {
 	if err != nil {
 		return err
 	}
-	a := model.CatalogueAnswer{Revision: l.revision, Kept: l.kept, KeptIncomplete: l.incomplete}
+	a := model.CatalogueAnswer{Revision: l.revision, Kept: l.kept, KeptIncomplete: l.incomplete, LeftOut: l.leftOut}
 	if l.cat != nil {
 		if a.Data, err = catalogue.Encode(l.cat); err != nil {
 			return err

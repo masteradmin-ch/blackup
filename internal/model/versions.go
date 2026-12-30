@@ -71,7 +71,8 @@ type VersionsView struct {
 // of Version and At; To (absolute, new or empty), InPlace, Beside or none of
 // them (a new folder below the restore folder). Beside puts a copy next to the
 // original, with the version's time in its name; it needs Version and exactly
-// one path, not the whole pool.
+// one path, not the whole pool. NewFolder goes with To: the restore
+// makes that folder itself, and fails if there is something with its name.
 type RestoreRequest struct {
 	Pool    string     `json:"pool"`
 	Paths   []string   `json:"paths"`
@@ -80,6 +81,8 @@ type RestoreRequest struct {
 	To      string     `json:"to,omitempty"`
 	InPlace bool       `json:"in_place,omitempty"`
 	Beside  bool       `json:"beside,omitempty"`
+
+	NewFolder bool `json:"new_folder,omitempty"`
 }
 
 // RestoreSummary is what a restore did (Phase-3 spec §7a.5): where it wrote,
@@ -87,7 +90,12 @@ type RestoreRequest struct {
 // copy itself; it is empty if nothing could be restored, so that there is none.
 // Unchanged counts the files and links that a restore in place did not write,
 // because they are the same version already. Skipped has the first
-// MaxSkipped lines; if there were more, SkippedTotal counts all.
+// lines, up to MaxSkipped and MaxSkippedBytes; if there were more, SkippedTotal
+// counts all. SkippedEntries
+// are the same entries as Skipped, with a code for the reason.
+// PoolFolderMissing says that a restore with a time could not look at the pool
+// folder: the versions on this device were not considered, so what was restored
+// may be older than what the folder has.
 type RestoreSummary struct {
 	Target       string   `json:"target"`
 	Source       string   `json:"source"`
@@ -99,15 +107,63 @@ type RestoreSummary struct {
 	Bytes        int64    `json:"bytes"`
 	Skipped      []string `json:"skipped"`
 	SkippedTotal int      `json:"skipped_total,omitempty"`
+
+	SkippedEntries []SkippedEntry `json:"skipped_entries" tstype:"SkippedEntry[] | undefined"`
+
+	PoolFolderMissing bool `json:"pool_folder_missing,omitempty"`
 }
 
 // MaxSkipped is how many lines RestoreSummary.Skipped has at most.
 const MaxSkipped = 1000
 
-// Skip adds lines to Skipped, of which there were n.
-func (s *RestoreSummary) Skip(n int, lines ...string) {
+// MaxSkippedBytes is how many bytes the texts of Skipped and SkippedEntries have
+// together at most.
+const MaxSkippedBytes = 1 << 20
+
+// SkippedEntry is an entry that a restore leaves out. Code is one of the Skip
+// codes, or empty if none fits; Text is the reason in words. Both texts are as
+// in Line.
+type SkippedEntry struct {
+	Path string `json:"path"`
+	Code string `json:"code"`
+	Text string `json:"text"`
+}
+
+// Line is the entry as RestoreSummary.Skipped and RestorePreview.Reasons have it.
+func (e SkippedEntry) Line() string { return e.Path + ": " + e.Text }
+
+// size is how many bytes the entry has in both lists.
+func (e SkippedEntry) size() int { return 2*(len(e.Path)+len(e.Text)) + len(": ") }
+
+// Values of SkippedEntry.Code, besides CodeDiskFull.
+const (
+	SkipLinkOutside  = "link_outside"   // a link that leads out of the pool, or of the restore
+	SkipFolderThere  = "folder_there"   // a folder has the name of the file or link
+	SkipNoFolder     = "no_folder"      // something other than a folder has the name of the folder
+	SkipBelow        = "below_other"    // a folder on the way to it is a link or a file
+	SkipNoPermission = CodeNoPermission // reading or writing it is not allowed
+	SkipUnsupported  = "unsupported"    // neither file, folder nor symlink, or a further hard link
+	SkipTooLong      = "too_long"       // the name or the path is too long
+	SkipInternal     = "internal"       // one of Syncthing's own files
+)
+
+// Skip adds entries to those skipped, of which there were n. The first that has
+// no room and all after it are only counted.
+func (s *RestoreSummary) Skip(n int, entries ...SkippedEntry) {
 	total := s.SkippedCount() + n
-	s.Skipped = append(s.Skipped, lines[:min(len(lines), max(0, MaxSkipped-len(s.Skipped)))]...)
+	if s.SkippedTotal == 0 {
+		size := 0
+		for _, e := range s.SkippedEntries {
+			size += e.size()
+		}
+		for _, e := range entries {
+			if size += e.size(); size > MaxSkippedBytes || len(s.Skipped) == MaxSkipped {
+				break
+			}
+			s.Skipped = append(s.Skipped, e.Line())
+			s.SkippedEntries = append(s.SkippedEntries, e)
+		}
+	}
 	if s.SkippedTotal = 0; total > len(s.Skipped) {
 		s.SkippedTotal = total
 	}

@@ -31,6 +31,9 @@ type ExtractOptions struct {
 	copy *copyRules
 	// written, if set, counts the files as they are written.
 	written *atomic.Int64
+	// created, if set, is called for each folder, file and link that is made
+	// where there was nothing.
+	created func(rel string, dir bool)
 }
 
 const (
@@ -71,7 +74,7 @@ var (
 func Extract(r io.Reader, dest string, opt ExtractOptions) (model.RestoreSummary, error) {
 	root, err := os.OpenRoot(dest)
 	if err != nil {
-		return model.RestoreSummary{Target: dest, Skipped: []string{}}, err
+		return model.RestoreSummary{Target: dest, Skipped: []string{}, SkippedEntries: []model.SkippedEntry{}}, err
 	}
 	defer root.Close()
 	x := newExtractor(root, dest, opt)
@@ -80,7 +83,7 @@ func Extract(r io.Reader, dest string, opt ExtractOptions) (model.RestoreSummary
 }
 
 func newExtractor(root *os.Root, dest string, opt ExtractOptions) *extractor {
-	x := &extractor{root: root, dest: dest, sum: &model.RestoreSummary{Target: dest, Skipped: []string{}}, seen: map[string]bool{}}
+	x := &extractor{root: root, dest: dest, sum: &model.RestoreSummary{Target: dest, Skipped: []string{}, SkippedEntries: []model.SkippedEntry{}}, seen: map[string]bool{}}
 	x.rules = newRules(opt, lookIn(root), func(rel string) error { return x.mkdir(rel, 0o755) })
 	return x
 }
@@ -176,7 +179,7 @@ type extractor struct {
 	changed time.Time
 }
 
-func (x *extractor) skip(name, why string) {
+func (x *extractor) skip(name string, why reason) {
 	x.sum.Skip(1, refusal(name, why))
 }
 
@@ -187,7 +190,7 @@ func (x *extractor) failed(name string, err error) error {
 	if x.endsAll(err) {
 		return fmt.Errorf("writing %s failed: %w", display(name), err)
 	}
-	x.skip(name, err.Error())
+	x.skip(name, because(err))
 	return nil
 }
 
@@ -200,15 +203,25 @@ func (x *extractor) endsAll(err error) bool {
 // other problem only skips the entry.
 func (x *extractor) entry(tr *tar.Reader, h *tar.Header) error {
 	it := itemOf(h)
-	rel, why := x.admit(h.Name, it.kind, it.target)
-	if rel == "" || why != "" {
+	rel, why := x.admit(h.Name, it.kind)
+	if rel == "" || why != fine {
 		x.skipIf(h.Name, why)
 		return nil
 	}
 	it.path = rel
+	if why = x.follow(rel, it.kind, it.target); why != fine {
+		// It is not made, but what is there already may stay. No later entry
+		// goes through it: to the rules it is a link that this restore did not make.
+		if x.opt.InPlace && realParents(x.root.Lstat, rel) == nil && it.isAt(x.root) {
+			x.sum.Unchanged++
+		} else {
+			x.skip(h.Name, why)
+		}
+		return nil
+	}
 	if why, err := x.parents(path.Dir(rel)); err != nil {
 		return x.failed(h.Name, err)
-	} else if why != "" {
+	} else if why != fine {
 		x.skip(h.Name, why)
 		return nil
 	}
@@ -233,8 +246,14 @@ func (x *extractor) entry(tr *tar.Reader, h *tar.Header) error {
 // mkdir creates a folder. For a copy beside it is not left empty until finish:
 // Syncthing removes empty folders in .stversions.
 func (x *extractor) mkdir(rel string, mode fs.FileMode) error {
-	if err := x.root.Mkdir(rel, mode); err != nil || x.opt.copy == nil {
+	if err := x.root.Mkdir(rel, mode); err != nil {
 		return err
+	}
+	if x.opt.created != nil {
+		x.opt.created(rel, true)
+	}
+	if x.opt.copy == nil {
+		return nil
 	}
 	x.made = append(x.made, rel)
 	return holdFolder(x.root, rel)
@@ -254,7 +273,7 @@ func (x *extractor) dir(h *tar.Header, rel string) error {
 	if err != nil {
 		return x.failed(h.Name, err)
 	}
-	if why := blocked(model.KindDir, fi.Mode()); why != "" {
+	if why := blocked(model.KindDir, fi.Mode()); why != fine {
 		x.skip(h.Name, why)
 		return nil
 	}
@@ -269,7 +288,7 @@ func (x *extractor) dir(h *tar.Header, rel string) error {
 // file writes the entry completely under a temporary name, then installs it.
 func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 	rel := it.path
-	if _, why, err := x.occupied(rel); err != nil || why != "" {
+	if _, why, err := x.occupied(rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
@@ -291,12 +310,12 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 	}
 	// The content is what counts, but in a copy it is said if the time is wrong.
 	terr := chtimes(x.root, tmp, h.ModTime, h.ModTime)
-	if why, err := x.install(tmp, rel); err != nil || why != "" {
+	if why, err := x.install(tmp, rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
 	if terr != nil && x.opt.copy != nil {
-		x.skip(h.Name, "the changed time could not be set: "+terr.Error())
+		x.skip(h.Name, reason{text: "the changed time could not be set: " + terr.Error()})
 	}
 	x.wrote(it)
 	x.sum.Files++
@@ -311,7 +330,7 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 // installs it.
 func (x *extractor) symlink(h *tar.Header, it item) error {
 	rel := it.path
-	if _, why, err := x.occupied(rel); err != nil || why != "" {
+	if _, why, err := x.occupied(rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
@@ -319,7 +338,7 @@ func (x *extractor) symlink(h *tar.Header, it item) error {
 	if err := x.root.Symlink(h.Linkname, tmp); err != nil {
 		return x.failed(h.Name, err)
 	}
-	if why, err := x.install(tmp, rel); err != nil || why != "" {
+	if why, err := x.install(tmp, rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
@@ -328,8 +347,8 @@ func (x *extractor) symlink(h *tar.Header, it item) error {
 	return nil
 }
 
-func (x *extractor) skipIf(name, why string) {
-	if why != "" {
+func (x *extractor) skipIf(name string, why reason) {
+	if why != fine {
 		x.skip(name, why)
 	}
 }
@@ -337,39 +356,39 @@ func (x *extractor) skipIf(name, why string) {
 // occupied looks at what is at rel now: a folder means skip; anything else
 // is an error unless the restore is in place (the caller promised an empty
 // target).
-func (x *extractor) occupied(rel string) (bool, string, error) {
+func (x *extractor) occupied(rel string) (bool, reason, error) {
 	if !x.opt.InPlace && x.seen[rel] { // also one of x.late, which is not there yet
-		return true, "", fmt.Errorf("the archive contains %s twice", rel)
+		return true, fine, fmt.Errorf("the archive contains %s twice", rel)
 	}
 	fi, err := x.root.Lstat(rel)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return false, "", nil
+		return false, fine, nil
 	case err != nil:
-		return false, err.Error(), nil
+		return false, because(err), nil
 	case fi.IsDir():
 		return true, blocked(model.KindFile, fi.Mode()), nil
 	case !x.opt.InPlace:
-		return true, "", fmt.Errorf("%s already exists in %s (the target must be empty)", rel, x.dest)
+		return true, fine, fmt.Errorf("%s already exists in %s (the target must be empty)", rel, x.dest)
 	}
-	return true, "", nil
+	return true, fine, nil
 }
 
 // install puts the complete tmp in place of rel. A current rel is first kept
 // in .stversions, and never replaced unseen; on any failure it stays and tmp
 // is removed.
-func (x *extractor) install(tmp, rel string) (string, error) {
+func (x *extractor) install(tmp, rel string) (reason, error) {
 	// One more look if something came to be there in between.
 	for try := 0; ; try++ {
 		exists, why, err := x.occupied(rel)
-		if err != nil || why != "" {
+		if err != nil || why != fine {
 			_ = x.root.Remove(tmp)
 			return why, err
 		}
 		if x.opt.copy != nil && looksKept(rel) {
 			x.late = append(x.late, lateFile{tmp: tmp, rel: rel})
 			x.seen[rel] = true
-			return "", nil
+			return fine, nil
 		}
 		if exists {
 			return x.replace(tmp, rel), nil
@@ -377,19 +396,22 @@ func (x *extractor) install(tmp, rel string) (string, error) {
 		free, err := renameIfFree(x.root, tmp, rel)
 		if err == nil && free {
 			x.seen[rel] = true
-			return "", nil
+			if x.opt.created != nil {
+				x.opt.created(rel, false)
+			}
+			return fine, nil
 		}
 		if err == nil && try < maxInstall {
 			continue
 		}
 		_ = x.root.Remove(tmp)
 		if err == nil {
-			return "something else is made there again and again", nil
+			return reason{text: "something else is made there again and again"}, nil
 		}
 		if x.endsAll(err) {
-			return "", x.failed(rel, err)
+			return fine, x.failed(rel, err)
 		}
-		return err.Error(), nil
+		return because(err), nil
 	}
 }
 
@@ -398,23 +420,23 @@ const maxInstall = 3
 
 // replace puts tmp in place of the file or link rel, which is kept in
 // .stversions; the answer is why it was not possible.
-func (x *extractor) replace(tmp, rel string) string {
+func (x *extractor) replace(tmp, rel string) reason {
 	undo, err := x.keep(rel)
 	if err != nil {
 		_ = x.root.Remove(tmp)
-		return err.Error()
+		return because(err)
 	}
 	if err := renameInto(x.root, tmp, rel); err != nil {
-		why := err.Error()
+		why := because(err)
 		if uerr := undo(); uerr != nil {
-			why += "; " + uerr.Error()
+			why.text += "; " + uerr.Error()
 		}
 		_ = x.root.Remove(tmp)
 		return why
 	}
 	x.sum.Replaced++
 	x.seen[rel] = true
-	return ""
+	return fine
 }
 
 // keep gives rel a second name in .stversions under Syncthing's version

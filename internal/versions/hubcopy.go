@@ -43,6 +43,7 @@ type hubList struct {
 	revision   string               // of cat
 	kept       []model.KeptVersion
 	incomplete bool // kept has gaps
+	leftOut    bool // the catalogue lacks paths that are too long
 }
 
 // hubCopy is what this device has of one pool from one hub.
@@ -109,7 +110,9 @@ func (s *Service) listing(ctx context.Context, p model.BackupPool, refresh bool)
 	if err != nil {
 		return listing{}, err
 	}
-	l.info.Incomplete = l.info.Incomplete || incomplete || folderThere(p) != nil
+	if incomplete || folderThere(p) != nil {
+		l.info.Incomplete, l.info.OtherGaps = true, l.info.LeftOut
+	}
 	return l, nil
 }
 
@@ -138,6 +141,10 @@ func (s *Service) lists(ctx context.Context, p model.BackupPool, refresh bool) (
 		l.info.AsOf = newestState(l.cat)
 		l.info.Incomplete = l.info.Incomplete || l.cat.Incomplete ||
 			slices.ContainsFunc(l.cat.States, func(st catalogue.State) bool { return st.Unknown })
+		l.info.LeftOut = l.info.LeftOut || l.cat.LeftOut > 0
+	}
+	if l.info.LeftOut { // so far Incomplete stands for everything else
+		l.info.Incomplete, l.info.OtherGaps = true, l.info.Incomplete
 	}
 	return l, nil
 }
@@ -168,6 +175,7 @@ func (s *Service) fromHub(poolID string) listing {
 		l.hub = c.list.kept
 	}
 	l.info.Incomplete, l.info.Reachable, l.info.Problem = c.list.incomplete, c.reachable, c.problem
+	l.info.LeftOut = c.list.leftOut
 	return l
 }
 
@@ -284,7 +292,7 @@ func (s *Service) fetch(poolID string, c *hubCopy, old hubList) {
 }
 
 func (l hubList) same(o hubList) bool {
-	return l.revision == o.revision && l.incomplete == o.incomplete && slices.Equal(l.kept, o.kept)
+	return l.revision == o.revision && l.incomplete == o.incomplete && l.leftOut == o.leftOut && slices.Equal(l.kept, o.kept)
 }
 
 // askCatalogue asks the hub for what has changed since old.

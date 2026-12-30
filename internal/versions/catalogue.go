@@ -98,6 +98,7 @@ func (s *Service) ServeCatalogue(ctx context.Context, poolID, revision string) (
 		if err != nil {
 			return model.CatalogueAnswer{}, err
 		}
+		a.LeftOut = c.LeftOut > 0
 		a.Revision = c.Revision()
 		a.Unchanged = a.Revision == revision
 		if !a.Unchanged {

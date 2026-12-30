@@ -209,6 +209,15 @@ func TestBesideOwnDevice(t *testing.T) {
 	beside(t, e.s, "sub", "current")
 	dir = "sub" + stamp(e.clock)
 	wantAdded(t, before, e.pool, dir, dir+"/x", dir+"/y")
+
+	for id := range e.s.copied.pools { // the explorer lists them before Syncthing knows them
+		if got := e.s.copied.waiting(id, &content{}, 0); len(got) != 5 || got[dir].last != dir || got[name].last != name {
+			t.Fatalf("%v", got)
+		}
+	}
+	if len(e.s.copied.pools) != 1 {
+		t.Fatal(e.s.copied.pools)
+	}
 }
 
 func TestBesideFromHub(t *testing.T) {
@@ -1029,7 +1038,7 @@ func TestFullDisk(t *testing.T) {
 	for name, req := range tooBig {
 		asked = nil
 		err := restore(req)
-		if model.KindOf(err) != model.KindConflict || !strings.Contains(err.Error(), "not enough free space: needs 69.2 MB, 68.2 MB free") {
+		if model.KindOf(err) != model.KindConflict || model.CodeOf(err) != model.CodeDiskFull || !strings.Contains(err.Error(), "not enough free space: needs 69.2 MB, 68.2 MB free") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if want := map[bool]string{true: to, false: e.pool}[req.To != ""]; name != "default" && !slices.Equal(asked, []string{want}) {
@@ -1162,5 +1171,27 @@ func TestRemoveWorkIsResumed(t *testing.T) {
 	os.Chmod(filepath.Join(dir, name, "a"), 0o755)
 	if err := removeWork(root, name); err != nil || len(snapshot(t, dir)) != 0 {
 		t.Fatal(err, snapshot(t, dir))
+	}
+}
+
+// The sweep leaves the working folders of this process alone, however old the
+// clock of the disk makes them look.
+func TestSweepWorkLeavesOwn(t *testing.T) {
+	pool := t.TempDir()
+	w, err := newWorkFolder(pool, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sweepWork(pool, time.Now().Add(100*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(pool, w.name)); err != nil {
+		t.Fatalf("the copy that is running was removed: %v", err)
+	}
+	if err := w.remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(pool, w.name)); !os.IsNotExist(err) {
+		t.Fatal("left behind", err)
 	}
 }

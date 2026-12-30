@@ -7,6 +7,7 @@ from cluster import DeskError, expect
 
 HEADER = "blackup – "  # first tooltip line, U+2013 (gui/src/lib/desktop.svelte.ts)
 ACT = "link|button|toggle button|page tab|menu item|radio button|check box"  # HTML buttons are "button" (R5)
+STATUS = "status bar|statusbar"                                                 # role="status" of the page
 RETRY = (LookupError, DeskError)
 
 
@@ -42,7 +43,12 @@ def open_window(d):
 
 
 def click(d, name, role=ACT, nth=0, timeout=10):
-    return d.desk("click", role, name, "--nth", nth, "--timeout", timeout)
+    return d.desk("click", role, name, "--nth", nth, "--timeout", timeout, timeout=timeout + 50)
+
+
+def click_in(d, row, name, role="button", container="list item", timeout=30):
+    """Clicks in the first row (or dialog ...) with this text."""
+    return d.desk("click-in", container, row, role, name, "--timeout", timeout, timeout=timeout + 50)
 
 
 def nav(d, label):
@@ -100,6 +106,45 @@ def open_conflicts(d, pool):
     tab(d, r"Conflicts( \(\d+\))?")        # the count follows once they are loaded
 
 
+# title of the notice when the hub does not answer; another problem with its list has another one
+HUB_AWAY = r"\b[Tt]he hub (?:cannot be reached|took too long)\b"
+
+
+def quoted(name):
+    """Pattern of a name as it stands in a sentence of the explorer."""
+    return r"“\s*" + re.escape(name) + r"\s*”"
+
+
+def open_versions(d, pool):
+    """The tab "Earlier versions", which starts with the pool as it is now."""
+    open_pool(d, pool)
+    tab(d, "Earlier versions")
+    wait_text(d, "State: now", 15)
+
+
+def file_row(name):
+    """Pattern of a row in the list of files, also when its history is open."""
+    return r"^(?:File|Folder|Link)\s+" + re.escape(name) + r"(?!\S)"
+
+
+def open_folder(d, name):
+    click_in(d, file_row(name), re.escape(name))
+
+
+def open_history(d, name):
+    click_in(d, file_row(name), "History of " + re.escape(name))
+    wait_row(d, file_row(name) + r".*\bClose\b", 30)
+
+
+ANY_PLACE = "(?:on this device|on the hub|in the backup)"
+
+
+def version(place):
+    """Pattern of a version in the open history: "on this device", "on the
+    hub" or "in the backup". It starts with its time, unlike the file's row."""
+    return r"^(?!(?:File|Folder|Link)\s).*\b" + place + r"\b"
+
+
 def fill(d, name, text):
     return d.desk("fill", name, text)
 
@@ -116,6 +161,20 @@ def wait_row(d, pattern, timeout=30, role="list item"):
         hit = next((r for r in rs if re.search(pattern, r, re.I)), None)
         return expect(hit, hit, f"rows {_short(rs)}")
     return poll.until(ok, timeout, f"{role} matching {pattern!r} on {d.role}", retry_on=RETRY)
+
+
+def wait_status(d, pattern, timeout=60):
+    """What the page announces, names in it included."""
+    return wait_row(d, pattern, timeout, role=STATUS)
+
+
+def wait_question(d, title, timeout=60):
+    """The text of the dialog with this title."""
+    return wait_row(d, title, timeout, role="dialog")
+
+
+def answer(d, title, button):
+    click_in(d, title, button, container="dialog")
 
 
 def quit_gui(d):

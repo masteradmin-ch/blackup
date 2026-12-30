@@ -82,7 +82,7 @@ describe('PoolDetail: head and tabs', () => {
     render(PoolDetail, { props: { ref: 'p1', tab: 'versions' } });
     await settle();
     expect(screen.getByRole('tab', { name: 'Earlier versions' })).toHaveAttribute('aria-selected', 'true');
-    expect(within(screen.getByRole('tabpanel', { name: 'Earlier versions' })).getByRole('button', { name: 'Show versions' })).toBeInTheDocument();
+    expect(within(screen.getByRole('tabpanel', { name: 'Earlier versions' })).getByTestId('explorer-old-daemon')).toBeInTheDocument();
   });
 
   it('a pool that needs the user says so as the sidebar does', async () => {

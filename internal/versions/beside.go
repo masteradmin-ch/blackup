@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -76,6 +77,11 @@ func removeWork(root *os.Root, dir string) error {
 	}
 	return root.RemoveAll(dir)
 }
+
+// ownWork holds the names of the working folders that this process made. The
+// sweep leaves them alone: their time may look old, with a clock that was set
+// back or a disk that keeps it roughly.
+var ownWork sync.Map
 
 // Test seams: the step that gives a copy its name, and whether two folders are on
 // one file system, so that it can work.
@@ -242,7 +248,7 @@ func (x *extractor) checkMoved(pool *os.Root, name string, sum *model.RestoreSum
 		if !isMissing(err) {
 			return false
 		}
-		sum.Skip(1, display(rel)+": deleted by Syncthing's cleanup of earlier versions; copy it once more")
+		sum.Skip(1, refusal(rel, reason{text: "deleted by Syncthing's cleanup of earlier versions; copy it once more"}))
 		return true
 	}
 	for _, d := range x.dirs {
@@ -307,6 +313,7 @@ func newWorkFolder(poolDir, rel string) (_ *workFolder, err error) {
 	}
 	defer versions.Close()
 	name := WorkPrefix + strconv.FormatUint(rand.Uint64(), 36)
+	ownWork.Store(name, nil) // before the sweep can see the folder
 	if err = versions.Mkdir(name, 0o700); err != nil {
 		return nil, err
 	}
@@ -418,7 +425,7 @@ func enterFolder(at *os.Root, name string) (*os.Root, error) {
 // restoreBeside puts the version that g brings beside its original. state is the
 // time in the name of a folder; a file or link has its own changed time.
 func (s *Service) restoreBeside(ctx context.Context, p model.BackupPool, g group, state time.Time, written *atomic.Int64) (model.RestoreSummary, error) {
-	nothing := model.RestoreSummary{Source: g.label, Skipped: []string{}}
+	nothing := model.RestoreSummary{Source: g.label, Skipped: []string{}, SkippedEntries: []model.SkippedEntry{}}
 	rel := g.top()
 	if err := s.checkSpace(ctx, p, []group{g}, p.Path, false); err != nil {
 		return nothing, err
@@ -428,7 +435,7 @@ func (s *Service) restoreBeside(ctx context.Context, p model.BackupPool, g group
 	}
 	w, err := newWorkFolder(p.Path, rel)
 	if err != nil {
-		return nothing, err
+		return nothing, ofTarget(err)
 	}
 	defer func() {
 		if err := w.remove(); err != nil {
@@ -443,13 +450,13 @@ func (s *Service) restoreBeside(ctx context.Context, p model.BackupPool, g group
 		err := x.run(r)
 		return *x.sum, err
 	})
-	nothing.Skip(sum.SkippedCount(), sum.Skipped...)
+	nothing.Skip(sum.SkippedCount(), sum.SkippedEntries...)
 	if err != nil {
 		return nothing, err
 	}
 	if sum.Files+sum.Links == 0 && (sum.Dirs == 0 || len(sum.Skipped) > 0) {
 		if len(sum.Skipped) == 0 {
-			nothing.Skip(1, display(rel)+": not in "+g.label)
+			nothing.Skip(1, refusal(rel, reason{text: "not in " + g.label}))
 		}
 		return nothing, nil
 	}
@@ -461,8 +468,9 @@ func (s *Service) restoreBeside(ctx context.Context, p model.BackupPool, g group
 	}
 	name, err := w.place(rel, state, x.changed)
 	if err != nil {
-		return nothing, err
+		return nothing, ofTarget(err)
 	}
+	s.copied.add(p.ID, name, s.d.Now())
 	x.checkMoved(w.pool, name, &sum)
 	sum.Source, sum.Target = g.label, filepath.Join(p.Path, filepath.FromSlash(name))
 	s.d.Log.Info("restored beside the original", "pool", p.Name, "target", sum.Target, "source", sum.Source, "files", sum.Files)
@@ -580,7 +588,8 @@ func (s *Service) stateTime(ctx context.Context, p model.BackupPool, version str
 }
 
 // SweepWork removes working folders from before this service was made: a daemon
-// left them behind when it died. It is for the start of the daemon.
+// left them behind when it died. Those of this process stay. It is for the start
+// of the daemon.
 func (s *Service) SweepWork(ctx context.Context) {
 	pools, err := s.backupPools(ctx)
 	if err != nil {
@@ -616,7 +625,7 @@ func sweepWork(poolDir string, started time.Time) error {
 	defer versions.Close()
 	entries, err := readFolder(versions, ".")
 	for _, e := range entries {
-		if !e.IsDir() {
+		if _, own := ownWork.Load(e.Name()); own || !e.IsDir() {
 			continue
 		}
 		ours, ierr := isWork(versions, e.Name())

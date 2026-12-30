@@ -252,6 +252,26 @@ func TestPoolTreeAndFile(t *testing.T) {
 			t.Fatalf("%+v: %+v %v", x.fs, tr, err)
 		}
 	}
+	// The times are cut to the second: only a second that is over says that
+	// nothing went on while the tree was read.
+	now := time.Now()
+	for _, x := range []struct {
+		state   string
+		changed time.Time
+		want    bool
+	}{
+		{"idle", now.Add(-time.Minute), true},
+		{"scanning", now.Add(-time.Minute), false},
+		{"error", now.Add(-time.Minute), false},
+		{"idle", now.Truncate(time.Second), false},
+		{"idle", now.Add(time.Minute), false},
+		{"idle", time.Time{}, false}, // it has not begun
+	} {
+		e.fake.StatusM[folder] = syncthing.FolderStatus{State: x.state, StateChanged: x.changed}
+		if tr, err := e.m.PoolTree(ctx, id); err != nil || tr.Idle != x.want {
+			t.Fatalf("%+v: %+v %v", x, tr, err)
+		}
+	}
 	e.fake.StatusM[folder] = syncthing.FolderStatus{}
 	e.fake.Fail["FolderStatus"] = errors.New("x")
 	if tr, err := e.m.PoolTree(ctx, id); err != nil || !tr.MayHaveIgnored {

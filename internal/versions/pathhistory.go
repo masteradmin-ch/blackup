@@ -35,7 +35,7 @@ func (s *Service) PathHistory(ctx context.Context, req model.PathHistoryRequest)
 	if err != nil {
 		return model.PathHistoryView{}, err
 	}
-	v := model.PathHistoryView{Path: rel, Kind: model.KindDir, Entries: []model.PathHistoryEntry{}}
+	v := model.PathHistoryView{Path: rel, Kind: model.KindDir, There: isDir || cur != nil, Entries: []model.PathHistoryEntry{}}
 	old := newPast(l)
 	old.addLocal(c.kept, l.info)
 	old.kept = append(old.kept, nowKept(rel, kept)) // c is some seconds old
@@ -51,7 +51,7 @@ func (s *Service) PathHistory(ctx context.Context, req model.PathHistoryRequest)
 		}
 		switch {
 		case (cur != nil || gone == "") && len(all) > 0:
-			v.Kind = all[0].kind // the current one is the first
+			v.Kind = all[0].Kind // the current one is the first
 		case gone != "":
 			v.Kind = gone
 		default:
@@ -60,9 +60,11 @@ func (s *Service) PathHistory(ctx context.Context, req model.PathHistoryRequest)
 		slices.SortStableFunc(all, func(a, b fileEntry) int {
 			return cmp.Or(b.Time.Compare(a.Time), sourceRank[a.Source]-sourceRank[b.Source])
 		})
-		for _, e := range all[min(req.Offset, len(all)):] {
+		page, more := cut(all, req.Offset, historyPage)
+		for _, e := range page {
 			v.Entries = append(v.Entries, e.PathHistoryEntry)
 		}
+		v.More = more
 		return v, nil
 	}
 	if l.cat != nil {
@@ -70,7 +72,7 @@ func (s *Service) PathHistory(ctx context.Context, req model.PathHistoryRequest)
 		if err != nil {
 			return model.PathHistoryView{}, err
 		}
-		page, more := cut(states, req.Offset, statesPage)
+		page, more := cut(states, req.Offset, historyPage)
 		v.Entries, v.More = append(v.Entries, page...), more
 	}
 	return v, nil
@@ -107,7 +109,7 @@ func nowKept(rel string, files []model.FileVersion) []model.KeptVersion {
 // fileEntry is an entry with what tells whether another one is the same.
 type fileEntry struct {
 	model.PathHistoryEntry
-	kind, target string
+	target string // of a link
 }
 
 // distinct finds out whether an entry is the same version as an earlier one: a
@@ -134,13 +136,16 @@ func newDistinct() *distinct {
 }
 
 // add reports whether no earlier entry is the same as e; only then e counts for
-// later ones.
+// later ones. A file without a time is the same as none.
 func (d *distinct) add(e fileEntry) bool {
-	if e.kind == model.KindLink {
+	if e.Kind == model.KindLink {
 		k := entryKey{name: e.Name, target: e.target}
 		known := d.links[k]
 		d.links[k] = true
 		return !known
+	}
+	if e.Time.IsZero() { // it could not be sent: see sendable
+		return true
 	}
 	second := entryKey{name: e.Name, size: e.Size, at: e.Time.Unix()}
 	g, whole := d.seconds[second], e.Time.Nanosecond() == 0
@@ -173,13 +178,13 @@ func fileHistory(ctx context.Context, poolDir, rel string, cur *model.FileVersio
 		}
 	}
 	entry := func(id, source string, at time.Time, size int64, name string) fileEntry {
-		return fileEntry{kind: model.KindFile, PathHistoryEntry: model.PathHistoryEntry{ID: id, Source: source, Time: sendable(at), Size: size, Name: name,
+		return fileEntry{PathHistoryEntry: model.PathHistoryEntry{ID: id, Source: source, Kind: model.KindFile, Time: sendable(at), Size: size, Name: name,
 			Current: source == model.SourceCurrent, Reachable: source == model.SourceCurrent || source == model.SourceLocal || l.info.Reachable}}
 	}
 	if cur != nil {
 		e := entry(cur.ID, cur.Source, cur.Mtime, cur.Size, "")
 		if target, err := os.Readlink(filepath.Join(poolDir, filepath.FromSlash(rel))); err == nil {
-			e.kind, e.target = model.KindLink, target
+			e.Kind, e.target = model.KindLink, target
 		}
 		add(e)
 	}
@@ -203,8 +208,8 @@ func fileHistory(ctx context.Context, poolDir, rel string, cur *model.FileVersio
 		if v.Type != "d" {
 			last := old.states[v.In[len(v.In)-1][1]]
 			e := entry(stateID(last), model.SourceBackup, v.Mtime, v.Size, "")
-			e.kind, e.target = versionKind(v), ""
-			if e.kind == model.KindLink {
+			e.Kind, e.target = versionKind(v), ""
+			if e.Kind == model.KindLink {
 				e.target = v.Target
 			}
 			add(e)
@@ -267,7 +272,7 @@ func folderHistory(ctx context.Context, c *catalogue.Catalogue, rel string, vs [
 		ch := changes[i]
 		sum.is, sum.files, sum.bytes = sum.is+ch.is, sum.files+ch.files, sum.bytes+ch.bytes
 		if ch.any && sum.is > 0 {
-			out = append(out, model.PathHistoryEntry{ID: stateID(st), Source: model.SourceBackup, Time: st.Time,
+			out = append(out, model.PathHistoryEntry{ID: stateID(st), Source: model.SourceBackup, Kind: model.KindDir, Time: st.Time,
 				Size: sum.bytes, Files: sum.files, Reachable: reachable})
 		}
 	}

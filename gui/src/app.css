@@ -63,13 +63,15 @@ h2 { font-size: 18px; font-weight: 700; margin: 20px 0 8px; }
 .mono { font-family: ui-monospace, monospace; word-break: break-all; }
 /* long names: cut visually only, the full text stays in the DOM and title */
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* only for screen readers */
+.silent { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); font-weight: 600; text-decoration: none; cursor: pointer; }
-.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn:hover:not(:disabled, [aria-disabled='true']) { border-color: var(--ink); }
 .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--accfg); }
 .btn.danger { color: var(--warn); }
-.btn.danger:hover:not(:disabled) { border-color: var(--warn); }
-.btn:disabled { opacity: 0.55; cursor: default; }
+.btn.danger:hover:not(:disabled, [aria-disabled='true']) { border-color: var(--warn); }
+.btn:disabled, .btn[aria-disabled='true'] { opacity: 0.55; cursor: default; }
 
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
 .field label { font-weight: 600; }
@@ -109,7 +111,9 @@ h2 { font-size: 18px; font-weight: 700; margin: 20px 0 8px; }
 
 .backdrop { position: fixed; inset: 0; z-index: 9; background: rgb(0 0 0 / 0.45); display: grid; place-items: center; padding: 16px; }
 .dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--r2); padding: 18px; width: min(460px, 100%); max-height: 100%; overflow: auto; }
+.dialog.wide { width: min(580px, 100%); }
 /* it only holds the focus so that Escape works; its controls show theirs */
 .dialog:focus { outline: none; }
-.dialog h2 { margin-top: 0; }
-.dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dialog h2 { margin-top: 0; overflow-wrap: anywhere; }
+/* a long text scrolls below its answers */
+.dialog .actions { position: sticky; bottom: -18px; padding: 12px 0 18px; background: var(--panel); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 6px 0 -18px; }

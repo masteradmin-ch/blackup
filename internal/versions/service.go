@@ -47,6 +47,9 @@ type Deps struct {
 	Tree       func(ctx context.Context, poolID string) (Tree, error)
 	File       func(ctx context.Context, poolID, path string) (info syncthing.FileInfo, ok bool, err error)
 	RestoreDir string
+	// WatcherDelay is how long Syncthing waits after a change in a pool before it
+	// scans that.
+	WatcherDelay time.Duration
 	// FreeSpace is how many bytes can be written to the file system of a
 	// folder; nil: a restore does not check it.
 	FreeSpace func(dir string) (int64, error)
@@ -88,6 +91,7 @@ type Service struct {
 	started      time.Time // when it was made
 	copies       *hubCopies
 	contents     contents
+	copied       copied
 	jobs         restoreJobs
 	served       served
 }
@@ -180,10 +184,10 @@ func poolRel(p model.BackupPool, in string) (string, error) {
 }
 
 // within returns p relative to root if p lies inside root, also when one of
-// them is reached through a symlink (e.g. /home -> /var/home).
+// them is reached through a symlink (e.g. /home -> /var/home) or is not there.
 func within(root, p string) (string, bool) {
 	roots := []string{filepath.Clean(root)}
-	if r, err := filepath.EvalSymlinks(root); err == nil {
+	if r, ok := evalExisting(root); ok {
 		roots = append(roots, r)
 	}
 	ps := []string{filepath.Clean(p)}
@@ -202,14 +206,23 @@ func within(root, p string) (string, bool) {
 }
 
 // evalExisting resolves the symlinks in the longest existing prefix of p
-// (the rest may be deleted: that is what restores are for).
+// (the rest may be deleted: that is what restores are for). A symlink to
+// something that is not there, like a disk that is not mounted, is followed too.
 func evalExisting(p string) (string, bool) {
 	p, rest := filepath.Clean(p), ""
-	for {
+	for links := 0; ; {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			return filepath.Join(r, rest), true
 		}
 		parent := filepath.Dir(p)
+		if link, err := os.Readlink(p); err == nil && links < maxLinkHops {
+			links++
+			if real, err := filepath.EvalSymlinks(parent); err == nil && !filepath.IsAbs(link) {
+				link = filepath.Join(real, link)
+			}
+			p = filepath.Clean(link)
+			continue
+		}
 		if parent == p {
 			return "", false
 		}
@@ -384,6 +397,9 @@ func spelling(ctx context.Context, look finder, p model.BackupPool, rel string) 
 	return v.Path, nil
 }
 
+// notBrought names a path of a request that brings nothing.
+func notBrought(rel, why string) model.SkippedEntry { return model.SkippedEntry{Path: rel, Text: why} }
+
 // group is one source of a restore: everything from one archive, or the
 // local files to pack into a tar. An archive or a hub gives everything at or
 // below paths, local entries come under their own names.
@@ -393,7 +409,10 @@ type group struct {
 	paths      []string     // for an archive or the hub
 	local      []localEntry // for current/local versions
 	label      string
+	file       bool // --at chose a file among them, which this device could have
 }
+
+func (g group) hasFile() bool { return g.file }
 
 func overlap(ps []string) bool {
 	for i, a := range ps {
@@ -409,7 +428,7 @@ func overlap(ps []string) bool {
 // Restore brings back one version, or what was there at a time. It is tied to
 // ctx; see RestoreStart for one that is not.
 func (s *Service) Restore(ctx context.Context, req model.RestoreRequest) (model.RestoreSummary, error) {
-	nothing := model.RestoreSummary{Skipped: []string{}}
+	nothing := model.RestoreSummary{Skipped: []string{}, SkippedEntries: []model.SkippedEntry{}}
 	p, err := s.pool(ctx, req.Pool)
 	if err != nil {
 		return nothing, err
@@ -453,6 +472,9 @@ func restorePaths(p model.BackupPool, req model.RestoreRequest) ([]string, error
 		}
 		rels = append(rels, rel)
 	}
+	if req.NewFolder && req.To == "" {
+		return usage("a new folder needs --to")
+	}
 	if len(rels) > 1 && slices.Contains(rels, "") {
 		return usage("the pool root (.) must be the only path to restore")
 	}
@@ -464,7 +486,7 @@ func restorePaths(p model.BackupPool, req model.RestoreRequest) ([]string, error
 
 // choose decides where each path of a request comes from, see plan. look must
 // not be nil.
-func (s *Service) choose(ctx context.Context, p model.BackupPool, req model.RestoreRequest, look finder) ([]group, time.Time, []string, error) {
+func (s *Service) choose(ctx context.Context, p model.BackupPool, req model.RestoreRequest, look finder) ([]group, time.Time, []model.SkippedEntry, error) {
 	rels, err := restorePaths(p, req)
 	if err != nil {
 		return nil, time.Time{}, nil, err
@@ -487,6 +509,9 @@ func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.Res
 		if sum.Skipped == nil { // also with an error it is a list
 			sum.Skipped = []string{}
 		}
+		if sum.SkippedEntries == nil {
+			sum.SkippedEntries = []model.SkippedEntry{}
+		}
 	}()
 	if needsFolder(req) {
 		if err := folderThere(p); err != nil {
@@ -504,7 +529,7 @@ func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.Res
 	if req.Beside {
 		return s.restoreBeside(ctx, p, groups[0], s.stateTime(ctx, p, req.Version, when), written)
 	}
-	target, made, err := s.target(p, req, when)
+	target, made, err := s.target(ctx, p, req, when)
 	if err != nil {
 		return model.RestoreSummary{}, err
 	}
@@ -512,8 +537,13 @@ func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.Res
 		removeEmpty(made)
 		return model.RestoreSummary{}, err
 	}
-	total := model.RestoreSummary{Target: target}
+	total := model.RestoreSummary{Target: target, PoolFolderMissing: req.At != nil && slices.ContainsFunc(groups, group.hasFile) && unseen(p)}
 	total.Skip(len(skipped), skipped...)
+	var created func(rel string, dir bool)
+	if req.InPlace {
+		created = s.broughtBack(ctx, p.ID)
+		defer func() { s.copied.ended(p.ID, s.d.Now()) }()
+	}
 	var labels []string
 	for _, g := range groups {
 		sum, err := s.runGroup(ctx, p, g, func(r io.Reader, opt ExtractOptions) (model.RestoreSummary, error) {
@@ -522,7 +552,7 @@ func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.Res
 					return model.RestoreSummary{}, err
 				}
 			}
-			opt.InPlace, opt.written = req.InPlace, written
+			opt.InPlace, opt.written, opt.created = req.InPlace, written, created
 			return Extract(r, target, opt)
 		})
 		total.Files += sum.Files
@@ -531,7 +561,7 @@ func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.Res
 		total.Replaced += sum.Replaced
 		total.Unchanged += sum.Unchanged
 		total.Bytes += sum.Bytes
-		total.Skip(sum.SkippedCount(), sum.Skipped...)
+		total.Skip(sum.SkippedCount(), sum.SkippedEntries...)
 		labels = append(labels, g.label)
 		total.Source = strings.Join(labels, ", ")
 		if err != nil {
@@ -546,6 +576,17 @@ func (s *Service) restore(ctx context.Context, p model.BackupPool, req model.Res
 	return total, nil
 }
 
+// unseen reports that nothing in the pool folder could be looked at: it is not
+// there, or is the empty folder of a disk that is not mounted. Without only the
+// marker the files are found all the same.
+func unseen(p model.BackupPool) bool {
+	if folderThere(p) == nil {
+		return false
+	}
+	es, err := os.ReadDir(p.Path)
+	return err != nil || len(es) == 0
+}
+
 // brokenOff adds to err that n files are restored already: what is the same
 // version is not written once more.
 func brokenOff(err error, n int) error {
@@ -554,8 +595,16 @@ func brokenOff(err error, n int) error {
 		were = "file was"
 	}
 	msg := fmt.Errorf("%w; %d %s already restored; run it again to finish", err, n, were)
-	return model.WithCode(model.KindOf(err), model.CodeOf(err), msg)
+	return model.WithCode(model.KindOf(err), model.CodeOf(err), brokenOffError{msg, err})
 }
+
+// brokenOffError is the text of brokenOff; cause is what it adds to.
+type brokenOffError struct {
+	error
+	cause error
+}
+
+func (e brokenOffError) Unwrap() error { return e.cause }
 
 // runGroup streams one group through extract (Extract, with options that pick
 // what belongs to the group), until ctx ends. The producer (borg's export
@@ -567,7 +616,7 @@ func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, ext
 	// Not every producer looks at ctx: the restore ends with it all the same.
 	defer context.AfterFunc(ctx, func() { pw.CloseWithError(ctx.Err()) })()
 	done := make(chan error, 1)
-	var localSkipped []string // written before done is sent
+	var localSkipped []model.SkippedEntry // written before done is sent
 	go func() {
 		var err error
 		switch {
@@ -627,10 +676,10 @@ func (s *Service) runGroup(ctx context.Context, p model.BackupPool, g group, ext
 	// like everything else that is left out. That does not stop a copy beside
 	// either: the rest is worth having. (A file that shrinks while it is read
 	// breaks the stream.)
-	all := model.RestoreSummary{Skipped: []string{}}
+	all := model.RestoreSummary{Skipped: []string{}, SkippedEntries: []model.SkippedEntry{}}
 	all.Skip(len(localSkipped), localSkipped...)
-	all.Skip(sum.SkippedCount(), sum.Skipped...)
-	sum.Skipped, sum.SkippedTotal = all.Skipped, all.SkippedTotal
+	all.Skip(sum.SkippedCount(), sum.SkippedEntries...)
+	sum.Skipped, sum.SkippedTotal, sum.SkippedEntries = all.Skipped, all.SkippedTotal, all.SkippedEntries
 	// The producer's error is the cause when the stream broke because of it.
 	if perr != nil && (err == nil || errors.Is(err, perr)) {
 		err = perr
@@ -657,9 +706,10 @@ func (u untilDone) Read(b []byte) (int, error) {
 
 // targetDir is the folder of a restore (spec §7a.5): the pool itself, --to (new
 // or empty), or the restore folder, in which target makes a new one. A target
-// that is not the pool must lie outside it (it would sync, and a restore of the
-// current state would copy into itself). It may not exist yet.
-func (s *Service) targetDir(p model.BackupPool, req model.RestoreRequest) (string, error) {
+// that is not the pool must lie outside of all pools (it would sync, and a
+// restore of the current state would copy into itself). It may not exist yet,
+// and must not with NewFolder.
+func (s *Service) targetDir(ctx context.Context, p model.BackupPool, req model.RestoreRequest) (string, error) {
 	if req.InPlace || req.Beside {
 		return p.Path, nil
 	}
@@ -668,13 +718,28 @@ func (s *Service) targetDir(p model.BackupPool, req model.RestoreRequest) (strin
 			return "", model.Errorf(model.KindUsage, "no restore folder is configured; name one with --to")
 		}
 		if _, inside := within(p.Path, s.d.RestoreDir); inside {
-			return "", model.Errorf(model.KindUsage, "the restore folder %s lies inside the pool; name a target outside it with --to", s.d.RestoreDir)
+			return "", model.ErrorWithCode(model.KindUsage, model.CodeInsidePool, "the restore folder %s lies inside the pool; name a target outside it with --to", s.d.RestoreDir)
+		}
+		if other, err := s.poolAround(ctx, s.d.RestoreDir); err != nil {
+			return "", err
+		} else if other != "" {
+			return "", model.ErrorWithCode(model.KindUsage, model.CodeInsidePool, "the restore folder %s lies inside the pool %q, whose devices would all get the copy; name a target outside of all pools with --to", s.d.RestoreDir, other)
 		}
 		return s.d.RestoreDir, nil
 	}
 	to := filepath.Clean(req.To)
 	if _, inside := within(p.Path, to); inside {
-		return "", model.Errorf(model.KindUsage, "restore target must be outside the pool; use --in-place to write into the pool")
+		return "", model.ErrorWithCode(model.KindUsage, model.CodeInsidePool, "restore target must be outside the pool; use --in-place to write into the pool")
+	}
+	if other, err := s.poolAround(ctx, to); err != nil {
+		return "", err
+	} else if other != "" {
+		return "", model.ErrorWithCode(model.KindUsage, model.CodeInsidePool, "the target %s lies inside the pool %q, whose devices would all get the copy; name one outside of all pools", to, other)
+	}
+	if req.NewFolder {
+		if _, err := os.Lstat(to); err == nil {
+			return "", targetExists(to)
+		}
 	}
 	fi, err := os.Stat(to)
 	switch {
@@ -683,19 +748,49 @@ func (s *Service) targetDir(p model.BackupPool, req model.RestoreRequest) (strin
 	case err == nil:
 		es, err := os.ReadDir(to)
 		if err != nil {
-			return "", err
+			return "", ofTarget(err)
 		}
 		if len(es) > 0 {
 			return "", model.Errorf(model.KindUsage, "target %s is not empty", to)
 		}
 		return to, nil
 	case !errors.Is(err, fs.ErrNotExist):
-		return "", err
+		return "", ofTarget(err)
 	}
 	if link := danglingLink(to); link != "" {
 		return "", model.Errorf(model.KindUsage, "target %s: %s is a symlink to a missing folder", to, link)
 	}
 	return to, nil
+}
+
+// poolAround is the name of the pool, member or not yet, in whose folder dir is
+// or would be; "" if in none.
+func (s *Service) poolAround(ctx context.Context, dir string) (string, error) {
+	ps, err := s.backupPools(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range ps {
+		if p.Path == "" {
+			continue
+		}
+		if _, inside := within(p.Path, dir); inside {
+			return p.Name, nil
+		}
+	}
+	return "", nil
+}
+
+func targetExists(to string) error {
+	return model.ErrorWithCode(model.KindConflict, model.CodeTargetExists, "%s exists already", to)
+}
+
+// ofTarget gives an error of the folder to restore into its code.
+func ofTarget(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return model.WithCode(model.KindOf(err), model.CodeNoPermission, err)
+	}
+	return err
 }
 
 // typed is the time as somebody typed it: one to the minute stands for the whole
@@ -722,14 +817,13 @@ func TimeText(t time.Time) string {
 // target makes targetDir ready to restore into; without --to and in place it is
 // a new folder <RestoreDir>/<pool>-<time>. made are the folders the restore
 // created, deepest first.
-func (s *Service) target(p model.BackupPool, req model.RestoreRequest, when time.Time) (dir string, made []string, err error) {
-	if dir, err = s.targetDir(p, req); err != nil || req.InPlace {
+func (s *Service) target(ctx context.Context, p model.BackupPool, req model.RestoreRequest, when time.Time) (dir string, made []string, err error) {
+	if dir, err = s.targetDir(ctx, p, req); err != nil || req.InPlace {
 		return dir, nil, err
 	}
-	made = missingFolders(dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if made, err = makeFolder(dir, missingFolders(dir), req.NewFolder); err != nil {
 		removeEmpty(made)
-		return "", nil, err
+		return "", nil, ofTarget(err)
 	}
 	if req.To != "" {
 		return dir, made, nil
@@ -746,11 +840,28 @@ func (s *Service) target(p model.BackupPool, req model.RestoreRequest, when time
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			removeEmpty(made)
-			return "", nil, err
+			return "", nil, ofTarget(err)
 		}
 	}
 	removeEmpty(made)
 	return "", nil, model.Errorf(model.KindConflict, "no free restore folder %s-<n>", base)
+}
+
+// makeFolder makes dir and the folders above it that are missing. With isNew it
+// fails if dir is there by now, and takes it out of missing: it is somebody
+// else's, and not to be removed.
+func makeFolder(dir string, missing []string, isNew bool) ([]string, error) {
+	if !isNew {
+		return missing, os.MkdirAll(dir, 0o700)
+	}
+	err := os.MkdirAll(filepath.Dir(dir), 0o700)
+	if err == nil {
+		err = os.Mkdir(dir, 0o700)
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return slices.DeleteFunc(missing, func(d string) bool { return d == dir }), targetExists(dir)
+	}
+	return missing, err
 }
 
 // missingFolders lists the folders of dir (absolute, clean) that do not
@@ -796,12 +907,15 @@ func removeEmpty(dirs []string) {
 // out (with the reason). look finds the version for a time. The hub side
 // (ServeExport), which has no such request, plans with nil and without the
 // hub, so a request is never passed on to a hub of the hub.
-func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, req model.RestoreRequest, look finder) ([]group, time.Time, []string, error) {
-	skipped := []string{}
+func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, req model.RestoreRequest, look finder) ([]group, time.Time, []model.SkippedEntry, error) {
+	skipped := []model.SkippedEntry{}
 	byKey := map[string]int{} // "archive:<a>" or "hub:<version>" -> index in groups
 	var groups []group
+	aFile := false // set once --at has chosen a version of a file
 	add := func(key string, g group, rel string) {
+		g.file = aFile
 		if i, ok := byKey[key]; ok {
+			groups[i].file = groups[i].file || aFile
 			groups[i].paths = append(groups[i].paths, rel)
 			return
 		}
@@ -820,7 +934,7 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 	if req.At != nil {
 		when = *req.At
 	}
-	fail := func(err error) ([]group, time.Time, []string, error) { return nil, when, nil, err }
+	fail := func(err error) ([]group, time.Time, []model.SkippedEntry, error) { return nil, when, nil, err }
 	src, id, _ := strings.Cut(req.Version, ":")
 	switch {
 	case req.Version == model.SourceCurrent:
@@ -887,7 +1001,7 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 		has := s.inArchive(p, id)
 		for _, rel := range rels {
 			if has != nil && !has(rel) {
-				skipped = append(skipped, rel+": not in "+req.Version)
+				skipped = append(skipped, notBrought(rel, "not in "+req.Version))
 				continue
 			}
 			addArchive(id, rel)
@@ -925,6 +1039,7 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 			}
 			continue
 		}
+		aFile = true // only a file is ever taken from this device's versions
 		switch {
 		case f.Source == model.SourceBackup && s.hasBackup(p.ID):
 			addArchive(strings.TrimPrefix(f.ID, model.SourceBackup+":"), rel)
@@ -932,7 +1047,7 @@ func (s *Service) plan(ctx context.Context, p model.BackupPool, rels []string, r
 			addHub(f.ID, rel) // listed by the hub (view asks it only then)
 		case f.Source == model.SourceCurrent:
 			if req.InPlace {
-				skipped = append(skipped, rel+": already the current state")
+				skipped = append(skipped, notBrought(rel, "already the current state"))
 				continue
 			}
 			local = append(local, localEntry{src: rel, name: rel})

@@ -1,8 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { FakeIpc, settle } from './test/fakeIpc';
 import { setIpc } from './lib/ipc';
-import { navigate, parse, route } from './lib/router.svelte';
+import { navigate, parse, route, versionsPath } from './lib/router.svelte';
 import { connection, summary } from './lib/stores/connection.svelte';
 import { _resetTopicsForTests, reloadTopics } from './lib/stores/topics.svelte';
 import type { PoolDetail } from './lib/gen/model';
@@ -46,7 +46,7 @@ describe('App', () => {
       ['/pool/p1', () => screen.getByTestId('pool-detail')],
       ['/pool/p1/conflicts', () => screen.getByRole('tab', { name: 'Conflicts', selected: true })],
       ['/pool/p1/activity', () => screen.getByRole('tab', { name: 'Pool events' })],
-      ['/pool/p1/versions', () => screen.getByRole('button', { name: 'Show versions' })],
+      ['/pool/p1/versions', () => screen.getByTestId('explorer-old-daemon')],
       ['/pool/p1/settings', () => screen.getByRole('button', { name: 'Leave pool' })],
       ['/pool/p1/invite', () => screen.getByRole('heading', { level: 1, name: /Invite/ })],
       ['/backup', () => screen.getByRole('heading', { level: 1, name: 'Hub & backup' })],
@@ -60,6 +60,28 @@ describe('App', () => {
       await go(path);
       expect(main(), path).toContainElement(find());
     }
+  });
+
+  it('a link to a file opens its folder with its history, every time, also after going elsewhere in the tab', async () => {
+    connection.apiLevel = 6;
+    const [file, other] = ['Bills #1/100% für?.txt', 'Bills #1/b.txt'];
+    fake.on('POST', '/v1/explorer/states', { pool: 'docs', pool_id: 'p1', states: [], list: { origin: 'none', reachable: true, incomplete: false } });
+    const rows = [file, other].map((p) => ({ name: p.split('/')[1], path: p, kind: 'file', size: 1, files: 0, status: 'here' }));
+    fake.on('POST', '/v1/explorer/browse', (b: { dir: string }) => ({ dir: b.dir, at: '', entries: b.dir === 'Bills #1' ? rows : [], total: 2, more: false, bytes: 0, files: 2 }));
+    fake.on('POST', '/v1/explorer/history', (b: { path: string }) => ({ path: b.path, kind: 'file', entries: [], more: false }));
+    render(App);
+    await go(versionsPath('p1', file));
+    const opened = () => screen.getAllByTestId('file-history').map((b) => b.getAttribute('aria-expanded'));
+    await vi.waitFor(() => expect(opened()).toEqual(['true', 'false']));
+    await fireEvent.click(within(screen.getByTestId('explorer-crumbs')).getByRole('button', { name: 'docs' }));
+    await settle();
+    expect(screen.queryAllByTestId('file-row')).toHaveLength(0);
+    await go(versionsPath('p1', file));
+    await vi.waitFor(() => expect(opened()).toEqual(['true', 'false']));
+    // the tab itself, clicked while it is open, changes nothing
+    await fireEvent.click(screen.getByTestId('pool-versions'));
+    await settle();
+    expect(opened()).toEqual(['true', 'false']);
   });
 
   it('says that blackup is not running once: in the overview\'s box, elsewhere in the banner', async () => {
