@@ -205,7 +205,8 @@ export interface KeptVersion {
  * means that the device named the current Revision, so Data is left out; Kept
  * always comes. Without a backup of the pool Revision is empty. KeptIncomplete
  * means that some of what was kept could not be read: Kept has gaps, or says
- * Exists of a file that may be gone.
+ * Exists of a file that may be gone. LeftOut means that paths over the limits
+ * are missing in the catalogue.
  */
 export interface CatalogueAnswer {
   revision: string;
@@ -213,6 +214,7 @@ export interface CatalogueAnswer {
   data?: string /* []byte */; // of catalogue.Encode
   kept: KeptVersion[];
   kept_incomplete?: boolean;
+  left_out?: boolean;
 }
 /**
  * Origins of a list of a pool's archives.
@@ -276,6 +278,13 @@ export interface ListInfo {
    */
   incomplete: boolean;
   problem?: string;
+  /**
+   * LeftOut: paths that are too long are not listed, though the backup has
+   * them; Incomplete is set, too. OtherGaps then says that the list is
+   * incomplete for another reason as well.
+   */
+  left_out?: boolean;
+  other_gaps?: boolean;
 }
 /**
  * StatesRequest asks for the states of a pool; Refresh asks the hub first
@@ -368,7 +377,7 @@ export interface BrowseView {
 }
 /**
  * PathHistoryRequest asks for the versions of a file, or for the states in which
- * a folder changed.
+ * a folder changed. Both come in pages; Offset skips entries.
  */
 export interface PathHistoryRequest {
   pool: string;
@@ -385,6 +394,10 @@ export interface PathHistoryRequest {
 export interface PathHistoryEntry {
   id: string;
   source: string;
+  /**
+   * Kind is what this version is; the path can be something else now.
+   */
+  kind: string | undefined;
   time: string /* RFC 3339 */;
   size: number /* int64 */;
   files: number /* int */;
@@ -403,6 +416,10 @@ export interface PathHistoryEntry {
 export interface PathHistoryView {
   path: string;
   kind: string;
+  /**
+   * There: something is at the path on this device now, whatever page this is.
+   */
+  there: boolean | undefined;
   entries: PathHistoryEntry[];
   more: boolean;
 }
@@ -414,7 +431,8 @@ export interface PathHistoryView {
  * Back, Changed and Unchanged count files and links: those that are not there
  * now, those that get another content, and those that are the same version
  * already. Refused counts what the restore would skip, Reasons names the first
- * 50 of these as RestoreSummary.Skipped does. The following is only told of a
+ * 50 of these as RestoreSummary.Skipped does, and RefusedEntries the same ones
+ * with a code for the reason. The following is only told of a
  * restore in place: Stay counts the files and links at or below the paths that
  * the version does not have, so that they remain; NewerKept those files below
  * a folder of which there is a kept version newer than the one from the backup.
@@ -427,6 +445,7 @@ export interface RestorePreview {
   stay: number /* int */;
   refused: number /* int */;
   reasons: string[];
+  refused_entries: SkippedEntry[] | undefined;
   newer_kept: number /* int */;
   /**
    * Bytes is what will be written, FreeBytes what is free where it goes; -1 if
@@ -476,7 +495,10 @@ export const RestoreCancelled = "cancelled";
  * now, or else the last one since the daemon started. Without one State is
  * empty. Files counts the files written so far. Summary comes at the end; after
  * a failure or a cancel it says what was done until then, and is missing if that
- * is nothing. Error is set for a failed one.
+ * is nothing. Error is set for a failed one, and ErrorCode if there is a code for
+ * it: one of the Code constants.
+ * Name is the path that is restored if that is not the one in Request: the
+ * version of a conflict copy comes back under the name of that copy.
  */
 export interface RestoreJob {
   id: string;
@@ -488,6 +510,8 @@ export interface RestoreJob {
   files: number /* int */;
   summary?: RestoreSummary;
   error?: string;
+  error_code?: string;
+  name?: string;
 }
 /**
  * RestoreCancelRequest ends the running RestoreJob of a pool.
@@ -608,7 +632,27 @@ export const CodePoolFolderMissing = "pool_folder_missing"; // the folder of a p
 /**
  * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
  */
+export const CodeRestoreRunning = "restore_running"; // a restore of the pool is running already
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
 export const CodePaused = "paused"; // refused while this device is paused
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeDiskFull = "disk_full"; // no space left, or too little for a restore
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeNoPermission = "no_permission"; // blackup may not write to the target of a restore
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeInsidePool = "inside_pool"; // the target of a restore lies in a pool, this one or another
+/**
+ * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
+ */
+export const CodeTargetExists = "target_exists"; // the new folder to restore into is there already
 /**
  * Error codes (Error.Code) clients react to (Phase-4 spec §4.3).
  */
@@ -1319,7 +1363,8 @@ export interface VersionsView {
  * of Version and At; To (absolute, new or empty), InPlace, Beside or none of
  * them (a new folder below the restore folder). Beside puts a copy next to the
  * original, with the version's time in its name; it needs Version and exactly
- * one path, not the whole pool.
+ * one path, not the whole pool. NewFolder goes with To: the restore
+ * makes that folder itself, and fails if there is something with its name.
  */
 export interface RestoreRequest {
   pool: string;
@@ -1329,6 +1374,7 @@ export interface RestoreRequest {
   to?: string;
   in_place?: boolean;
   beside?: boolean;
+  new_folder?: boolean;
 }
 /**
  * RestoreSummary is what a restore did (Phase-3 spec §7a.5): where it wrote,
@@ -1336,7 +1382,12 @@ export interface RestoreRequest {
  * copy itself; it is empty if nothing could be restored, so that there is none.
  * Unchanged counts the files and links that a restore in place did not write,
  * because they are the same version already. Skipped has the first
- * MaxSkipped lines; if there were more, SkippedTotal counts all.
+ * lines, up to MaxSkipped and MaxSkippedBytes; if there were more, SkippedTotal
+ * counts all. SkippedEntries
+ * are the same entries as Skipped, with a code for the reason.
+ * PoolFolderMissing says that a restore with a time could not look at the pool
+ * folder: the versions on this device were not considered, so what was restored
+ * may be older than what the folder has.
  */
 export interface RestoreSummary {
   target: string;
@@ -1349,11 +1400,60 @@ export interface RestoreSummary {
   bytes: number /* int64 */;
   skipped: string[];
   skipped_total?: number /* int */;
+  skipped_entries: SkippedEntry[] | undefined;
+  pool_folder_missing?: boolean;
 }
 /**
  * MaxSkipped is how many lines RestoreSummary.Skipped has at most.
  */
 export const MaxSkipped = 1000;
+/**
+ * MaxSkippedBytes is how many bytes the texts of Skipped and SkippedEntries have
+ * together at most.
+ */
+export const MaxSkippedBytes = 1 << 20;
+/**
+ * SkippedEntry is an entry that a restore leaves out. Code is one of the Skip
+ * codes, or empty if none fits; Text is the reason in words. Both texts are as
+ * in Line.
+ */
+export interface SkippedEntry {
+  path: string;
+  code: string;
+  text: string;
+}
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipLinkOutside = "link_outside"; // a link that leads out of the pool, or of the restore
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipFolderThere = "folder_there"; // a folder has the name of the file or link
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipNoFolder = "no_folder"; // something other than a folder has the name of the folder
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipBelow = "below_other"; // a folder on the way to it is a link or a file
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipNoPermission = CodeNoPermission; // reading or writing it is not allowed
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipUnsupported = "unsupported"; // neither file, folder nor symlink, or a further hard link
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipTooLong = "too_long"; // the name or the path is too long
+/**
+ * Values of SkippedEntry.Code, besides CodeDiskFull.
+ */
+export const SkipInternal = "internal"; // one of Syncthing's own files
 /**
  * RemoteRequest is what a client asks its hub over ssh (Phase-3 spec
  * §7a.6). Op is one of versions (Pool, Path), catalogue (Pool,

@@ -186,6 +186,14 @@ func TestPreviewEqualsResult(t *testing.T) {
 			if req.Beside && v.Name == "" {
 				all, v.Bytes = 0, 0
 			}
+			if len(v.RefusedEntries) != len(v.Reasons) || len(sum.SkippedEntries) != len(sum.Skipped) {
+				t.Fatalf("%s: %d of %d, %d of %d", name, len(v.RefusedEntries), len(v.Reasons), len(sum.SkippedEntries), len(sum.Skipped))
+			}
+			for i, e := range v.RefusedEntries {
+				if e.Line() != v.Reasons[i] || !slices.Contains(sum.SkippedEntries, e) {
+					t.Fatalf("%s: %+v is not in %+v", name, e, sum.SkippedEntries)
+				}
+			}
 			reasons := slices.Clone(v.Reasons)
 			slices.Sort(reasons)
 			slices.Sort(sum.Skipped)
@@ -238,6 +246,31 @@ func TestPreviewOnlyFolders(t *testing.T) {
 	req := model.RestoreRequest{Pool: "projects", Paths: []string{"d"}, Version: "backup:" + l.Archives[0].Name, InPlace: true}
 	if v := preview(t, e.s, req); v.Dirs != 2 || v.Back+v.Changed+v.Unchanged+v.Refused != 0 {
 		t.Fatalf("%+v", v)
+	}
+}
+
+// A link that leads out of the pool is refused, unless it is there already.
+func TestPreviewSameLink(t *testing.T) {
+	e := newExEnv(t)
+	l := &ct.Lists{}
+	l.Add(ct.Link("other", "/etc/passwd"), ct.Link("same", "/etc/hosts"))
+	e.s.d.Backup, e.s.d.RestoreDir = listBackup{l}, t.TempDir()
+	e.put(t, ct.Link("other", "/etc/hosts"), ct.Link("same", "/etc/hosts"))
+	req := model.RestoreRequest{Pool: "projects", Paths: []string{"."}, Version: "backup:" + l.Archives[0].Name, InPlace: true}
+	v := preview(t, e.s, req)
+	if v.Unchanged != 1 || v.Refused != 1 || len(v.RefusedEntries) != 1 || v.Back+v.Changed != 0 {
+		t.Fatalf("%+v", v)
+	}
+	if got, want := v.RefusedEntries[0], (model.SkippedEntry{Path: "other", Code: model.SkipLinkOutside, Text: "symlink points outside the restore"}); got != want {
+		t.Errorf("%+v", got)
+	}
+	sum, err := e.s.Restore(context.Background(), req)
+	if err != nil || sum.Unchanged != 1 || !slices.Equal(sum.SkippedEntries, v.RefusedEntries) || sum.Links+sum.Replaced != 0 {
+		t.Errorf("%+v %v", sum, err)
+	}
+	req.InPlace = false
+	if v := preview(t, e.s, req); v.Unchanged != 0 || v.Refused != 2 {
+		t.Errorf("%+v", v)
 	}
 }
 
@@ -429,7 +462,7 @@ func TestPreviewFromHub(t *testing.T) {
 		req.Pool = "projects"
 		n := e.count()
 		_, err := e.s.RestorePreview(ctx, req)
-		fails(fmt.Sprint(req), err, model.KindUsage, "", "")
+		fails(fmt.Sprint(req), err, model.KindUsage, map[bool]string{true: model.CodeInsidePool}[req.To != ""], "")
 		if req.To == "" && e.count() != n {
 			t.Error("asked the hub for a bad request")
 		}

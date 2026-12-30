@@ -190,6 +190,9 @@ describe('Menu', () => {
     await press('Tab');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(trigger()).toHaveFocus(); // the browser moves on from here
+    await fireEvent.click(trigger());
+    await fireEvent.keyDown(document.activeElement!, { key: 'Unidentified', code: 'Tab', shiftKey: true }); // Shift+Tab in WebKitGTK
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('stays open and follows its button when the page scrolls', async () => {

@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 
 import engine as eng
 import poll
@@ -73,6 +74,33 @@ class Device:
 
     def exists(self, path):
         return self.run(["test", "-e", path], check=False).returncode == 0
+
+    def wait_content(self, path, text, timeout=120):
+        def ok():
+            c = self.read(path)
+            return expect(True, c == text, f"{path} holds {c!r}")
+        poll.until(ok, timeout, f"{text!r} in {path} on {self.role}", retry_on=(LookupError, eng.EngineError))
+
+    def wait_absent(self, path, timeout=120):
+        """The folder of path must be there: a failed look is not "gone"."""
+        d = shlex.quote(os.path.dirname(path))
+
+        def ok():
+            names = self.sh(f"ls -A {d}").splitlines()
+            return expect(True, os.path.basename(path) not in names, f"{path} is still there")
+        poll.until(ok, timeout, f"{path} gone on {self.role}", retry_on=(LookupError, eng.EngineError))
+
+    def stays(self, path, text, seconds=4):
+        """Nothing happens to the file for a while; text None: it is not there."""
+        end = time.monotonic() + seconds
+        while True:
+            if text is None:
+                self.wait_absent(path, 0)
+            else:
+                self.wait_content(path, text, 0)
+            if time.monotonic() >= end:
+                return
+            time.sleep(0.5)
 
     def ctl(self, *args, timeout=60, user="bk"):
         return self.run([CTL, *args], timeout=timeout, user=user).stdout
@@ -196,3 +224,26 @@ class Cluster:
             poll.until(lambda d=d: two(d), 120, f"two members of {pool} on {d.role}",
                        retry_on=(LookupError, eng.EngineError))
         return code
+
+    def add_hub(self, pool, code):
+        """The hub joins the pool and backs it up; gui can reach it with ssh.
+        The key that lets gui ask the hub is not there yet, see allow_gui."""
+        h = self.hub
+        for d in (self.gui, self.peer, h):
+            d.cli_text("notify", "set", "--disk-min-free", "1%")   # no disk alarms from the host's disk
+        h.cli_text("backup", "init", "--target", HOME + "/borg")
+        h.cli_text("pool", "join", code)
+
+        def member():
+            st = h.pool(pool)["status"]
+            return expect(True, st == "member", f"status {st!r}")
+        poll.until(member, 120, "hub is a member", retry_on=(LookupError, eng.EngineError))
+        h.cli_text("device", "addresses", "set", "tcp://hub:22000")
+        h.cli_text("pool", "set", pool, "--keep-versions", "30d")
+        h.cli_text("backup", "enable", pool)
+        self.gui.sh("ssh-keyscan -t ed25519 hub > ~/.ssh/known_hosts 2>/dev/null && test -s ~/.ssh/known_hosts")
+
+    def allow_gui(self, line):
+        """line: the authorized_keys line that gui shows."""
+        self.hub.run(["bash", "-c", "cat >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys"],
+                     input=line.strip() + "\n")

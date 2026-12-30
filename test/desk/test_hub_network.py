@@ -10,20 +10,8 @@ from cluster import HOME, POOLS, DeskError, expect
 from marks import fedora_only
 
 POOL = "hn"
-DOC = f"{POOLS}/{POOL}/doc.txt"
+DOC, OWN, OLD = (f"{POOLS}/{POOL}/{n}.txt" for n in ("doc", "own", "old"))   # see the fixture
 HUB_PAGE = "Hub & backup"
-
-
-def _wait_doc(d, text):
-    def ok():
-        c = d.read(DOC)
-        return expect(True, c == text, f"{DOC} holds {c!r}")
-    poll.until(ok, 120, f"{text} on {d.role}", retry_on=(LookupError, eng.EngineError))
-
-
-def _member(h):
-    st = h.pool(POOL)["status"]
-    return expect(True, st == "member", f"status {st!r}")
 
 
 @pytest.fixture(scope="module")
@@ -31,24 +19,20 @@ def hub(cluster):
     a, b, h = cluster.gui, cluster.peer, cluster.hub
     code = cluster.pair(POOL)
     a.cli_text("pool", "set", POOL, "--keep-versions", "14d")
-    for d in (a, b, h):
-        d.cli_text("notify", "set", "--disk-min-free", "1%")   # no disk alarms from the host's disk
-    h.cli_text("backup", "init", "--target", HOME + "/borg")
-    h.cli_text("pool", "join", code)
-    poll.until(lambda: _member(h), 120, "hub is a member",
-               retry_on=(LookupError, eng.EngineError))
-    h.cli_text("device", "addresses", "set", "tcp://hub:22000")
-    h.cli_text("pool", "set", POOL, "--keep-versions", "30d")
-    h.cli_text("backup", "enable", POOL)
+    cluster.add_hub(POOL, code)
     h.cli_text("notify", "set", "--alarm-after", "30s")
-    a.write(DOC, "v1")
-    for d in (b, h):
-        _wait_doc(d, "v1")
+    for path, text in ((DOC, "v1"), (OWN, "w1"), (OLD, "o1")):
+        a.write(path, text)
+        for d in (b, h):
+            d.wait_content(path, text)
     h.cli_text("backup", "run", POOL, timeout=300)
     b.write(DOC, "v2")                       # a remote change: v1 becomes a local version on A and on the hub
-    for d in (a, h):
-        _wait_doc(d, "v2")
-    a.sh("ssh-keyscan -t ed25519 hub > ~/.ssh/known_hosts 2>/dev/null && test -s ~/.ssh/known_hosts")
+    a.write(OWN, "w2")                       # a change of its own: A has no version of it, only the hub
+    a.write(OLD, "o2")
+    for d in (a, b, h):
+        for path, text in ((DOC, "v2"), (OWN, "w2"), (OLD, "o2")):
+            d.wait_content(path, text)
+    h.sh(f"rm {POOLS}/{POOL}/.stversions/old~*.txt")                             # as if it had expired: only the backup has it
     return {"pool": POOL, "code": code, "doc": DOC}
 
 
@@ -61,7 +45,7 @@ def test_00_hub_fixture(cluster, hub):
 
 
 def test_01_restore_key_line(cluster, hub):
-    a, h = cluster.gui, cluster.hub
+    a = cluster.gui
     gui.open_window(a)
     gui.nav(a, HUB_PAGE)
     gui.fill(a, r"SSH target of the hub \(host, user@host or ssh alias\)", "bk@hub")
@@ -78,7 +62,7 @@ def test_01_restore_key_line(cluster, hub):
         c = a.clipboard().strip()
         return expect(c, c == want.strip(), f"clipboard {c!r}")
     line = poll.until(copied, 5, "authorized_keys line in the clipboard")
-    h.run(["bash", "-c", "cat >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys"], input=line + "\n")
+    cluster.allow_gui(line)
 
     def hub_versions():
         v = a.cli("pool", "versions", POOL, "doc.txt", timeout=180)
@@ -88,36 +72,33 @@ def test_01_restore_key_line(cluster, hub):
                retry_on=(LookupError, eng.EngineError))
 
 
-# The source label of a versions row ("<date> · <source> · <size or files>") as a whole token, so it
-# neither depends on the separators nor on the walk order of the flattened row text, but does not
-# match "backup" inside a name or path.
-BACKUP_SOURCE = r"(?<![\w./-])backup(?![\w./-])"
-
-
 def test_02_versions_and_dialog_restore(cluster, hub):
     a = cluster.gui
-    gui.open_pool(a, POOL)
-    gui.tab(a, "Earlier versions")
+    gui.open_versions(a, POOL)
     gui.wait_heading(a, POOL)                                                    # G8: the name
-    gui.fill(a, r"File or folder in the pool \(empty = whole pool\)", "doc.txt")
-    gui.click(a, "Show versions", role="button")
-    for src in (r"\bon this device\b", r"\bon the hub\b", BACKUP_SOURCE):
-        gui.wait_row(a, src, 180)                                               # the source of a version row
-    source = r"\bon the hub\b" if cluster.distro == "fedora" else r"\bon this device\b"
-    a.sh("rm -rf ~/chosen && mkdir ~/chosen")                                   # --to needs a new or empty folder
-    gui.click(a, "a folder I choose", role="radio button")
-    gui.click(a, "Choose folder…", role="button")
+    # the same version in several places is one entry, with the nearest place
+    places = (("doc.txt", "on this device"), ("own.txt", "on the hub"), ("old.txt", "in the backup"))
+    for name, place in places:
+        gui.open_history(a, name)
+        gui.wait_row(a, gui.version(place), 180)
+    for name, place in places:                                                   # now all lists are there
+        gui.open_history(a, name)
+        gui.wait_row(a, gui.version(place))
+        assert len([r for r in gui.rows(a) if re.search(gui.version(gui.ANY_PLACE), r, re.I)]) == 1, gui.rows(a)
+    name, place, text = (("own.txt", "on the hub", "w1") if cluster.distro == "fedora" else
+                         ("doc.txt", "on this device", "v1"))
+    gui.open_history(a, name)
+    a.sh("rm -rf ~/chosen && mkdir ~/chosen && echo mine > ~/chosen/mine.txt")   # it need not be empty
+    gui.click_in(a, gui.version(place), "Save elsewhere…")
     assert a.desk("file-dialog", HOME + "/chosen/")["closed"]                    # GTK completes a folder with "/"
-    # the chosen folder replaces "No folder chosen." in the fieldset "Restore to". It is part of
-    # the fieldset's own text, which its name hides from texts: a whole-word search in the group
-    gui.wait_row(a, r"(?:^|\s)" + re.escape(HOME + "/chosen") + r"(?:\s|$)", role="panel")
-    a.desk("click-in", "list item", source, "button", "Restore")                # the row button restores at once
-    gui.wait_text(a, "Restored to", 300, contains=True)
+    gui.wait_status(a, r"The copy is in the folder “\s*" + re.escape(HOME + "/chosen/"), 300)  # without a question
 
     def restored():
-        c = a.sh("find ~/chosen -type f -name doc.txt -exec cat {} +")
-        return expect(True, c == "v1", f"restored content {c!r}")
-    poll.until(restored, 30, "restored doc.txt holds v1", retry_on=(LookupError, eng.EngineError))
+        c = a.sh(f"find ~/chosen/*/ -type f -name {name} -exec cat {{}} +")
+        return expect(True, c == text, f"restored content {c!r}")
+    poll.until(restored, 30, f"restored {name} holds {text}", retry_on=(LookupError, eng.EngineError))
+    assert a.read(HOME + "/chosen/mine.txt") == "mine\n"
+    assert a.read(DOC) == "v2" and a.read(OWN) == "w2"                           # the pool is as it was
 
 
 @fedora_only
@@ -332,7 +313,7 @@ def test_07_peer_offline_while_running(cluster, hub):
         return expect(cs, cs, f"files {a.sh(f'ls {base}').split()!r}")
     poll.until(conflicts, 180, "conflict copy on A", retry_on=(LookupError, eng.EngineError))
     gui.open_conflicts(a, POOL)
-    gui.wait_row(a, r"^both\.txt\b", 60)                                         # the file's entry in the conflict list
+    gui.wait_row(a, r"\bboth\.txt In use now\b", 60)                                    # the file's entry in the conflict list
 
     def one_note():
         ns = conflict_notes(a)
@@ -356,48 +337,34 @@ def test_07_peer_offline_while_running(cluster, hub):
 HUB_ERROR = "The hub cannot be reached"
 
 
-def _hub_row(d, timeout):
-    """The "on the hub" version row, also when scrolled out of view (find
-    falls back to scrolled-out elements)."""
-    return d.desk("find", "list item", r".*\bon the hub\b.*", "--timeout", timeout)
-
-
-def _no_hub_row(d):
-    try:
-        r = _hub_row(d, 2)
-    except DeskError as e:
-        if e.info.get("error") == "not_found":
-            return True
-        raise
-    raise AssertionError(f"a hub version row during the outage: {r!r}")
-
-
 @fedora_only
 def test_08_hub_silent_outage(cluster, hub):
     a, h = cluster.gui, cluster.hub
+    gui.open_versions(a, POOL)
+    gui.open_history(a, "own.txt")
+    gui.wait_row(a, gui.version("on the hub"), 180)              # the hub's list is here, also if this test runs alone
     h.drop()
     try:
-        gui.open_pool(a, POOL)
-        gui.tab(a, "Earlier versions")
-        gui.fill(a, r"File or folder in the pool \(empty = whole pool\)", "doc.txt")
-        gui.click(a, "Show versions", role="button")
-        gui.wait_text(a, r"\bhub not reachable\b", 90, contains=True)           # the listing's note, no hang
-        gui.wait_row(a, r"\bon this device\b", 30)
-        assert _no_hub_row(a)
+        gui.open_versions(a, POOL)
+        gui.wait_status(a, gui.HUB_AWAY + r".*\bThe list is from\b", 90)         # no hang
+        gui.open_history(a, "own.txt")
+        gui.wait_row(a, gui.version("on the hub") + r".*\bNot possible right now\b", 30)
+        gui.open_history(a, "doc.txt")
+        gui.click_in(a, gui.version("on this device"), "Reset")                  # what is here can be had
+        title = r"\bReset " + gui.quoted("doc.txt") + r"\s*\?"
+        gui.wait_question(a, title)
+        gui.answer(a, title, "Cancel")
+        a.stays(DOC, "v2")
         gui.nav(a, HUB_PAGE)
         gui.wait_text(a, HUB_ERROR, 90)                                         # translated error heading
         gui.wait_text(a, r"\bhub not reachable\b", 30, contains=True)
     finally:
         h.undrop()
-    gui.open_pool(a, POOL)
-    gui.tab(a, "Earlier versions")
-    gui.fill(a, r"File or folder in the pool \(empty = whole pool\)", "doc.txt")
-
-    def hub_listed():                      # ssh and Syncthing need a moment after the outage: list again
-        gui.click(a, "Show versions", role="button")
-        try:
-            return gui.wait_row(a, r"\bon the hub\b", 20)
-        except poll.Timeout:
-            return None
-    poll.until(hub_listed, 180, "hub versions listed again after the outage", retry_on=gui.RETRY)
-    assert _hub_row(a, 10)                 # the absence check above can fail: it finds this row
+    gui.open_versions(a, POOL)
+    gui.open_history(a, "own.txt")
+    # ssh needs a moment after the outage; the list is asked for again every minute
+    gui.click_in(a, gui.version("on the hub"), "Reset", timeout=180)
+    title = r"\bReset " + gui.quoted("own.txt") + r"\s*\?"
+    gui.wait_question(a, title)
+    gui.answer(a, title, "Cancel")
+    a.stays(OWN, "w2")

@@ -62,7 +62,7 @@ func (a *App) previewRestore(ctx context.Context, s api.Full, req model.RestoreR
 	if err != nil {
 		return err
 	}
-	v.Reasons = nonNil(v.Reasons)
+	v.Reasons, v.RefusedEntries = nonNil(v.Reasons), nonNil(v.RefusedEntries)
 	if note != "" && a.json { // the JSON object has no place for it
 		fmt.Fprintln(a.Stderr, note)
 	}

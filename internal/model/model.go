@@ -59,7 +59,12 @@ const (
 	CodeStateGone            = "state-gone"          // the state of a pool that was asked for no longer exists
 	CodeTooLarge             = "too_large"           // the list of a pool's versions is over the limit
 	CodePoolFolderMissing    = "pool_folder_missing" // the folder of a pool, or its marker, is not there
+	CodeRestoreRunning       = "restore_running"     // a restore of the pool is running already
 	CodePaused               = "paused"              // refused while this device is paused
+	CodeDiskFull             = "disk_full"           // no space left, or too little for a restore
+	CodeNoPermission         = "no_permission"       // blackup may not write to the target of a restore
+	CodeInsidePool           = "inside_pool"         // the target of a restore lies in a pool, this one or another
+	CodeTargetExists         = "target_exists"       // the new folder to restore into is there already
 	CodeSyncthingNotReady    = "syncthing_not_ready" // after a pause: still starting, or it does not start
 )
 

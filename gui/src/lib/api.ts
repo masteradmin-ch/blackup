@@ -5,9 +5,10 @@ import { setNotes } from './stores/notes.svelte';
 import type {
   ConflictDiffView, ConflictItem, ConflictsView, GitSettingsView, ResolveRequest, ResolveResult, CreatePoolRequest, CreateResult, JoinRequest, LeaveResult, NotifyStatusView, PoolDetail, PoolSettings,
   PauseView, PoolSettingsPatch, PoolSummary, StatusView, HistoryEntry, PendingView, PoolStatsView, PoolEvent, StatsView,
-  VersionsRequest, VersionsView, RestoreRequest, RestoreSummary, BackupStatusView, HubBackupView, HubBackupSetRequest,
+  RestoreRequest, BackupStatusView, HubBackupView, HubBackupSetRequest,
   RemoteView, AddressesView, AlarmView, NotifyAckRequest, NotifyAckResult, NotifySetRequest, NotifySetResult, ChannelTestResult,
-  UpdateSettingsRequest, UpdateView, HubInfoView,
+  UpdateSettingsRequest, UpdateView, HubInfoView, StatesRequest, StatesView, BrowseRequest, BrowseView, PathHistoryRequest, PathHistoryView,
+  RestorePreview, RestoreJob,
 } from './gen/model';
 
 export { notes } from './stores/notes.svelte';
@@ -153,15 +154,32 @@ export function stats(): Promise<StatsView> {
   return call<StatsView>('GET', '/v1/stats');
 }
 
-export async function versions(req: VersionsRequest): Promise<VersionsView> {
-  const v = await call<VersionsView>('POST', '/v1/versions', req);
-  return { ...v, files: v.files ?? [], points: v.points ?? [], notes: v.notes ?? [] };
+// The explorer and restores that run in the daemon (API level 6).
+export async function explorerStates(req: StatesRequest): Promise<StatesView> {
+  const v = await call<StatesView>('POST', '/v1/explorer/states', req);
+  return { ...v, states: v.states ?? [] };
 }
-
-export async function restore(req: RestoreRequest): Promise<RestoreSummary> {
-  const s = await call<RestoreSummary>('POST', '/v1/restore', req);
-  return { ...s, skipped: s.skipped ?? [] };
+export async function explorerBrowse(req: BrowseRequest): Promise<BrowseView> {
+  const v = await call<BrowseView>('POST', '/v1/explorer/browse', req);
+  return { ...v, entries: v.entries ?? [] };
 }
+export async function explorerHistory(req: PathHistoryRequest): Promise<PathHistoryView> {
+  const v = await call<PathHistoryView>('POST', '/v1/explorer/history', req);
+  return { ...v, entries: v.entries ?? [] };
+}
+export async function restorePreview(req: RestoreRequest): Promise<RestorePreview> {
+  const v = await call<RestorePreview>('POST', '/v1/restore/preview', req);
+  return { ...v, reasons: v.reasons ?? [] };
+}
+async function callJob(method: Method, path: string, body?: unknown): Promise<RestoreJob> {
+  const j = await call<RestoreJob>(method, path, body);
+  const request = { ...j.request, paths: j.request.paths ?? [] };
+  return { ...j, request, summary: j.summary && { ...j.summary, skipped: j.summary.skipped ?? [] } };
+}
+export const restoreStart = (req: RestoreRequest) => callJob('POST', '/v1/restore/start', req);
+/** The one that runs, or the last one since the daemon started; state '' without one. */
+export const restoreJob = (pool: string) => callJob('GET', '/v1/restore/job?' + new URLSearchParams({ pool }).toString());
+export const restoreCancel = (pool: string) => callJob('POST', '/v1/restore/cancel', { pool });
 
 export async function backupStatus(ref: string): Promise<BackupStatusView[]> {
   return (await call<BackupStatusView[] | null>('GET', '/v1/backup/status?' + new URLSearchParams({ pool: ref }).toString())) ?? [];

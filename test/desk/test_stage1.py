@@ -225,7 +225,7 @@ def test_09_resolve_conflict_turns_tray_green(cluster):
     gui.open_window(a)
     gui.nav(a, "Overview")
     gui.open_conflicts(a, SHARED)
-    gui.wait_row(a, r"^both\.txt\b", 60)                                         # the file's entry in the list
+    gui.wait_row(a, r"\bboth\.txt In use now\b", 60)                                         # the file's entry in the list
     gui.click(a, "Keep the one in use for all", role="button")
     gui.click(a, "Yes, do it", role="button")                                    # the confirm dialog
     gui.wait_tray(a, "Everything is fine", 15)                                   # Refresh, not the 60 s throttle

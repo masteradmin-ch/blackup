@@ -183,6 +183,20 @@ func knownFolder(ctx context.Context, s api.Full, req model.BrowseRequest, dir s
 // listProblem is one line about what the list of states lacks and the way out,
 // "" if nothing.
 func listProblem(pool string, l model.ListInfo) string {
+	if !l.LeftOut {
+		return listGap(pool, l)
+	}
+	// Nothing to do about the paths left out: no advice goes with them.
+	const long = "some paths are too long to be listed; the backup has them"
+	l.Incomplete = l.OtherGaps
+	if other := listGap(pool, l); other != "" {
+		return other + "; " + long
+	}
+	return long
+}
+
+// listGap is listProblem without the paths that were left out.
+func listGap(pool string, l model.ListInfo) string {
 	ref := escapeControl(shellArg(pool))
 	perFile := "blackup pool versions " + ref + " <path> asks for a single path"
 	var line string

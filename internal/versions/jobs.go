@@ -16,7 +16,7 @@ import (
 // that started it, so nobody has to wait for it. In each pool only one restore
 // runs at a time, as a job or not.
 
-var errRestoring = model.Errorf(model.KindConflict, "a restore of this pool is already running")
+var errRestoring = model.ErrorWithCode(model.KindConflict, model.CodeRestoreRunning, "a restore of this pool is already running")
 
 // restoreJobs are the restores of all pools. The zero value has none.
 type restoreJobs struct {
@@ -82,13 +82,14 @@ func (s *Service) RestoreStart(ctx context.Context, req model.RestoreRequest) (m
 	if !s.jobs.enter(p.ID) {
 		return model.RestoreJob{}, errRestoring
 	}
-	if err := s.checkStart(ctx, p, req); err != nil {
+	name, err := s.checkStart(ctx, p, req)
+	if err != nil {
 		s.jobs.leave(p.ID)
 		return model.RestoreJob{}, err
 	}
 	req.Paths = slices.Clone(req.Paths)
 	jctx, cancel := context.WithCancel(context.Background())
-	job := &restoreJob{cancel: cancel, view: model.RestoreJob{ID: rand.Text(), Pool: p.Name, State: model.RestoreRunning, Request: req, Started: s.d.Now().UTC()}}
+	job := &restoreJob{cancel: cancel, view: model.RestoreJob{ID: rand.Text(), Pool: p.Name, State: model.RestoreRunning, Request: req, Name: name, Started: s.d.Now().UTC()}}
 	s.jobs.mu.Lock()
 	defer s.jobs.mu.Unlock()
 	if !s.inBackground(func(ctx context.Context) {
@@ -110,34 +111,38 @@ func (s *Service) RestoreStart(ctx context.Context, req model.RestoreRequest) (m
 
 // checkStart finds what is wrong with a request, as far as this device can tell
 // without asking a hub. Whether the hub still has a version it kept is left to
-// the restore: it keeps new ones and deletes old ones all the time.
-func (s *Service) checkStart(ctx context.Context, p model.BackupPool, req model.RestoreRequest) error {
+// the restore: it keeps new ones and deletes old ones all the time. name is as
+// in model.RestoreJob.
+func (s *Service) checkStart(ctx context.Context, p model.BackupPool, req model.RestoreRequest) (name string, err error) {
 	if needsFolder(req) {
 		if err := folderThere(p); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if req.At != nil { // what it stands for is only found out by the restore
-		if _, err := restorePaths(p, req); err != nil {
-			return err
-		}
-	} else {
+	rels, err := restorePaths(p, req)
+	if err != nil {
+		return "", err
+	}
+	if req.At == nil { // what a time stands for is only found out by the restore
 		groups, _, _, err := s.choose(ctx, p, req, s.listed)
 		if err != nil {
-			return err
+			return "", err
 		}
 		l, err := s.lists(ctx, p, false)
 		if err != nil {
-			return err
+			return "", err
+		}
+		if len(rels) == 1 && len(groups) == 1 && groups[0].top() != rels[0] {
+			name = groups[0].top()
 		}
 		for _, g := range groups {
 			if strings.HasPrefix(g.hubVersion, model.SourceBackup+":") && l.cat != nil && !hasState(l.cat, g.hubVersion) {
-				return unknownVersion(g.hubVersion)
+				return "", unknownVersion(g.hubVersion)
 			}
 		}
 	}
-	_, err := s.targetDir(p, req)
-	return err
+	_, err = s.targetDir(ctx, p, req)
+	return name, err
 }
 
 // endJob notes how a job ended and lets the next restore begin.
@@ -152,7 +157,14 @@ func (s *Service) endJob(p model.BackupPool, job *restoreJob, sum model.RestoreS
 	case cancelled:
 		v.State = model.RestoreCancelled
 	default:
-		v.State, v.Error = model.RestoreFailed, display(err.Error())
+		cause := err
+		if b := (brokenOffError{}); errors.As(err, &b) { // what was done is in the summary
+			cause = b.cause
+		}
+		v.State, v.Error, v.ErrorCode = model.RestoreFailed, display(cause.Error()), model.CodeOf(err)
+		if v.ErrorCode == "" && isFull(err) {
+			v.ErrorCode = model.CodeDiskFull
+		}
 	}
 	if err == nil || sum.Files+sum.Dirs+sum.Links+sum.Unchanged+len(sum.Skipped) > 0 {
 		v.Summary = &sum

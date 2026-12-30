@@ -69,6 +69,7 @@ pub fn run() {
             settings::set_state,
             desktop::app_info,
             platform::has_battery,
+            platform::download_target,
             update::run_update,
             update::restart_window,
         ])

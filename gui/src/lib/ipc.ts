@@ -7,6 +7,9 @@ import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import type { WatchEvent } from './gen/model';
 import type { PauseChoice } from './pause';
 
+/** The code of an IpcError from the shell: the daemon's answer is over the limit. As in forward.rs. */
+export const ANSWER_TOO_LARGE = 'answer_too_large';
+
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 export type TrayState = 'ok' | 'syncing' | 'problem' | 'down' | 'paused';
 /**
@@ -65,6 +68,8 @@ export interface Ipc {
   /** Of this device itself, not of a mouse. */
   hasBattery(): Promise<boolean>;
   pickFolder(): Promise<string | null>;
+  /** The first free path for `name` (no path itself) in the folder `dir`, or in Downloads; null without that. Creates nothing. */
+  downloadTarget(name: string, dir?: string): Promise<string | null>;
   writeClipboard(text: string): Promise<void>;
   readClipboard(): Promise<string>;
   onTray(cb: (e: TrayEvent) => void): Promise<() => void>;
@@ -93,6 +98,7 @@ const real: Ipc = {
     const picked = await open({ directory: true, multiple: false });
     return typeof picked === 'string' ? picked : null;
   },
+  downloadTarget: (name, dir) => invoke<string | null>('download_target', { name, dir: dir ?? null }),
   writeClipboard: (text) => writeText(text),
   readClipboard: () => readText(),
   onTray: async (cb) => {

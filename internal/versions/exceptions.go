@@ -50,9 +50,11 @@ func parseExceptions(patterns []string) exceptions {
 }
 
 // simple reports whether path.Match reads a level as Syncthing does. "**"
-// matches across levels, and braces hold alternatives.
+// matches across levels, braces hold alternatives, and a negated class differs:
+// it is "[!" there and "[^" here.
 func simple(level string) bool {
-	return !strings.Contains(level, "**") && !strings.ContainsAny(level, `{}\`)
+	return !strings.Contains(level, "**") && !strings.ContainsAny(level, `{}\`) &&
+		!strings.Contains(level, "[!") && !strings.Contains(level, "[^")
 }
 
 // from compares the levels with those of a path, both from their first one.
@@ -101,7 +103,8 @@ const maxBelow = 1000
 
 // sharedBelow reports whether something below a folder that is ignored belongs
 // to the pool all the same, so that the folder is shown. If that is not found
-// out with maxBelow questions, it is not.
+// out with maxBelow questions, it is shown as well: better a folder too many
+// than one that is missing.
 func (n *nowView) sharedBelow(ctx context.Context, dir string) (bool, error) {
 	if _, below := n.c.exceptions.match(dir); !below {
 		return false, nil
@@ -172,7 +175,8 @@ func (n *nowView) sharedBelow(ctx context.Context, dir string) (bool, error) {
 		}
 	}
 	if !is && full() {
-		n.s.d.Log.Debug("an ignored folder may have shared files that were not found", "pool", n.p.Name, "folder", dir)
+		n.s.d.Log.Debug("an ignored folder is shown: too much in it to ask about", "pool", n.p.Name, "folder", dir)
+		is = true
 	}
 	n.below[dir] = is
 	return is, nil

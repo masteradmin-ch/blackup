@@ -479,7 +479,8 @@ log, space on the state folder).
 
 ## 6. Versions and restore
 
-There are four sources of earlier states:
+The window offers this in the tab "Earlier versions" of a pool, see
+[gui.md](gui.md#earlier-versions). There are four sources of earlier states:
 
 | Source | ID | Where |
 |---|---|---|
@@ -533,7 +534,8 @@ plan.md     2026-12-20 09:30  2.1 kB
   state. It shows at most 200 hits and says if there are more.
 - Without `--at`, ignored files are not listed; with `--at`, everything the
   backup has is. A file that the ignore list excepts (`!/a/b` before `/a`) is
-  listed together with the ignored folder it is in. Syncthing's own files are
+  listed together with the ignored folder it is in; an ignored folder with too
+  much in it to find that out is listed in any case. Syncthing's own files are
   never listed; symbolic links are listed as `link`.
 - A backup without a file list is left out: `--at` does not pick it, and
   `pool browse` says that the list is incomplete. It says the same when
@@ -571,8 +573,9 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>)
   `~/blackup-restore/<pool>-<timestamp>/`, with the paths relative to the
   pool (configurable via `restore_dir` in `config.json`). The pool stays
   unchanged.
-- `--to <folder>` must be empty or not yet exist and lie **outside** the
-  pool.
+- `--to <folder>` must be empty or not yet exist and lie **outside of all
+  pools** of this device, also when a symlink leads there: what is in the
+  folder of a pool goes to all its devices. The same holds for `restore_dir`.
 - Several paths, files and folders mixed are allowed; folders come
   recursively with structure. The whole pool (`.`) must stand alone.
 - At the end: target, number of files/folders/links, bytes and what was
@@ -582,13 +585,16 @@ blackup pool restore <pool> <path>... (--at <time> | --version <id>)
   from the hub, the size comes from the list on this device: run `pool browse`
   or `--dry-run` first.
 - Only one restore per pool runs at a time.
-- At most 1000 skipped entries are named; the rest is counted ("and N more").
+- At most 1000 skipped entries are named, fewer if their names are very long;
+  the rest is counted ("and N more").
 - **`the pool folder … is not there (disk not connected?)`:** the pool's folder
   or the marker `.stfolder` in it is missing, for example because its disk is
   not mounted. Then nothing is shown as deleted and nothing is written into the
   pool. States of the past can still be browsed, and restoring to a folder
   outside the pool (`--to` or the default) works for versions from the backup or
-  the hub.
+  the hub. With `--at` the result then says that versions on this device were
+  not considered (`pool_folder_missing` with `--json`): what was restored may be
+  older than what the folder has.
 
 ### `--beside`: a copy next to the original
 
@@ -597,7 +603,9 @@ blackup pool restore projects notes/budget.ods --version backup:projects-2026-12
 # → Copied next to the original: /home/me/projects/notes/budget_2026-12-18_09-30.ods
 ```
 
-- Takes exactly one file or folder, not the whole pool.
+- Takes exactly one file or folder, not the whole pool. (A copy of the whole
+  pool made in the window goes to the Downloads folder or `restore_dir`, never
+  into a pool.)
 - The name carries the version's time (local): the changed time of a file,
   the time of the state for a folder. It goes before the extension; if the
   name is taken, `_2`, `_3` and so on follow. Nothing is ever overwritten.
@@ -878,5 +886,6 @@ binary** and an **SSH key** that the sub-account accepts.
   each one that browses. What was read of the pool folder is released after a few
   seconds, the merged lists of all backups stay.
 - **Paths over 4096 bytes or 512 levels**, and links with a longer target, are
-  not in the lists. The hub's log says how many it left out; the backup has them
-  all the same.
+  not in the lists. The list then counts as incomplete (until no backup has
+  such a path any more and `backup reindex` was run), the hub's log says how many it left out, and the backup has
+  them all the same.

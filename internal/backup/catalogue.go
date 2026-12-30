@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
@@ -16,6 +17,11 @@ import (
 )
 
 const catalogueSuffix = ".cat"
+
+// leftOutSuffix is added to a catalogue's file name for the file that holds its
+// LeftOut, which the encoded catalogue has no place for. It is there only if
+// entries were left out.
+const leftOutSuffix = ".leftout"
 
 // keepDecoded is how many catalogues stay in memory: the pools used last.
 const keepDecoded = 2
@@ -333,8 +339,16 @@ func (cs *Catalogues) compare(ctx context.Context, poolID string, c *catalogue.C
 // the one in memory serves until it is pushed out or the daemon ends.
 func (cs *Catalogues) store(poolID, path string, c *catalogue.Catalogue) {
 	b, err := catalogue.Encode(c)
+	if err == nil && c.LeftOut > 0 { // first: rather said once too often than not
+		err = fsutil.WriteFileAtomic(path+leftOutSuffix, []byte(strconv.Itoa(c.LeftOut)), 0o600)
+	}
 	if err == nil {
 		err = fsutil.WriteFileAtomic(path, b, 0o600)
+	}
+	if err == nil && c.LeftOut == 0 {
+		if err = os.Remove(path + leftOutSuffix); errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
 	}
 	if err != nil {
 		cs.log.Warn("cannot store the catalogue", "pool_id", poolID, "err", err)
@@ -349,8 +363,10 @@ func (cs *Catalogues) forget(poolID, path string) {
 	cs.mu.Lock()
 	cs.recent = without(cs.recent, poolID)
 	cs.mu.Unlock()
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		cs.log.Warn("cannot delete the catalogue", "pool_id", poolID, "err", err)
+	for _, p := range []string{path, path + leftOutSuffix} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			cs.log.Warn("cannot delete the catalogue", "pool_id", poolID, "err", err)
+		}
 	}
 }
 
@@ -368,7 +384,22 @@ func readCatalogue(path string) (*catalogue.Catalogue, error) {
 	if err != nil {
 		return nil, err
 	}
-	return catalogue.Decode(b)
+	c, err := catalogue.Decode(b)
+	if err != nil {
+		return nil, err
+	}
+	n, err := os.ReadFile(path + leftOutSuffix)
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A file that says nothing sensible still says that something is missing.
+	if c.LeftOut, err = strconv.Atoi(string(n)); err != nil || c.LeftOut < 1 {
+		c.LeftOut = 1
+	}
+	return c, nil
 }
 
 // lock waits for the pool's lock and returns the path of its file.

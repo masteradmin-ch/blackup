@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 export interface E2ENode {
   name: string;
@@ -20,8 +20,12 @@ export const BLACKUP = join(REPO, 'bin/blackup');
 export const APP = join(REPO, 'gui/src-tauri/target/debug/blackup-gui');
 const RUN_FILE = join(import.meta.dirname, '.run/cluster.json');
 
+/** Programs in place of ssh and borg, which hub.ts writes: A asks B as its hub, and B makes the backups. */
+export const sshPath = (n: E2ENode) => join(dirname(n.home), 'ssh');
+export const borgPath = (n: E2ENode) => join(dirname(n.home), 'borg');
+
 export function buildConfigs(nodes: E2ENode[]): Record<string, unknown>[] {
-  return nodes.map((n) => ({
+  return nodes.map((n, i) => ({
     device_name: `e2e-${n.name}`,
     default_pool_dir: n.data,
     listen_addresses: [`tcp://127.0.0.1:${n.port}`],
@@ -40,6 +44,7 @@ export function buildConfigs(nodes: E2ENode[]): Record<string, unknown>[] {
     join_reject_after_s: 20,
     fs_watcher_delay_s: 1,
     reconnect_interval_s: 2,
+    ...(i === 0 ? { ssh_path: sshPath(n) } : { borg_path: borgPath(n), backup_tick_s: 1 }),
   }));
 }
 

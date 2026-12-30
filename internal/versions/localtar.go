@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/masteradmin-ch/blackup/internal/borg"
+	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
 // errBehindLink marks a path whose folders include a symlink: it is not
@@ -34,7 +35,7 @@ func realParents(lstat func(string) (fs.FileInfo, error), rel string) error {
 		case err != nil:
 			return err
 		case fi.Mode()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s %w (%s)", rel, errBehindLink, p)
+			return fmt.Errorf("%s %w (%s)", shortPath(rel), errBehindLink, shortPath(p))
 		case !fi.IsDir():
 			return &fs.PathError{Op: "lstat", Path: rel, Err: fs.ErrNotExist}
 		}
@@ -57,7 +58,7 @@ type localEntry struct {
 type localTar struct {
 	root    *os.Root
 	tw      *tar.Writer
-	skipped []string
+	skipped []model.SkippedEntry
 }
 
 // writeLocalTar streams the entries as tar: regular files, symlinks and
@@ -67,8 +68,8 @@ type localTar struct {
 // (with the reason) instead of failing the restore, like borg's warnings;
 // the error is a broken stream. The headers are in PAX format, the only one
 // that keeps the nanoseconds of a time (Go rounds them otherwise).
-func writeLocalTar(w io.Writer, root *os.Root, es []localEntry) ([]string, error) {
-	t := &localTar{root: root, tw: tar.NewWriter(w), skipped: []string{}}
+func writeLocalTar(w io.Writer, root *os.Root, es []localEntry) ([]model.SkippedEntry, error) {
+	t := &localTar{root: root, tw: tar.NewWriter(w), skipped: []model.SkippedEntry{}}
 	for _, e := range es {
 		if err := t.entry(e.src, e.name, true); err != nil {
 			return t.skipped, err
@@ -78,7 +79,7 @@ func writeLocalTar(w io.Writer, root *os.Root, es []localEntry) ([]string, error
 }
 
 func (t *localTar) skip(name string, err error) {
-	t.skipped = append(t.skipped, display(orRoot(name))+": "+display(err.Error()))
+	t.skipped = append(t.skipped, refusal(orRoot(name), because(err)))
 }
 
 func rootPath(rel string) string {

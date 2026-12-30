@@ -222,7 +222,7 @@ func (s *Service) checkSpace(ctx context.Context, p model.BackupPool, groups []g
 	if fits(needs, free) {
 		return nil
 	}
-	return model.Errorf(model.KindConflict, "not enough free space: needs %s, %s free", formatBytes(needs+spaceReserve), formatBytes(free))
+	return model.ErrorWithCode(model.KindConflict, model.CodeDiskFull, "not enough free space: needs %s, %s free", formatBytes(needs+spaceReserve), formatBytes(free))
 }
 
 // bytesToWrite adds up the files that a restore writes; in place without those

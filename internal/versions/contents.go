@@ -1,11 +1,15 @@
 package versions
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +35,9 @@ type Tree struct {
 	// MayHaveIgnored: some entries may be files this device ignores and
 	// another member still shares.
 	MayHaveIgnored bool
+	// Idle: at no time while the tree was read was Syncthing scanning the pool or
+	// syncing it. So no folder of this device is in the tree only in part.
+	Idle bool
 	// Ignores is the ignore list of the pool; also given with an error, as
 	// Syncthing may still answer about single files.
 	Ignores []string
@@ -45,10 +52,13 @@ type node struct {
 	files      int
 	bytes      int64
 	children   []*node
+	reading    int // in extra: which reading of the disk it is from
 }
 
 // content is what a pool contained when it was read.
 type content struct {
+	at       time.Time        // when the reading began
+	idle     bool             // as in Tree
 	nodes    map[string]*node // by path; "" is the pool
 	fromDisk bool             // Syncthing gave no tree: nodes are what the disk had
 	// mayHaveIgnored as in Tree; from the disk always.
@@ -61,6 +71,8 @@ type content struct {
 	// extra are folders that are here though the tree does not have them, with
 	// all that is below them.
 	extra map[string]*node
+	// readings are when the readings for extra began.
+	readings []time.Time
 }
 
 // record is what Syncthing knows of a path.
@@ -163,7 +175,7 @@ func (r *reading) failed() bool {
 }
 
 func (s *Service) readContent(ctx context.Context, p model.BackupPool) (*content, error) {
-	c := &content{nodes: map[string]*node{}, knows: map[string]record{}, extra: map[string]*node{}}
+	c := &content{at: s.d.Now(), nodes: map[string]*node{}, knows: map[string]record{}, extra: map[string]*node{}}
 	var keptErr, diskErr error
 	var wg sync.WaitGroup
 	wg.Go(func() { c.kept, _, keptErr = Kept(ctx, p.Path, model.SourceLocal) })
@@ -171,7 +183,7 @@ func (s *Service) readContent(ctx context.Context, p model.BackupPool) (*content
 	tree, err := s.tree(ctx, p.ID)
 	c.exceptions = parseExceptions(tree.Ignores)
 	if err == nil {
-		root.children, c.mayHaveIgnored = fromTree("", tree.Entries), tree.MayHaveIgnored
+		root.children, c.mayHaveIgnored, c.idle = fromTree("", tree.Entries), tree.MayHaveIgnored, tree.Idle
 	} else {
 		// Syncthing refuses (HTTP 500) while the folder is paused, and has done so
 		// at other times for reasons that are not known.
@@ -287,32 +299,261 @@ func kindOf(m fs.FileMode) string {
 	return ""
 }
 
+// copied holds what restores added to a pool and Syncthing's tree may not have
+// yet, or in part only: a big folder comes into it bit by bit. These are the
+// copies made beside their originals, and what a restore in place made anew. The
+// person looks for it at once.
+type copied struct {
+	mu    sync.Mutex
+	pools map[string]map[string]newcomer // by pool ID and path
+	last  int                            // the highest number given so far
+}
+
+// newcomer is something that a restore added, with all that is below it.
+type newcomer struct {
+	at time.Time // when it was complete
+	// inPlace: it did not come in one step. While the restore runs, it is not
+	// complete.
+	inPlace, running bool
+	last             string // the path that was made last in it
+	number           int    // of that path, in the order they were made
+}
+
+const (
+	// maxCopied is how much of a pool is remembered. If there is more, the
+	// folders that have it take its place.
+	maxCopied = 1000
+	// waitAtMost is how long something is remembered that Syncthing does not
+	// take: it ignores the name. It looks at the whole pool about once an hour, 75
+	// minutes at most, should it not have been told of it.
+	waitAtMost = 90 * time.Minute
+	// settled is how long after a restore in place, and after the delay of its
+	// watcher, Syncthing has looked at all of it, if it is idle: it may have
+	// scanned a part while the restore still ran.
+	settled = time.Minute
+	// maxAsked is how many single files a restore in place asks Syncthing about,
+	// one after the other. More are remembered without that.
+	maxAsked = 1000
+)
+
+// add remembers a copy that came into the pool in one step.
+func (c *copied) add(poolID, rel string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.put(poolID, rel, newcomer{at: now, last: rel})
+}
+
+// put enters a; the caller holds mu.
+func (c *copied) put(poolID, rel string, a newcomer) {
+	if c.pools == nil {
+		c.pools = map[string]map[string]newcomer{}
+	}
+	of := c.pools[poolID]
+	if of == nil {
+		of = map[string]newcomer{}
+		c.pools[poolID] = of
+	}
+	c.last++
+	a.number = c.last
+	of[rel] = a
+	if len(of) > maxCopied {
+		shorten(of, maxCopied/2)
+	}
+}
+
+// shorten puts folders in the place of what is in them, those with the most
+// first, until at most size are left.
+func shorten(of map[string]newcomer, size int) {
+	merge := func(rel, up string) {
+		a, b := of[rel], of[up] // b can be empty
+		if b.number > a.number {
+			a.last, a.number = b.last, b.number
+		}
+		if b.at.After(a.at) {
+			a.at = b.at
+		}
+		a.inPlace, a.running = true, a.running || b.running
+		delete(of, rel)
+		of[up] = a
+	}
+	for len(of) > size {
+		in := map[string][]string{}
+		deepest := 0
+		for rel := range of {
+			in[parentOf(rel)] = append(in[parentOf(rel)], rel)
+			deepest = max(deepest, strings.Count(rel, "/"))
+		}
+		ups := slices.SortedFunc(maps.Keys(in), func(a, b string) int {
+			return cmp.Or(len(in[b])-len(in[a]), strings.Compare(a, b))
+		})
+		alone := len(in[ups[0]]) == 1
+		for _, up := range ups {
+			if !alone && (len(in[up]) == 1 || len(of) <= size) {
+				break
+			}
+			for _, rel := range in[up] {
+				if !alone || strings.Count(rel, "/") == deepest {
+					merge(rel, up)
+				}
+			}
+		}
+	}
+}
+
+// within notes that a running restore made rel, if that is in something that is
+// remembered already.
+func (c *copied) within(poolID, rel string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	of := c.pools[poolID]
+	for up := rel; len(of) > 0; up = parentOf(up) {
+		if a, ok := of[up]; ok {
+			c.last++
+			a.inPlace, a.running, a.last, a.number = true, true, rel, c.last
+			of[up] = a
+			return true
+		}
+		if up == "" {
+			break
+		}
+	}
+	return false
+}
+
+// ended says that the restore in place of a pool is over, in whatever way.
+func (c *copied) ended(poolID string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for rel, a := range c.pools[poolID] {
+		if a.running {
+			a.running, a.at = false, now
+			c.pools[poolID][rel] = a
+		}
+	}
+}
+
+// waiting is what the tree of a pool may lack something of. The rest is
+// forgotten: Syncthing had put it into the tree and was through with that, or
+// did not take it.
+func (c *copied) waiting(poolID string, now *content, delay time.Duration) map[string]newcomer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.pools[poolID], func(rel string, a newcomer) bool {
+		if now.fromDisk || !now.idle || !a.before(now.at) {
+			return false // it says nothing about what Syncthing knows of it
+		}
+		age := now.at.Sub(a.at) - delay
+		return now.nodes[a.last] != nil && (!a.inPlace || age >= settled) || age > waitAtMost
+	})
+	out := maps.Clone(c.pools[poolID])
+	if out == nil {
+		out = map[string]newcomer{}
+	}
+	return out
+}
+
+// before reports whether it was complete at a time.
+func (a newcomer) before(at time.Time) bool { return !a.running && !a.at.After(at) }
+
+// forget drops something, unless it was complete only after the time at.
+func (c *copied) forget(poolID, rel string, at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if a, ok := c.pools[poolID][rel]; ok && a.before(at) {
+		delete(c.pools[poolID], rel)
+	}
+}
+
+// broughtBack gives what a restore in place calls for each path it makes where
+// there was nothing. Only the topmost new folder is remembered, and no single
+// file that Syncthing is known to know (see maxAsked): lists show that anyway.
+func (s *Service) broughtBack(ctx context.Context, poolID string) func(rel string, dir bool) {
+	left := maxAsked
+	if s.d.File == nil {
+		left = 0
+	}
+	return func(rel string, dir bool) {
+		if s.copied.within(poolID, rel) {
+			return
+		}
+		if left > 0 && !dir {
+			left--
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			fi, ok, err := s.d.File(ctx, poolID, rel)
+			cancel()
+			if err == nil && recordOf(fi, ok).inPool() {
+				return
+			}
+			if err != nil {
+				left = 0 // it would hold up the restore again and again
+			}
+		}
+		s.copied.mu.Lock()
+		defer s.copied.mu.Unlock()
+		s.copied.put(poolID, rel, newcomer{inPlace: true, running: true, last: rel})
+	}
+}
+
 // askers is how many questions about single files Syncthing gets at a time.
 const askers = 8
 
 // onDisk is a folder that is here with all that is below it, though the tree
 // does not have it. It is read together with the folders above it that the
 // tree does not have either, once for each content.
-func (c *content) onDisk(ctx context.Context, poolDir, dir string) (*node, error) {
+func (c *content) onDisk(ctx context.Context, poolDir, dir string, now time.Time) (*node, error) {
+	if n := c.read(dir); n != nil {
+		return n, nil
+	}
+	return c.readFolder(ctx, poolDir, dir, now)
+}
+
+// read is what onDisk has read of a path so far; nil: nothing.
+func (c *content) read(rel string) *node {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.extra[rel]
+}
+
+// walkFolder is a test seam: the step of readFolder that takes long.
+var walkFolder = diskNodes
+
+// readSince reports whether rel was read after the time at.
+func (c *content) readSince(rel string, at time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := c.extra[rel]
+	return n != nil && c.readings[n.reading].After(at)
+}
+
+// readFolder is onDisk for a folder of which something is newer than the last
+// reading. Several can run at once, and none waits for another. Whichever ends
+// last, what stays of a path is from the reading that began last: it has all
+// that the earlier ones could find and that is still there.
+func (c *content) readFolder(ctx context.Context, poolDir, dir string, now time.Time) (*node, error) {
 	top := dir
 	for up := parentOf(top); up != "" && c.nodes[up] == nil; up = parentOf(up) {
 		top = up
 	}
 	c.mu.Lock()
-	n := c.extra[dir]
+	reading := len(c.readings)
+	c.readings = append(c.readings, now)
 	c.mu.Unlock()
-	if n != nil {
-		return n, nil
-	}
-	below, err := diskNodes(ctx, poolDir, top)
+	below, err := walkFolder(ctx, poolDir, top)
 	if err != nil {
 		return nil, err
 	}
+	found := map[string]*node{}
+	addNodes(found, &node{path: top, kind: model.KindDir, children: below})
+	if found[dir] == nil { // gone since
+		found[dir] = &node{path: dir, kind: model.KindDir}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	addNodes(c.extra, &node{path: top, kind: model.KindDir, children: below})
-	if c.extra[dir] == nil { // gone since, or made after an earlier reading
-		c.extra[dir] = &node{path: dir, kind: model.KindDir}
+	for p, n := range found {
+		n.reading = reading
+		if old := c.extra[p]; old == nil || old.reading < reading {
+			c.extra[p] = n
+		}
 	}
 	return c.extra[dir], nil
 }

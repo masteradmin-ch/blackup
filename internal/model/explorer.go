@@ -22,13 +22,15 @@ type KeptVersion struct {
 // means that the device named the current Revision, so Data is left out; Kept
 // always comes. Without a backup of the pool Revision is empty. KeptIncomplete
 // means that some of what was kept could not be read: Kept has gaps, or says
-// Exists of a file that may be gone.
+// Exists of a file that may be gone. LeftOut means that paths over the limits
+// are missing in the catalogue.
 type CatalogueAnswer struct {
 	Revision       string        `json:"revision"`
 	Unchanged      bool          `json:"unchanged"`
 	Data           []byte        `json:"data,omitempty"` // of catalogue.Encode
 	Kept           []KeptVersion `json:"kept"`
 	KeptIncomplete bool          `json:"kept_incomplete,omitempty"`
+	LeftOut        bool          `json:"left_out,omitempty"`
 }
 
 // Origins of a list of a pool's archives.
@@ -63,6 +65,11 @@ type ListInfo struct {
 	// Incomplete: archives or versions may exist that are not listed.
 	Incomplete bool   `json:"incomplete"`
 	Problem    string `json:"problem,omitempty"`
+	// LeftOut: paths that are too long are not listed, though the backup has
+	// them; Incomplete is set, too. OtherGaps then says that the list is
+	// incomplete for another reason as well.
+	LeftOut   bool `json:"left_out,omitempty"`
+	OtherGaps bool `json:"other_gaps,omitempty"`
 }
 
 // StatesRequest asks for the states of a pool; Refresh asks the hub first
@@ -144,7 +151,7 @@ type BrowseView struct {
 }
 
 // PathHistoryRequest asks for the versions of a file, or for the states in which
-// a folder changed.
+// a folder changed. Both come in pages; Offset skips entries.
 type PathHistoryRequest struct {
 	Pool   string `json:"pool"`
 	Path   string `json:"path"`
@@ -157,8 +164,10 @@ type PathHistoryRequest struct {
 // whether its contents can be had now: false for what only the hub has while
 // it does not answer.
 type PathHistoryEntry struct {
-	ID      string    `json:"id"`
-	Source  string    `json:"source"`
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	// Kind is what this version is; the path can be something else now.
+	Kind    string    `json:"kind" tstype:"string | undefined"`
 	Time    time.Time `json:"time"`
 	Size    int64     `json:"size"`
 	Files   int       `json:"files"`
@@ -172,8 +181,10 @@ type PathHistoryEntry struct {
 // is now, or was last; KindMissing if nothing is known. A file that was a
 // folder for a while has only its versions as a file, and the reverse.
 type PathHistoryView struct {
-	Path    string             `json:"path"`
-	Kind    string             `json:"kind"`
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	// There: something is at the path on this device now, whatever page this is.
+	There   bool               `json:"there" tstype:"boolean | undefined"`
 	Entries []PathHistoryEntry `json:"entries"`
 	More    bool               `json:"more"`
 }
@@ -187,7 +198,8 @@ type PathHistoryView struct {
 // Back, Changed and Unchanged count files and links: those that are not there
 // now, those that get another content, and those that are the same version
 // already. Refused counts what the restore would skip, Reasons names the first
-// 50 of these as RestoreSummary.Skipped does. The following is only told of a
+// 50 of these as RestoreSummary.Skipped does, and RefusedEntries the same ones
+// with a code for the reason. The following is only told of a
 // restore in place: Stay counts the files and links at or below the paths that
 // the version does not have, so that they remain; NewerKept those files below
 // a folder of which there is a kept version newer than the one from the backup.
@@ -199,7 +211,10 @@ type RestorePreview struct {
 	Stay      int      `json:"stay"`
 	Refused   int      `json:"refused"`
 	Reasons   []string `json:"reasons"`
-	NewerKept int      `json:"newer_kept"`
+
+	RefusedEntries []SkippedEntry `json:"refused_entries" tstype:"SkippedEntry[] | undefined"`
+
+	NewerKept int `json:"newer_kept"`
 	// Bytes is what will be written, FreeBytes what is free where it goes; -1 if
 	// that is not known. Fits is false if the restore would be refused for want
 	// of space: it also wants a reserve. It is true if FreeBytes is not known.
@@ -232,7 +247,11 @@ const (
 // now, or else the last one since the daemon started. Without one State is
 // empty. Files counts the files written so far. Summary comes at the end; after
 // a failure or a cancel it says what was done until then, and is missing if that
-// is nothing. Error is set for a failed one.
+// is nothing. Error is set for a failed one, and ErrorCode if there is a code for
+// it: one of the Code constants.
+//
+// Name is the path that is restored if that is not the one in Request: the
+// version of a conflict copy comes back under the name of that copy.
 type RestoreJob struct {
 	ID       string          `json:"id"`
 	Pool     string          `json:"pool"`
@@ -243,6 +262,9 @@ type RestoreJob struct {
 	Files    int             `json:"files"`
 	Summary  *RestoreSummary `json:"summary,omitempty"`
 	Error    string          `json:"error,omitempty"`
+
+	ErrorCode string `json:"error_code,omitempty"`
+	Name      string `json:"name,omitempty"`
 }
 
 // RestoreCancelRequest ends the running RestoreJob of a pool.

@@ -23,6 +23,7 @@ export function resolveLanguage(pref: string, systemLocale: string): string {
 
 export function setLanguage(pref: string, systemLocale: string): void {
   current.code = resolveLanguage(pref, systemLocale);
+  if (typeof document !== 'undefined') document.documentElement.lang = current.code; // screen readers read the page in it
 }
 
 export function currentLanguage(): string {

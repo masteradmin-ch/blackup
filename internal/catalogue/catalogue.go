@@ -65,7 +65,9 @@ type Catalogue struct {
 	// Incomplete means that archives may exist which States does not name.
 	Incomplete bool
 	// LeftOut counts the entries that Add left out because their path or target
-	// is longer than a list may have (syncname.Fits), for the log only.
+	// is longer than a list may have (syncname.Fits): the list is not complete then.
+	// The encoded form does not have it, so whoever stores or sends the catalogue
+	// says it beside it.
 	LeftOut int
 
 	last     int       // the highest Seq ever given

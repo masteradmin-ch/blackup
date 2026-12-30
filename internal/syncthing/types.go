@@ -64,9 +64,12 @@ type PendingFolder struct {
 }
 
 type FolderStatus struct {
-	State       string `json:"state"`
-	Error       string `json:"error"`
-	GlobalFiles int    `json:"globalFiles"`
+	State string `json:"state"`
+	// StateChanged is when State last changed, cut to the second; zero while
+	// the folder is paused.
+	StateChanged time.Time `json:"stateChanged"`
+	Error        string    `json:"error"`
+	GlobalFiles  int       `json:"globalFiles"`
 	// GlobalDirectories and GlobalSymlinks count the other kinds of items
 	// in the global state (GlobalFiles only counts files).
 	GlobalDirectories int   `json:"globalDirectories"`

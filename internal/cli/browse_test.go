@@ -716,3 +716,26 @@ func TestPoolFolderMissing(t *testing.T) {
 		}
 	}
 }
+
+// What was left out for its length has its own words, with no advice that
+// cannot help; other gaps keep theirs.
+func TestListProblemLeftOut(t *testing.T) {
+	const long = "some paths are too long to be listed; the backup has them"
+	for _, origin := range []string{model.OriginOwn, model.OriginHub} {
+		l := model.ListInfo{Origin: origin, Incomplete: true, LeftOut: true}
+		if got := listProblem("projects", l); got != long {
+			t.Errorf("%s: %q", origin, got)
+		}
+		l.OtherGaps = true
+		other := listProblem("projects", model.ListInfo{Origin: origin, Incomplete: true})
+		if got := listProblem("projects", l); got != other+"; "+long {
+			t.Errorf("%s, both: %q", origin, got)
+		}
+	}
+	l := model.ListInfo{Origin: model.OriginHub, Problem: model.ListUnreachable, Incomplete: true, LeftOut: true}
+	without := l
+	without.LeftOut = false
+	if got := listProblem("projects", l); got != listProblem("projects", without)+"; "+long {
+		t.Errorf("%q", got)
+	}
+}

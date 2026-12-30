@@ -1,4 +1,5 @@
 import io
+import itertools
 import json
 import struct
 import time
@@ -93,11 +94,28 @@ class Wait(unittest.TestCase):
         self.assertEqual(desk._wait(lambda: 7, 0, "x", "x", lambda: []), 7)
 
 
-class Joined(unittest.TestCase):
-    def test_joined_text_of_a_row(self):
-        # a list item whose own text holds object chars for its span and button
-        self.assertEqual(desk.joined(["14.10.2026 10:00 · ￼ · 2 B ￼", "on the hub", "Restore"]),
-                         "14.10.2026 10:00 · · 2 B on the hub Restore")
+class ReadingOrder(unittest.TestCase):
+    """What a child says stands where the child stands in the text of its parent."""
+    def read(self, root):
+        with mock.patch.object(desk, "text_of", lambda x: x.text):
+            return desk.subtree_text(root)
+
+    def node(self, text, *children, name=""):
+        n = Node("section", True, *children)
+        n.text = text
+        n.get_name = lambda: name
+        return n
+
+    def test_children_are_put_in_their_places(self):
+        row = self.node("File ￼ 2 B ￼", self.node("￼ is back", self.node("a.txt")), self.node("History"))
+        self.assertEqual(self.read(row), "File a.txt is back 2 B History")
+
+    def test_children_without_a_place_follow(self):
+        self.assertEqual(self.read(self.node("File ￼", self.node("a"), self.node("b"))), "File a b")
+        self.assertEqual(self.read(self.node("", self.node("a"), self.node("", name="b"))), "a b")
+
+    def test_a_name_instead_of_a_text(self):
+        self.assertEqual(self.read(self.node("", self.node("shown", name="other"), name="group")), "group shown")
 
 
 class Node:
@@ -132,7 +150,7 @@ class Walk(unittest.TestCase):
             return Node("list item", showing, Node("static " + name, showing), Node("button", showing))
         sidebar, target = row("hn", True), row("backup", False)
         clicked = []
-        with mock.patch.object(desk, "_state", lambda x, _name: x.showing), \
+        with mock.patch.object(desk, "_state", lambda x, name: name == "SENSITIVE" or x.showing), \
                 mock.patch.object(desk, "app", lambda: Node("frame", True, sidebar, target)), \
                 mock.patch.object(desk, "text_of", lambda x: x.role), \
                 mock.patch.object(desk, "label", lambda x: x.role), \
@@ -274,6 +292,71 @@ class PngEncoder(unittest.TestCase):
     def test_unsupported_channel_count(self):
         with self.assertRaises(ValueError):
             desk.png_bytes(1, 1, 2, 2, b"\0\0")
+
+
+class ClickOnlyWhatIsOn(unittest.TestCase):
+    """A click on a button that is off does nothing, and says nothing."""
+    CLICKS = (["click", "button", "button"], ["click-in", "list item", "button", "button", "button"])
+
+    def click(self, argv, looks, there=lambda: True):
+        """looks: what the button says of itself each time, then it is on."""
+        looks = iter(looks)
+        clicked = []
+
+        def state(x, name):
+            if name != "SENSITIVE":
+                return x.showing
+            now = next(looks, True)
+            if isinstance(now, Exception):
+                raise now
+            return now
+
+        def app():
+            return Node("frame", True, Node("list item", True, *([Node("button", True)] if there() else [])))
+        buf = io.StringIO()
+        with mock.patch.object(desk, "_state", state), \
+                mock.patch.object(desk, "app", app), \
+                mock.patch.object(desk, "text_of", lambda x: x.role), \
+                mock.patch.object(desk, "label", lambda x: x.role), \
+                mock.patch.object(desk, "_activate", lambda x: clicked.append(x.role)), \
+                redirect_stdout(buf):
+            code = desk.main(argv)
+        return code, json.loads(buf.getvalue()).get("error"), clicked
+
+    def test_waits_until_it_is_on(self):
+        for argv in self.CLICKS:
+            self.assertEqual(self.click(argv, [False]), (0, None, ["button"]), argv)
+
+    def test_stays_off(self):
+        for argv in self.CLICKS:
+            self.assertEqual(self.click([*argv, "--timeout", "0"], itertools.repeat(False)), (1, "disabled", []), argv)
+
+    def test_drawn_anew_while_it_is_looked_at(self):
+        for argv in self.CLICKS:
+            self.assertEqual(self.click(argv, [RuntimeError("the object is gone")]), (0, None, ["button"]), argv)
+
+    def test_one_deadline_for_finding_it_and_for_being_on(self):
+        for argv in self.CLICKS:
+            begin = time.monotonic()
+            got = self.click([*argv, "--timeout", "1"], itertools.repeat(False), lambda: time.monotonic() - begin > 0.7)
+            self.assertEqual(got, (1, "disabled", []), argv)
+            self.assertLess(time.monotonic() - begin, 1.6, argv)
+
+    def test_never_there(self):
+        for argv in self.CLICKS:
+            self.assertEqual(self.click([*argv, "--timeout", "0"], [], lambda: False), (1, "not_found", []), argv)
+
+
+class Names(unittest.TestCase):
+    def test_all_of_the_role_in_order_also_scrolled_out(self):
+        root = Node("frame", True, Node("button", True), Node("section", False, Node("button", False)),
+                    Node("button", False), Node("link", True))
+        names = dict(zip([root.children[0], root.children[1].children[0], root.children[2], root.children[3]],
+                         ["a.txt", "b.txt", "Close", "c.txt"]))
+        with mock.patch.object(desk, "_state", lambda x, _name: x.showing), \
+                mock.patch.object(desk, "app", lambda: root), \
+                mock.patch.object(desk, "label", names.get):
+            self.assertEqual(desk.cmd_names(desk.parse(["names", "button", r".+\.txt"])), ["a.txt", "b.txt"])
 
 
 if __name__ == "__main__":

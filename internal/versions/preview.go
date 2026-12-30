@@ -32,7 +32,7 @@ const maxReasons = 50
 func (s *Service) RestorePreview(ctx context.Context, req model.RestoreRequest) (model.RestorePreview, error) {
 	v, err := s.preview(ctx, req)
 	if err != nil {
-		return model.RestorePreview{Reasons: []string{}}, err
+		return model.RestorePreview{Reasons: []string{}, RefusedEntries: []model.SkippedEntry{}}, err
 	}
 	return v, nil
 }
@@ -60,7 +60,7 @@ func (s *Service) preview(ctx context.Context, req model.RestoreRequest) (v mode
 	if err != nil {
 		return v, err
 	}
-	dir, err := s.targetDir(p, req)
+	dir, err := s.targetDir(ctx, p, req)
 	if err != nil {
 		return v, err
 	}
@@ -71,15 +71,15 @@ func (s *Service) preview(ctx context.Context, req model.RestoreRequest) (v mode
 		}
 		defer pool.Close()
 	}
-	v = model.RestorePreview{Reasons: []string{}, FreeBytes: s.freeBytes(dir), Reachable: true,
+	v = model.RestorePreview{Reasons: []string{}, RefusedEntries: []model.SkippedEntry{}, FreeBytes: s.freeBytes(dir), Reachable: true,
 		KeepVersionsS: p.KeepVersionsS, InSync: p.Complete, Paused: s.d.Paused != nil && s.d.Paused()}
 	if s.d.Conflicts != nil {
 		v.Conflicts = s.d.Conflicts(p.ID)
 	}
 	f := &forecast{v: &v, pool: pool, now: openFolders{root: pool}, poolDir: p.Path, req: req, there: map[string]fs.FileMode{}, has: map[string]item{}}
 	defer f.now.close()
-	for _, line := range skipped {
-		f.refuse(line)
+	for _, e := range skipped {
+		f.refuse(e)
 	}
 	for _, g := range groups {
 		if g.hubVersion != "" && !l.info.Reachable {
@@ -130,10 +130,11 @@ type forecast struct {
 	top   *item // for a copy beside: what is copied, unless refused
 }
 
-func (f *forecast) refuse(line string) {
+func (f *forecast) refuse(e model.SkippedEntry) {
 	f.v.Refused++
 	if len(f.v.Reasons) < maxReasons {
-		f.v.Reasons = append(f.v.Reasons, line)
+		f.v.Reasons = append(f.v.Reasons, e.Line())
+		f.v.RefusedEntries = append(f.v.RefusedEntries, e)
 	}
 }
 
@@ -198,17 +199,23 @@ func (f *forecast) entry(g group, r *rules, it item) {
 	if it.kind == model.KindFile && !same {
 		f.needs += it.size
 	}
-	rel, why := r.admit(name, it.kind, it.target)
-	if rel == "" && why == "" {
+	rel, why := r.admit(name, it.kind)
+	if rel == "" && why == fine {
 		return
 	}
-	if why == "" {
-		var err error
-		if why, err = r.parents(path.Dir(rel)); err != nil {
-			why = err.Error()
+	if why == fine {
+		if why = r.follow(rel, it.kind, it.target); why != fine && same {
+			f.v.Unchanged++
+			return
 		}
 	}
-	if why != "" {
+	if why == fine {
+		var err error
+		if why, err = r.parents(path.Dir(rel)); err != nil {
+			why = because(err)
+		}
+	}
+	if why != fine {
 		f.refuse(refusal(name, why))
 		return
 	}
@@ -229,11 +236,11 @@ func (f *forecast) entry(g group, r *rules, it item) {
 	missing := errors.Is(err, fs.ErrNotExist)
 	if !missing {
 		if err != nil {
-			why = err.Error()
+			why = because(err)
 		} else {
 			why = blocked(it.kind, mode)
 		}
-		if why != "" {
+		if why != fine {
 			f.refuse(refusal(name, why))
 			return
 		}

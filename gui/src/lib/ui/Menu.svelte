@@ -1,5 +1,6 @@
 <script lang="ts">
   import { flushSync, untrack, type Snippet } from 'svelte';
+  import { isTab } from '../focus';
   import Icon from './Icon.svelte';
 
   let { label, items, onpick, note, disabled = false, class: cls = 'btn', testid, children }: {
@@ -57,7 +58,7 @@
   }
 
   function menuKey(e: KeyboardEvent) {
-    if (e.key === 'Tab') {
+    if (isTab(e)) {
       close(); // the browser moves on from the button
       return;
     }

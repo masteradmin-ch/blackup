@@ -52,10 +52,10 @@ func TestRequestTooDeep(t *testing.T) {
 
 // same is what distinct has to find out, one by one.
 func same(e, o fileEntry) bool {
-	if e.kind != o.kind || e.Name != o.Name {
+	if e.Kind != o.Kind || e.Name != o.Name {
 		return false
 	}
-	if e.kind == model.KindLink {
+	if e.Kind == model.KindLink {
 		return e.target == o.target
 	}
 	return e.Size == o.Size && SameTime(e.Time, o.Time)
@@ -67,12 +67,12 @@ func TestDistinct(t *testing.T) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		d, slow := newDistinct(), []fileEntry{}
 		for range 60 {
-			e := fileEntry{kind: model.KindFile}
+			e := fileEntry{PathHistoryEntry: model.PathHistoryEntry{Kind: model.KindFile}}
 			base := []int64{1_790_000_000, -5, -62167219200}[r.IntN(3)] // now, before 1970, the year 0
 			e.Time = time.Unix(base+int64(r.IntN(3)), int64(nanos[r.IntN(len(nanos))])).UTC()
 			e.Size, e.Name = int64(r.IntN(2)), []string{"", "copy"}[r.IntN(2)]
 			if r.IntN(5) == 0 {
-				e.kind, e.target = model.KindLink, []string{"a", "b"}[r.IntN(2)]
+				e.Kind, e.target = model.KindLink, []string{"a", "b"}[r.IntN(2)]
 			}
 			isNew := !slices.ContainsFunc(slow, func(o fileEntry) bool { return same(e, o) })
 			if got := d.add(e); got != isNew {
@@ -95,7 +95,10 @@ func TestHistoryOfManyVersions(t *testing.T) {
 	}
 	e.hubSays(nil, kept...)
 	start := time.Now()
-	if v := e.history(t, "a", 0); len(v.Entries) != len(kept) {
+	if v := e.history(t, "a", 0); len(v.Entries) != historyPage || !v.More {
+		t.Fatal(len(v.Entries))
+	}
+	if v := e.history(t, "a", len(kept)-2); len(v.Entries) != 2 || v.More {
 		t.Fatal(len(v.Entries))
 	}
 	if d := time.Since(start); d > 10*time.Second {
@@ -157,8 +160,25 @@ func TestRestoreAtTheLimits(t *testing.T) {
 	r := newRules(ExtractOptions{}, nil, nil)
 	longest := strings.Repeat("n", syncname.MaxPath)
 	for name, ok := range map[string]bool{"./" + longest + "/": true, longest: true, longest + "n": false} {
-		if rel, why := r.admit(name, model.KindDir, ""); (why == "") != ok || ok && rel != longest {
+		if rel, why := r.admit(name, model.KindDir); (why == fine) != ok || ok && rel != longest {
 			t.Errorf("%d bytes: %q", len(name), why)
 		}
+	}
+}
+
+// A time that cannot be sent is left empty; that says nothing about two entries
+// being the same version.
+func TestDistinctWithoutTime(t *testing.T) {
+	d := newDistinct()
+	e := fileEntry{PathHistoryEntry: model.PathHistoryEntry{Kind: model.KindFile, Size: 3}}
+	for range 3 {
+		if !d.add(e) {
+			t.Fatal("an entry without a time was taken for a duplicate")
+		}
+	}
+	dated := e
+	dated.Time = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	if !d.add(dated) || d.add(dated) {
+		t.Fatal("entries with a time")
 	}
 }

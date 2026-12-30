@@ -191,3 +191,14 @@ func TestPoolRestoreSaysWhatItWaitsFor(t *testing.T) {
 		t.Fatalf("%d %q", code, errs)
 	}
 }
+
+func TestRestoredSaysPoolFolderMissing(t *testing.T) {
+	const want = "the pool folder is not there; versions on this device were not considered"
+	for _, missing := range []bool{true, false} {
+		var b strings.Builder
+		printRestored(&b, model.RestoreSummary{Target: "/tmp/r", Files: 1, PoolFolderMissing: missing}, false)
+		if strings.Contains(b.String(), want) != missing {
+			t.Errorf("%v: %q", missing, b.String())
+		}
+	}
+}

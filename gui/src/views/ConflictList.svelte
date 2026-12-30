@@ -5,6 +5,7 @@
   import type { ConflictItem, ResolveItemResult } from '../lib/gen/model';
   import { focusPage } from '../lib/focus';
   import { t, hasKey, formatDuration } from '../lib/i18n/index.svelte';
+  import { href, versionsPath } from '../lib/router.svelte';
   import { canAct } from '../lib/stores/connection.svelte';
   import { reloadTopics } from '../lib/stores/topics.svelte';
   import {
@@ -27,15 +28,15 @@
     | { keep: Keep; files: ConflictFileGroup[]; git: number; several: number };
 
   /** current: view is the present state, so an empty one means that there are none. */
-  let { ref, view, apiLevel, versionsHref, current = true }: {
-    ref: string; view: api.Conflicts | null; apiLevel: number | null; versionsHref: string; current?: boolean;
+  let { ref, view, apiLevel, current = true }: {
+    ref: string; view: api.Conflicts | null; apiLevel: number | null; current?: boolean;
   } = $props();
 
   const uid = $props.id();
   let filter = $state('');
   const selected = new SvelteSet<string>(); // file paths
   const reasons = new SvelteMap<string, string>(); // per file, from the last choice; cleared by the next one
-  let result = $state<{ done: number; left: number; putAway: boolean } | null>(null);
+  let result = $state<{ done: number; left: number; putAway: string[] } | null>(null);
   let error = $state<api.ApiError | null>(null);
   let choice = $state.raw<Choice | null>(null);
   let busy = $state(false);
@@ -91,9 +92,10 @@
   }
 
   /** Whether the choice puts any version away: bringing back a file's only version does not. */
-  function putsAway(c: Choice): boolean {
-    if ('files' in c) return c.keep === 'current' || c.files.some((f) => f.current.exists);
-    return !c.other || c.file.current.exists || c.file.others.length > 1;
+  function putsAway(c: Choice, file?: ConflictFileGroup): boolean {
+    if ('files' in c ? c.keep === 'current' : !c.other) return true;
+    const files = file ? [file] : 'files' in c ? c.files : [c.file];
+    return files.some((f) => f.current.exists || f.others.length > 1);
   }
 
   function reasonText(reason: string): string {
@@ -141,7 +143,9 @@
       }
       // files that are done leave the selection, the others stay selected
       for (const f of touched) if (!reasons.has(f)) selected.delete(f);
-      result = touched.size > 0 ? { done: touched.size - reasons.size, left: reasons.size, putAway: putsAway(c) && results.some((r) => r.result === 'resolved') } : null;
+      const resolved = new Set(results.filter((r) => r.result === 'resolved').map((r) => fileOf.get(r.path)));
+      const putAway = ('files' in c ? c.files : [c.file]).filter((f) => resolved.has(f.path) && putsAway(c, f)).map((f) => f.path);
+      result = touched.size > 0 ? { done: touched.size - reasons.size, left: reasons.size, putAway } : null;
       choice = null;
       busy = false;
       // the watch also sends the conflicts topic; reload now so the list follows right away
@@ -156,7 +160,9 @@
     <p class="result" role="status" data-testid="conflicts-result">
       {#if result.done > 0}{t('conflicts.result', { count: result.done })}{/if}
       {#if result.left > 0}{t('conflicts.resultSkipped', { count: result.left })}{/if}
-      {#if result.putAway}<a href={versionsHref}>{t('conflicts.resultLink')}</a>{/if}
+      {#if result.putAway.length > 0}
+        <a href={href(versionsPath(ref, result.putAway.length === 1 ? result.putAway[0] : ''))} data-testid="conflicts-result-versions">{t('conflicts.resultLink', { count: result.putAway.length })}</a>
+      {/if}
     </p>
   {/if}
   <ErrorText {error} />

@@ -185,9 +185,9 @@ DESK_DISTROS=debian K=test_stage1 COUNT=3 make gui-desktop-e2e
 The target builds a static `blackup` and the two images (cached after the
 first run), creates `.venv-desk/` (git-ignored) and runs pytest on the host,
 one compose project per test module and distribution run. The targets are
-about 20 minutes for the Fedora run and 7 minutes for the Debian run, so
+about 20 minutes for the Fedora run and 8 minutes for the Debian run, so
 about 25 to 30 minutes for the mandatory pass; the last measured run took
-about 5 minutes for Fedora and 2 for Debian (images cached). Each test
+about 13 minutes for Fedora and 8 for Debian (images cached). Each test
 has a limit of 600 seconds.
 
 **Scenarios.** The devices are `gui` (the AppImage under test), `peer`
@@ -213,7 +213,13 @@ marked "Fedora" run only in the Fedora run; all others run in both.
 | `test_hub_network.py::test_05` (Fedora) | remote settings with `allow`: one save is applied on the hub and logged once in its backup log |
 | `test_hub_network.py::test_06` (Fedora) | a failed hub backup is on the overview and turns the tray to "One thing needs you" after a restart of the GUI; its alarm shows as one short line, is notified once, leads to "Hub & backup", can be acknowledged and resolves when the hub's backup works again |
 | `test_hub_network.py::test_07` (Fedora) | `peer` goes offline while both change files: the member list shows it, afterwards the files converge with one conflict copy and one notification |
-| `test_hub_network.py::test_08` (Fedora) | silent hub outage (packets dropped): "Earlier versions" and "Hub & backup" say "hub not reachable" instead of hanging, and recover |
+| `test_hub_network.py::test_08` (Fedora) | silent hub outage (packets dropped): "Earlier versions" shows the notice with the date of its list, the version on the hub is off with the reason, the one on this device is not; "Hub & backup" says that the hub is gone instead of hanging; afterwards the version on the hub can be had again |
+| `test_explorer.py::test_01` | a file deleted on `peer` is listed as "Deleted" with the time; "Bring back" asks, then the file is back on all devices with its content and time |
+| `test_explorer.py::test_02` | the state of the backup shows a folder as it was; "Reset folder" names the right numbers, puts the contents back on all devices, leaves the new file and keeps what it replaced |
+| `test_explorer.py::test_03` | "Copy next to it": the file with the version's time in its name is in the list at once and on all devices, the original is unchanged |
+| `test_explorer.py::test_04` | the search finds a deleted file in another folder |
+| `test_explorer.py::test_05` | hub gone: the notice with the date of the list, browsing goes on, what is on this device can be reset, the rest is off with the reason; afterwards all of it works again |
+| `test_explorer.py::test_06` | all rows of a folder with 500 files are in the accessibility tree, and the last one opens |
 | `test_pause.py::test_01` | fixture: files go both ways between `gui` and `peer`; the tray offers the three pauses |
 | `test_pause.py::test_02` | "Until I resume" from the tray: "Paused until you resume" in tray and window, and for 15 s a new file goes neither way |
 | `test_pause.py::test_03` | creating a pool while paused is refused with a sentence and "Resume" |

@@ -12,6 +12,12 @@
     off: 'M12 3v9M6.3 6.7a8 8 0 1 0 11.4 0',
     dots: 'M6 12h.01M12 12h.01M18 12h.01',
     check: 'M5 13l4 4L19 7',
+    left: 'M15 5l-7 7 7 7',
+    right: 'M9 5l7 7-7 7',
+    calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
+    folder: 'M3 6h6l2 2h10v11H3z',
+    file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+    link: 'M9 15l6-6M11 7l2-2a4 4 0 0 1 6 6l-2 2M13 17l-2 2a4 4 0 0 1-6-6l2-2',
   } as const;
   export type IconName = keyof typeof ICONS;
 </script>

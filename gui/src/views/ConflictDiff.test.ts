@@ -33,7 +33,7 @@ beforeEach(() => {
 
 const toggle = () => screen.getByTestId(`conflict-diff-toggle-${A1}`);
 async function open() {
-  const r = render(ConflictList, { props: { ref: 'p1', view: { files: [], items: [ITEM] }, apiLevel: 4, versionsHref: '#' } });
+  const r = render(ConflictList, { props: { ref: 'p1', view: { files: [], items: [ITEM] }, apiLevel: 4 } });
   await fireEvent.click(toggle());
   await settle();
   return r;

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	ct "github.com/masteradmin-ch/blackup/internal/catalogue/cataloguetest"
 	"github.com/masteradmin-ch/blackup/internal/model"
@@ -112,12 +113,19 @@ func TestPoolFolderMissingRestore(t *testing.T) {
 			} else if _, err := os.Stat(e.pool); err == nil {
 				t.Error("the pool folder was made")
 			}
+			// With a time, this device's versions count, too: it must be said
+			// that they were not looked at. Without the marker only, the files
+			// are there and are taken.
+			later := model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, At: &at, To: filepath.Join(t.TempDir(), "at")}
+			if sum, err := e.s.Restore(ctx, later); err != nil || sum.Files != 1 || sum.PoolFolderMissing != (name != "marker missing") {
+				t.Errorf("with a time: %+v %v", sum, err)
+			}
 			// Out of the backup, to another place, it still works.
 			req := model.RestoreRequest{Pool: "projects", Paths: []string{"."}, Version: "backup:a2", To: filepath.Join(t.TempDir(), "new")}
 			if v, err := e.s.RestorePreview(ctx, req); err != nil || v.Back != 3 {
 				t.Errorf("preview: %+v %v", v, err)
 			}
-			if sum, err := e.s.Restore(ctx, req); err != nil || sum.Files != 3 || read(t, filepath.Join(req.To, "sub/y")) != "y2" {
+			if sum, err := e.s.Restore(ctx, req); err != nil || sum.Files != 3 || sum.PoolFolderMissing || read(t, filepath.Join(req.To, "sub/y")) != "y2" {
 				t.Errorf("%+v %v", sum, err)
 			}
 		})
@@ -185,6 +193,45 @@ func TestPoolFolderMissingOnHub(t *testing.T) {
 		take(t, dir)
 		if a, err := s.ServeCatalogue(context.Background(), pid, ""); err != nil || !a.KeptIncomplete || a.Kept == nil {
 			t.Errorf("%s: %+v %v", name, a, err)
+		}
+	}
+}
+
+// With the pool folder there, or a version that was named, there is nothing to
+// say.
+func TestRestoreWithPoolFolderSaysNothing(t *testing.T) {
+	e := newEnv(t)
+	at := e.clock
+	req := model.RestoreRequest{Pool: "projects", Paths: []string{"a.txt"}, At: &at, To: filepath.Join(t.TempDir(), "at")}
+	if sum, err := e.s.Restore(context.Background(), req); err != nil || sum.PoolFolderMissing {
+		t.Fatalf("%+v %v", sum, err)
+	}
+}
+
+// Only what was not looked at is said to be: without the marker alone the files
+// are there, and a folder is never taken from the versions on this device.
+func TestRestoreSaysWhatWasNotConsidered(t *testing.T) {
+	for name, take := range folderGone {
+		// The last is a folder typed in the other Unicode form, which is found only
+		// after the typed one.
+		for _, path := range []string{"a.txt", "sub", ".", "u\u0308"} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				e := newEnv(t)
+				t.Cleanup(e.s.Close)
+				at := e.clock.Add(-20 * time.Hour)
+				if path == "u\u0308" {
+					write(t, e.pool, "\u00fc/z", "z", at)
+					e.fake.Create(context.Background(), repo, "a3", e.pool)
+					at = e.clock
+				}
+				take(t, e.pool)
+				req := model.RestoreRequest{Pool: "projects", Paths: []string{path}, At: &at, To: filepath.Join(t.TempDir(), "at")}
+				sum, err := e.s.Restore(context.Background(), req)
+				want := path == "a.txt" && name != "marker missing"
+				if err != nil || sum.Files == 0 || sum.PoolFolderMissing != want {
+					t.Errorf("%+v %v, want %v", sum, err, want)
+				}
+			})
 		}
 	}
 }

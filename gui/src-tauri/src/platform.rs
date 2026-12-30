@@ -5,6 +5,10 @@
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 
+use tauri::Manager;
+
+use crate::forward::{internal, ApiErr};
+
 /// The daemon socket's file name in its runtime folder.
 const SOCKET_NAME: &str = "blackup.sock";
 
@@ -319,6 +323,63 @@ fn battery_in(dir: &Path) -> bool {
     })
 }
 
+/// The first free path for `name` in the folder `dir`, or else in the user's
+/// Downloads folder: `name`, then `name_2` and so on. None without that folder.
+/// It creates nothing: the daemon does, and refuses if the name is taken by
+/// then.
+#[tauri::command(async)] // off the main thread: the folder may be on a slow disk
+pub fn download_target(
+    app: tauri::AppHandle,
+    name: String,
+    dir: Option<String>,
+) -> Result<Option<String>, ApiErr> {
+    let dir = match dir {
+        Some(d) => chosen(d),
+        None => downloads(app.path().download_dir().ok(), &Env::from_process().home),
+    };
+    let Some(dir) = dir else {
+        return Ok(None);
+    };
+    // a path that is not UTF-8 cannot be sent to the daemon
+    Ok(free_in(&dir, &name)?.to_str().map(String::from))
+}
+
+/// The folder that the person has chosen, if it is one.
+fn chosen(dir: String) -> Option<PathBuf> {
+    Some(PathBuf::from(dir)).filter(|d| d.is_absolute() && d.is_dir())
+}
+
+/// The configured folder, else ~/Downloads. The home folder itself means that
+/// there is none (xdg-user-dirs).
+fn downloads(configured: Option<PathBuf>, home: &Path) -> Option<PathBuf> {
+    match configured {
+        Some(d) if clean(&d) == clean(home) => None,
+        Some(d) => Some(d),
+        None => Some(home.join("Downloads")),
+    }
+    .filter(|d| d.is_absolute() && d.is_dir())
+}
+
+fn free_in(dir: &Path, name: &str) -> Result<PathBuf, ApiErr> {
+    if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
+        return Err(ApiErr::new("usage", "not a plain name"));
+    }
+    for n in 1..=1000 {
+        let path = dir.join(if n == 1 {
+            name.to_string()
+        } else {
+            format!("{name}_{n}")
+        });
+        // a link that leads nowhere is in the way too
+        match std::fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Err(e) => return Err(internal(e)),
+            Ok(_) => {}
+        }
+    }
+    Err(ApiErr::new("conflict", "too many copies with this name"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +451,67 @@ mod tests {
         assert!(battery_in(dir.path()));
         std::fs::write(dir.path().join("BAT0/scope"), "System\n").unwrap();
         assert!(battery_in(dir.path()));
+    }
+
+    #[test]
+    fn a_free_name_in_a_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let free = |name: &str| free_in(dir.path(), name).unwrap();
+        let name = "docs_2026-12-20_10-41";
+        assert_eq!(free(name), dir.path().join(name));
+        assert_eq!(free(name), dir.path().join(name)); // it created nothing
+        std::fs::create_dir(dir.path().join(name)).unwrap();
+        assert_eq!(free(name), dir.path().join(format!("{name}_2")));
+        std::os::unix::fs::symlink("nowhere", dir.path().join(format!("{name}_2"))).unwrap();
+        assert_eq!(free(name), dir.path().join(format!("{name}_3")));
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        assert_eq!(free("file"), dir.path().join("file_2"));
+        assert_eq!(free("..x"), dir.path().join("..x"));
+    }
+
+    #[test]
+    fn a_chosen_folder_must_be_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("f");
+        std::fs::write(&file, "").unwrap();
+        let text = |p: &Path| p.to_str().unwrap().to_string();
+        assert_eq!(chosen(text(dir.path())), Some(dir.path().to_path_buf()));
+        assert_eq!(chosen(text(&file)), None);
+        assert_eq!(chosen(text(&dir.path().join("gone"))), None);
+        assert_eq!(chosen(".".into()), None);
+    }
+
+    #[test]
+    fn only_a_plain_name_gets_a_target() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["", ".", "..", "a/b", "/etc", "../x", "x/", "a\0b"] {
+            assert_eq!(
+                free_in(dir.path(), name).unwrap_err().kind,
+                "usage",
+                "{name:?}"
+            );
+        }
+        assert_eq!(
+            free_in(dir.path(), &"x".repeat(300)).unwrap_err().kind,
+            "internal"
+        );
+    }
+
+    #[test]
+    fn the_downloads_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let other = home.join("Heruntergeladen");
+        assert_eq!(downloads(None, home), None);
+        assert_eq!(downloads(Some(other.clone()), home), None);
+        std::fs::create_dir(home.join("Downloads")).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        assert_eq!(downloads(None, home), Some(home.join("Downloads")));
+        assert_eq!(downloads(Some(other.clone()), home), Some(other));
+        assert_eq!(downloads(Some(home.join("")), home), None); // switched off
+        assert_eq!(downloads(Some(PathBuf::from("Downloads")), home), None);
+        std::fs::write(home.join("file"), "").unwrap();
+        assert_eq!(downloads(Some(home.join("file")), home), None);
     }
 
     #[test]

@@ -386,12 +386,14 @@ func (c *Client) PathHistory(ctx context.Context, req model.PathHistoryRequest) 
 func (c *Client) Restore(ctx context.Context, req model.RestoreRequest) (out model.RestoreSummary, err error) {
 	err = c.call(ctx, http.MethodPost, "/v1/restore", req, &out)
 	out.Skipped = nonNil(out.Skipped)
+	out.SkippedEntries = nonNil(out.SkippedEntries)
 	return
 }
 
 func (c *Client) RestorePreview(ctx context.Context, req model.RestoreRequest) (out model.RestorePreview, err error) {
 	err = c.call(ctx, http.MethodPost, previewPath, req, &out)
 	out.Reasons = nonNil(out.Reasons)
+	out.RefusedEntries = nonNil(out.RefusedEntries)
 	return
 }
 
@@ -412,6 +414,7 @@ func (c *Client) restoreJob(ctx context.Context, method, path string, in any) (o
 	out.Request.Paths = nonNil(out.Request.Paths)
 	if out.Summary != nil {
 		out.Summary.Skipped = nonNil(out.Summary.Skipped)
+		out.Summary.SkippedEntries = nonNil(out.Summary.SkippedEntries)
 	}
 	return
 }

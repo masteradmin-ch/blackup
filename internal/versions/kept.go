@@ -212,7 +212,7 @@ func (w *keptWalk) below(dir, name string) (rel string, ok bool) {
 		rel = dir + "/" + name
 	}
 	if !syncname.Fits(rel) {
-		w.missed(fmt.Errorf("a path in .stversions is too long or too deep: %s", refusal(rel, "left out")))
+		w.missed(fmt.Errorf("a path in .stversions is too long or too deep: %s", refusal(rel, reason{text: "left out"}).Line()))
 		return rel, false
 	}
 	return rel, syncname.ValidRel(rel)
