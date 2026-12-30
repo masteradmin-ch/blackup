@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -42,7 +43,12 @@ func put(t *testing.T, path, body string, mode fs.FileMode) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body), mode); err != nil {
+	// No other goroutine starts a program meanwhile: it would inherit the open
+	// file, and until it is on its way this one cannot run ("text file busy").
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(body), mode)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(path, mode); err != nil {
