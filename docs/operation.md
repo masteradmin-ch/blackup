@@ -32,7 +32,7 @@ scripts/install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--
 | Option | Effect |
 |---|---|
 | (none) | latest release, daemon and GUI |
-| `--version v0.7.0` | a specific release tag |
+| `--version v0.8.0` | a specific release tag |
 | `--no-gui` | daemon only (headless client) |
 | `--no-service` | do not touch the systemd unit and do not restart the daemon |
 | `--from DIR` | take the release files from `DIR` instead of downloading them (offline, see 1.4) |
@@ -97,15 +97,15 @@ Every release (tag `v*`) carries these assets:
 Without a checkout you can fetch `install.sh` itself and use it as in 1.1:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.7.0/scripts/install.sh
-bash install.sh --version v0.7.0
+curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.8.0/scripts/install.sh
+bash install.sh --version v0.8.0
 ```
 
 Or do its steps by hand (daemon only):
 
 ```bash
 mkdir -p ~/blackup-release && cd ~/blackup-release
-gh release download v0.7.0 -R masteradmin-ch/blackup
+gh release download v0.8.0 -R masteradmin-ch/blackup
 sha256sum -c SHA256SUMS                              # every line must say OK
 install -Dm755 blackup-linux-amd64 ~/.local/bin/blackup
 mkdir -p ~/.config/systemd/user
@@ -195,7 +195,7 @@ Without a connection it stays silent and keeps the last result. Switch it off wi
    checked-out tree (needs Go), so the tag must be checked out:
 
    ```bash
-   git fetch --tags && git checkout v0.7.0
+   git fetch --tags && git checkout v0.8.0
    scripts/hub/setup.sh <service-user>@<hub> [--jump <host>]
    git checkout main
    ```
@@ -605,7 +605,7 @@ Paused until 14:30.
 Resume with: blackup resume
 
 Device:    desktop (…)
-Version:   blackup 0.7.0
+Version:   blackup v0.8.0
 Syncthing: v2.2.0 stopped while paused
 
 NAME      STATUS  STATE   MEMBERS  ONLINE  SYNCED  UP-TO-DATE  PATH

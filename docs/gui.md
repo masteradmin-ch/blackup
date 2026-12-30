@@ -12,7 +12,7 @@ checks every input.
 On each device, one after another:
 
     scripts/install.sh                 # latest release, daemon + GUI
-    scripts/install.sh --version v0.7.0
+    scripts/install.sh --version v0.8.0
 
 | Option | Effect |
 |---|---|
