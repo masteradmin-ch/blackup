@@ -16,6 +16,8 @@ const [A, B] = readRun();
 const PAGE = 500;
 /** The design's budget is 200 ms on a usual machine, and 160 to 172 were measured. The limit leaves room for a busy one. */
 const DRAW_LIMIT_MS = 500;
+/** From the click on, with the questions to the daemon. */
+const ALL_LIMIT_MS = 2000;
 
 async function restartA(): Promise<void> {
   await stopDaemon(A);
@@ -226,6 +228,7 @@ describe('the explorer in the window', () => {
       + `each: ${times.map((x) => `${x.draw.toFixed(0)}/${x.all.toFixed(0)}`).join(' ')}`);
     expect(times.map((x) => x.rows)).toEqual(times.map(() => PAGE));
     expect(middle('draw')).toBeLessThan(DRAW_LIMIT_MS);
+    expect(middle('all')).toBeLessThan(ALL_LIMIT_MS);
   });
 
   it('keeps the focus on "Try again" until it helps', async () => {
