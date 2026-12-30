@@ -19,11 +19,15 @@ describe('the explorer for earlier versions', () => {
   const onA = (path: string) => read(join(p.dirA, path));
   const onB = (path: string) => read(join(p.dirB, path));
   const crumbs = async () => (await byId('explorer-crumbs').getText()).replace(/\s*\/\s*/g, '/').replace(/\s*\n\s*/g, '');
-  /** Of something brought back: its row is there all the time, once, and soon without "Deleted". */
+  /**
+   * Of something brought back: its row is there all the time, once, and soon without "Deleted". Syncthing looks at
+   * changes after 1 s here (cluster.ts), so a gap before it knows the file is short; the Go tests hold it open for certain.
+   */
   const isBack = async (name: string) => {
     await loaded();
     const seen = await watchRow(name, 3000);
     expect(seen).not.toContain(null);
+    expect(seen.filter((s) => s?.includes(' and '))).toEqual([]); // two rows of one name, see watchRow
     expect(seen.at(-1)).toBe('');
   };
   const crumb = (name: string) => byId('explorer-crumbs').$(`button=${name}`);
@@ -340,6 +344,7 @@ describe('the explorer for earlier versions', () => {
     await arrived();
     await browser.back();
     await browser.waitUntil(async () => (await browser.execute(() => location.hash)) === `#/pool/${p.id}/versions`, { timeoutMsg: '"back" does not lead to the tab' });
+    await byId('history').waitForExist({ reverse: true, timeoutMsg: '"back" leaves the history open' });
   });
 
   it('fits into the window at the end, and nothing on the way made the page complain', async () => {
