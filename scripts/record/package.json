@@ -1,0 +1,8 @@
+{
+  "name": "blackup-record",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "record": "node --import ./register.ts record.ts" },
+  "dependencies": { "playwright-core": "1.66.1" }
+}

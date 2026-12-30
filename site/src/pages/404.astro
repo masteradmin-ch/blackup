@@ -1,0 +1,16 @@
+---
+// The server shows this one page for every wrong address, so it speaks both languages.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+const base = import.meta.env.BASE_URL.replace(/\/*$/, '/');
+---
+
+<StarlightPage frontmatter={{ title: 'This page does not exist', pagefind: false, tableOfContents: false, prev: false, next: false, head: [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' } }] }}>
+	<p>It may have moved. The search and the chapters lead further, or go <a href={base}>to the home page</a>.</p>
+	<p lang="de">Diese Seite gibt es nicht. Vielleicht ist sie umgezogen: Weiter geht es mit der Suche, den Kapiteln oder <a href={`${base}de/`}>der Startseite</a>.</p>
+</StarlightPage>
+
+<style is:global>
+	/* it is there only once */
+	starlight-lang-select { display: none; }
+</style>

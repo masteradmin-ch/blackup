@@ -5,8 +5,10 @@
 
 Die GUI zeigt, ob deine Pools synchron sind, und lässt dich Pools ohne
 Kommandozeile erstellen und ihnen beitreten. Sie ist ein Client des lokalen
-`blackup daemon`, genau wie die CLI: Alles, was sie kann, kann auch die CLI,
-und der Daemon prüft jede Eingabe.
+`blackup daemon`, genau wie die CLI, und der Daemon prüft jede Eingabe.
+Was sie mit Pools, Versionen, Backups und Meldungen kann, kann auch die CLI. Nur was das
+Fenster selbst betrifft, stellst du dort ein: Sprache, Farbschema, Symbole der Geräte,
+Benachrichtigungen auf dem Desktop und den Start beim Anmelden.
 
 ## Installieren und aktualisieren
 
@@ -48,8 +50,9 @@ Unit deaktiviert) und startet den Daemon neu (schlägt das fehl, verweist es auf
 einem Container) gibt es einen Befehl aus, mit dem du den Daemon von Hand neu
 startest; "blackup starten" in der GUI macht dasselbe.
 
-**Aktualisieren** heisst, das Skript erneut auszuführen. Es ersetzt jede
-Datei atomar (ein laufender Daemon behält das alte Binary bis zu seinem
+**Aktualisieren** geht mit "Jetzt aktualisieren" unter "Einstellungen", "Updates", oder
+mit `blackup update` ([Updates](#updates)). Das Skript erneut auszuführen macht dasselbe:
+Es ersetzt jede Datei atomar (ein laufender Daemon behält das alte Binary bis zu seinem
 Neustart), schreibt die Unit neu und startet den Daemon neu. Geräte dürfen
 eine Weile unterschiedliche Versionen betreiben. Eine GUI, die neuer ist als
 ihr Daemon, meldet "blackup ist älter als dieses Fenster", statt zu scheitern.
@@ -139,7 +142,7 @@ und die Kommandozeile: [operation.de.md, Abschnitt 6](operation.de.md#6-pausiere
 Ein Name darf nicht wie eine Pool-ID aussehen (genau 16 Zeichen, nur die Buchstaben a bis
 z und die Ziffern 2 bis 7); das Fenster sagt es dann, und du wählst einen anderen. Hat der
 Pool, dem du beitrittst, einen solchen Namen, gib einen lokalen Namen ein. Ein Pool, der
-schon so heisst, behält seinen Namen, siehe [README](../README.de.md#befehle).
+schon so heisst, behält seinen Namen, siehe [Befehle](guide/commands.de.md#wie-du-einen-pool-angibst).
 
 ### Pool
 
@@ -204,6 +207,10 @@ Der Tab "Aktivität" hat vier Teile.
   Ereignissen, die keine Wirkung hatten, und warum.
 
 ### Frühere Versionen
+
+*Schritt für Schritt: [Eine gelöschte Datei finden](guide/deleted-file.de.md),
+[Eine ältere Version einer Datei holen](guide/older-version.de.md),
+[Einen früheren Tag ansehen](guide/earlier-day.de.md)*
 
 ![Frühere Versionen: die Liste des Pools mit einem gelöschten Ordner und dem Verlauf einer Datei](screenshots/versions.png)
 
@@ -293,6 +300,8 @@ Kopie daneben" erscheint ganz oder gar nicht.
 
 #### Ohne den Hub
 
+*Schritt für Schritt: [Ohne den Hub](guide/without-the-hub.de.md)*
+
 - Mit einer Liste von einem früheren Besuch gehen Ansehen, Suchen und Stände weiter, und
   ein Hinweis sagt, von wann die Liste ist. Zurückholen lässt sich nur, was auf diesem
   Gerät liegt; die anderen Knöpfe sagen "Gerade nicht möglich: Der Hub ist nicht
@@ -330,12 +339,15 @@ Der Tab "Einstellungen" hat:
 
 ### Hub und Backup
 
+*Schritt für Schritt: [Ein Gerät mit dem Hub verbinden](guide/connect-to-hub.de.md),
+[Wann Backups laufen und wie lange sie bleiben](guide/backup-schedule.de.md)*
+
 ![Hub und Backup: die Backups der Pools und der Zugang zum Hub](screenshots/hub-backup.png)
 
 - **Backups deiner Pools:** die Borg-Backups des Hubs, mit Zustand, letztem Backup, Anzahl
   der Archive und Grösse. "Backup-Einstellungen" ändert sie innerhalb der Grenzen,
   die der Hub erlaubt: Wartezeit nach der letzten Änderung, längstes
-  Intervall, wie viele tägliche, wöchentliche und monatliche Backups
+  Intervall, aus welcher Zeit alle Backups bleiben, wie viele tägliche, wöchentliche und monatliche Backups
   behalten werden, und der Schwund-Schutz. Jedes Feld zeigt das erlaubte
   Minimum oder Maximum, und Werte ausserhalb werden abgewiesen, bevor etwas
   gesendet wird. Die Grenzen selbst lassen sich nur auf dem Hub ändern
@@ -354,6 +366,9 @@ Der Tab "Einstellungen" hat:
   verhindert nur, dass dieses Gerät den Hub fragt.
 
 ### Meldungen
+
+*Schritt für Schritt: [Lass dir melden, wenn etwas nicht stimmt](guide/alerts.de.md),
+[Zustände und Meldungen](guide/states-and-messages.de.md)*
 
 - **Jetzt:** was dich braucht und noch nicht vorbei ist, von diesem Gerät und vom Hub. Ein
   Knopf führt dorthin, wo die Ursache gelöst wird: "Zu Hub und Backup", "Zum Pool" oder
@@ -405,6 +420,8 @@ diesem Gerät.
 
 ### Wenn blackup nicht läuft
 
+*Schritt für Schritt: [blackup startet nicht](guide/does-not-start.de.md)*
+
 Die Übersicht sagt dann "blackup läuft nicht" mit dem Grund und bietet "blackup starten"
 an; die anderen Seiten zeigen ein Banner mit demselben Knopf. Die Tafel behält die Pools,
 aber ihr Zustand ist "Unbekannt".
@@ -448,10 +465,13 @@ Szenarien, Ergebnisse und Grenzen.
 
 ## Fehlersuche
 
+*Schritt für Schritt: [Hier anfangen, wenn etwas nicht stimmt](guide/something-is-wrong.de.md),
+[Symbol neben der Uhr und Fenster](guide/tray-and-window.de.md)*
+
 - **Kein Tray-Symbol unter GNOME:** GNOME braucht die Erweiterung "AppIndicator and KStatusNotifierItem
   Support". KDE Plasma und XFCE zeigen es von Haus aus.
 - **"blackup ist älter als dieses Fenster":** blackup auf diesem Gerät mit
-  `scripts/install.sh` aktualisieren.
+  "Jetzt aktualisieren" oder `blackup update` aktualisieren; `scripts/install.sh` geht auch.
 - **Das AppImage startet nicht:** in einem Terminal ausführen, um den Fehler
   zu sehen; in Containern `APPIMAGE_EXTRACT_AND_RUN=1 ~/.local/bin/blackup-gui` versuchen.
 - **Graues Tray-Symbol, obwohl der Daemon läuft:** Die GUI findet den Socket

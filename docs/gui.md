@@ -4,8 +4,9 @@
 
 The GUI shows whether your pools are in sync and lets you create and join
 pools without the command line. It is a client of the local `blackup daemon`,
-exactly like the CLI: everything it does, the CLI can do too, and the daemon
-checks every input.
+exactly like the CLI, and the daemon checks every input. What it does with pools,
+versions, backups and messages, the CLI can do too. Only what concerns the window itself
+is set there: language, theme, device icons, desktop notifications and starting at login.
 
 ## Install and update
 
@@ -46,9 +47,10 @@ restarts the daemon (if that fails, it points to
 prints a command that restarts the daemon by hand; "Start blackup" in the GUI
 does the same.
 
-**Updating** means running the script again. It replaces every file
-atomically (a running daemon keeps the old binary until it restarts),
-rewrites the unit and restarts the daemon. Devices may run different versions
+**Updating** is done with "Update now" under "Settings", "Updates", or with
+`blackup update` ([Updates](#updates)). Running the script again does the same: it
+replaces every file atomically (a running daemon keeps the old binary until it
+restarts), rewrites the unit and restarts the daemon. Devices may run different versions
 for a while. A GUI that is newer than its daemon says "blackup is older than
 this window" instead of failing. The order (hub first, then the clients),
 running without systemd and uninstalling are described in
@@ -138,7 +140,7 @@ goes on, and the command line: [operation.md, section 6](operation.md#6-pausing)
 A name must not look like a pool ID (exactly 16 characters, only the letters a to z and
 the digits 2 to 7); the window then says so and you choose another one. If the pool you
 join has such a name, enter a local name. A pool that already has one keeps it, see
-[README](../README.md#commands).
+[Commands](guide/commands.md#how-to-name-a-pool).
 
 ### Pool
 
@@ -201,6 +203,9 @@ The tab "Activity" has four parts.
   and why.
 
 ### Earlier versions
+
+*Step by step: [Find a deleted file](guide/deleted-file.md),
+[Get an older version of a file](guide/older-version.md), [Look at an earlier day](guide/earlier-day.md)*
 
 ![Earlier versions: the list of the pool, with a deleted folder and the history of one file](screenshots/versions.png)
 
@@ -283,6 +288,8 @@ restored stays; a "Copy next to it" appears complete or not at all.
 
 #### Without the hub
 
+*Step by step: [Without the hub](guide/without-the-hub.md)*
+
 - With a list from an earlier visit, browsing, search and states still work, and a
   notice says how old the list is. Only what is on this device can be brought back;
   the other buttons say "Not possible right now: the hub cannot be reached."
@@ -314,12 +321,15 @@ The tab "Settings" has:
 
 ### Hub & backup
 
+*Step by step: [Connect a device to the hub](guide/connect-to-hub.md),
+[When backups run and how long they stay](guide/backup-schedule.md)*
+
 ![Hub & backup: the backups of the pools and the access to the hub](screenshots/hub-backup.png)
 
 - **Backups of your pools:** the hub's Borg backups, with state, last backup, number of
   archives and size. "Backup settings" changes them within the limits the hub allows:
-  wait after the last change, longest interval, how many daily, weekly and monthly
-  backups to keep, and the shrink guard. Each field shows the allowed
+  wait after the last change, longest interval, the time from which all backups are
+  kept, how many daily, weekly and monthly backups to keep, and the shrink guard. Each field shows the allowed
   minimum or maximum, and values outside it are refused before anything is
   sent. Limits themselves can only be changed on the hub
   (`blackup backup remote-settings allow`).
@@ -337,6 +347,9 @@ The tab "Settings" has:
   hub.
 
 ### Messages
+
+*Step by step: [Get told when something is wrong](guide/alerts.md),
+[States and messages](guide/states-and-messages.md)*
 
 - **Now:** what needs you and has not gone away yet, of this device and of the hub.
   A button leads to where the cause is solved: "Go to Hub & backup", "Go to the pool" or
@@ -385,6 +398,8 @@ another way (the hub) shows how instead of the button. Details and the command l
 
 ### When blackup is not running
 
+*Step by step: [blackup does not start](guide/does-not-start.md)*
+
 The overview then says "blackup is not running" with the reason and offers "Start
 blackup"; the other pages show a banner with the same button. The board keeps the pools,
 but their state is "Unknown".
@@ -427,10 +442,13 @@ AppImage from CI, variables, scenarios, results and limits.
 
 ## Troubleshooting
 
+*Step by step: [Start here when something is wrong](guide/something-is-wrong.md),
+[Tray icon and window](guide/tray-and-window.md)*
+
 - **No tray icon on GNOME:** GNOME needs the "AppIndicator and KStatusNotifierItem
   Support" extension. KDE Plasma and XFCE show it out of the box.
-- **"blackup is older than this window":** update blackup with `scripts/install.sh`
-  on that device.
+- **"blackup is older than this window":** update blackup on that device with
+  "Update now" or `blackup update`; `scripts/install.sh` works too.
 - **AppImage does not start:** run it from a terminal to see the error; in
   containers try `APPIMAGE_EXTRACT_AND_RUN=1 ~/.local/bin/blackup-gui`.
 - **Grey tray icon although the daemon runs:** the GUI finds the daemon's

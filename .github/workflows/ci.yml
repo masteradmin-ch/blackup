@@ -9,6 +9,7 @@ on:
       - "**.md"
       - "docs/**"
       - "gui/**"
+      - "site/**"
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}

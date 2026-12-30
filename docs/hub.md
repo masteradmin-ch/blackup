@@ -32,6 +32,8 @@ client, or on the hub itself after `ssh <hub>`.
 
 ## 1. What the hub is
 
+*Step by step: [Do I need a hub?](guide/need-a-hub.md)*
+
 The hub is an **ordinary pool member** that is always running and reachable at
 a fixed address. The code has no hub concept: it is a regular device (default
 name `hub`) on which blackup runs as a systemd user service with linger. It
@@ -84,6 +86,8 @@ The order for the production instance. For a test instance use the user
 
 ## 2. Setting up
 
+*Step by step: [Set up a hub](guide/set-up-a-hub.md)*
+
 On your machine in the repository:
 
 ```bash
@@ -116,8 +120,8 @@ an admin. It:
   `ssh -G <service-user>@<host>` whose private key exists and whose public
   key is of type `ssh-ed25519` or `ssh-rsa`, read from the `.pub` next to it
   or, if that is missing, derived with `ssh-keygen -y` from the unencrypted
-  key (so an `IdentityFile ~/.ssh/docker_key` from `ssh_config` works even
-  without `docker_key.pub`; without an entry ssh yields its defaults
+  key (so an `IdentityFile ~/.ssh/hub_key` from `ssh_config` works even
+  without `hub_key.pub`; without an entry ssh yields its defaults
   `id_rsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`, `id_ed25519_sk`, and an
   ECDSA key is skipped), then `~/.ssh/id_ed25519` or `id_rsa`. `--key <file>`
   overrides the choice. The output names the chosen key; existing lines in
@@ -213,12 +217,16 @@ The pool lands in `<default_pool_dir>/<pool name>`, so by default
 
 ## 4. Removing a pool from the hub
 
+*Step by step: [Look after the hub](guide/look-after-the-hub.md)*
+
 - On another member: `blackup pool remove <pool> hub` removes the hub and
   renews the secret (it cannot get back in with the old code).
 - On the hub itself: `blackup pool leave <pool>`; the files stay in the pool
   folder.
 
 ## 5. Updating blackup and Syncthing
+
+*Step by step: [Look after the hub](guide/look-after-the-hub.md)*
 
 **Updating blackup:**
 
@@ -231,8 +239,8 @@ The pool lands in `<default_pool_dir>/<pool name>`, so by default
    replaces the binaries and the unit and restarts the service;
    configuration and pool data stay. Changes to the unit template reach the
    hub only with this run.
-3. Then update the clients one after another with `scripts/install.sh`; it
-   rewrites their unit on every run too.
+3. Then update the clients one after another, with "Update now" in the window or
+   `blackup update` there ([operation.md, section 2.1](operation.md#21-clients)).
 
 Update the hub first: features that clients use through the hub need a hub
 that has them. For example, an older hub answers a request to read or change
@@ -264,6 +272,8 @@ affected):
    `setup.sh` again.
 
 ## 6. Diagnostics
+
+*Step by step: [Look after the hub](guide/look-after-the-hub.md)*
 
 On the hub (`ssh <hub>`; test instance: `-u blackup-test` and
 `export BLACKUP_HOME=~/.blackup-test-home`, binary under
@@ -305,6 +315,8 @@ can do it. What that means in general:
   pause.
 
 ## 7. Teardown
+
+*Step by step: [Look after the hub](guide/look-after-the-hub.md)*
 
 ```bash
 scripts/hub/remove.sh <hub>                                     # service, unit, binaries
@@ -362,6 +374,8 @@ touched. The hub gets its **own** key
 the repository; they come only as parameters.
 
 ### 8.1 Setting up on the hub
+
+*Step by step: [Turn on backups](guide/turn-on-backups.md)*
 
 Prerequisite: the instance is running (`setup.sh`, section 2). Then, on your
 machine in the repository:
@@ -445,9 +459,12 @@ one on and send a test: [`backup.md`](backup.md) section 5 has the commands.
 
 **What belongs in the password manager:** the passphrase (once per hub, from
 `backup init`) and the paper key of **each pool** (from `backup enable`).
-Without both, the backups are unreadable.
+If the hub is lost, nobody can read a backup without the passphrase; the
+paper key is needed as well when the key inside the repository is damaged.
 
 ### 8.2 Authorizing clients for restores
+
+*Step by step: [Connect a device to the hub](guide/connect-to-hub.md)*
 
 On the client, first set the hub; this creates the restore key
 (`~/.ssh/blackup_restore`, with `BLACKUP_HOME` below it
@@ -526,6 +543,8 @@ hand, replacing `blackup` as above with
 
 ### 8.4 Withdrawing access
 
+*Step by step: [Look after the hub](guide/look-after-the-hub.md)*
+
 - **Locking out a client:** `scripts/hub/allow-restore.sh <hub> --client
   <client> --remove` (removes only that device's line). If the client is no
   longer reachable: on the hub, delete the line with `--device <device-id>`
@@ -553,6 +572,8 @@ account password. `remote_path` on the box (`borg-1.4`) fits all 1.4.x.
 
 ### 8.6 Letting members change backup settings
 
+*Step by step: [When backups run and how long they stay](guide/backup-schedule.md)*
+
 By default only the hub changes its own backup settings. The admin can allow
 the members of a pool to change that pool's backup settings (timing,
 retention, shrink guard) from their own devices, within limits, in the GUI
@@ -578,6 +599,8 @@ section 4.1.
 
 ## 9. Limits
 
+*Step by step: [Limits](guide/limits.md)*
+
 - **Full disk:** Syncthing stops (`minDiskFree`) without deleting;
   `blackup notify` reports low space (`disk_min_free`, default 10 %).
 - **Syncthing version pinned (v2.1.3), borg pinned (1.4.5):** no auto-update,
@@ -596,9 +619,9 @@ section 4.1.
   `/etc/passwd`). If `~/.ssh` or `authorized_keys` is a symlink, it aborts.
   A home kept after `--remove` without `--purge` is adopted when the user is
   created again (`chown -R`).
-- **UID collision with containers** (seen on 2026-10-10: `useradd` gave
-  `blackup-test` the UID 1001, under which containers on the same machine
-  ran, giving mutual access to files and processes): new service users
+- **UID collision with containers** (`useradd` can give the
+  service user a UID, such as 1001, under which containers on the same machine
+  already run; both could then access each other's files and processes): new service users
   therefore get an ID from 2000 up that no running process uses either (see
   section 2). If, on a repeated call, a process with the UID or GID of an
   existing service user runs outside its own session (cgroup not under

@@ -1,0 +1,32 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import site from '../generated/site.json';
+import { filmHtml } from '../../lib/convert.mjs';
+
+const { lang } = Astro.props as { lang: 'en' | 'de' };
+const base = import.meta.env.BASE_URL.replace(/\/*$/, '/');
+const home = base + (lang === 'en' ? '' : `${lang}/`);
+const t = {
+	en: { title: 'All films', text: 'Every film shows one task in the window of blackup. None has sound, and here none starts by itself.', none: 'There are no films yet.' },
+	de: { title: 'Alle Filme', text: 'Jeder Film zeigt eine Aufgabe im Fenster von blackup. Keiner hat Ton, und hier startet keiner von selbst.', none: 'Es gibt noch keine Filme.' },
+}[lang];
+const films = site.films[lang];
+const chapters = [...new Set(films.map((film) => film.chapter))];
+---
+
+<StarlightPage frontmatter={{ title: t.title, description: t.text, prev: false, next: false }} headings={chapters.map((text, index) => ({ depth: 2, slug: `chapter-${index + 1}`, text }))}>
+	<p>{films.length ? t.text : t.none}</p>
+	{chapters.map((chapter, index) => (
+		<>
+			<h2 id={`chapter-${index + 1}`}>{chapter}</h2>
+			<div class="film-list not-content" data-films="ask">
+				{films.filter((film) => film.chapter === chapter).map((film) => (
+					<div class="film-entry">
+						<Fragment set:html={filmHtml({ ...film, base })} />
+						<a href={`${home}${film.slug}/#film-${film.name}`}>{film.title}</a>
+					</div>
+				))}
+			</div>
+		</>
+	))}
+</StarlightPage>
