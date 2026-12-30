@@ -178,10 +178,10 @@ describe('watch', () => {
   });
 
   it('a too-old daemon that stops later turns down on the re-check', async () => {
-    fake.on('GET', '/v1/status', { version: '0.3.0', pools: [] });
+    fake.on('GET', '/v1/status', { version: 'blackup v0.3.0', pools: [] });
     await onWatchMsg({ type: 'down', code: 'error', reason: 'not_found: 404' });
     expect(connection.state).toBe('up');
-    expect(connection.daemonVersion).toBe('0.3.0');
+    expect(connection.daemonVersion).toBe('v0.3.0');
     await recheckDaemon();
     expect(connection.state).toBe('up');
     fake.fail('GET', '/v1/status', { kind: 'unreachable', message: 'no socket', code: null });

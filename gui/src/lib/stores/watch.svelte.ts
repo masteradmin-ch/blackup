@@ -10,7 +10,7 @@ async function refreshStatus(): Promise<{ level: number } | api.ApiError> {
   try {
     const st = await api.status();
     connection.apiLevel = st.api_level ?? 1; // daemons before Phase 4 have no api_level
-    connection.daemonVersion = st.version ?? '';
+    connection.daemonVersion = (st.version ?? '').replace(/^blackup /, ''); // the status says "blackup v0.7.0", the texts name blackup themselves
     return { level: connection.apiLevel };
   } catch (e) {
     return api.toApiError(e);
