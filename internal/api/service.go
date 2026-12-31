@@ -15,7 +15,7 @@ import (
 type Service interface {
 	Status(ctx context.Context) (model.StatusView, error)
 	ListPools(ctx context.Context) ([]model.PoolSummary, error)
-	CreatePool(ctx context.Context, name, path string) (model.CreateResult, error)
+	CreatePool(ctx context.Context, name, path string, software bool) (model.CreateResult, error)
 	JoinPool(ctx context.Context, code, path, name string) (model.PoolSummary, error)
 	ShowPool(ctx context.Context, ref string) (model.PoolDetail, error)
 	Invite(ctx context.Context, ref string) (string, error)

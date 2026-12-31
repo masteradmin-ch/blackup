@@ -37,7 +37,7 @@ func (a *App) createCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := s.CreatePool(cmd.Context(), args[0], path)
+			res, err := s.CreatePool(cmd.Context(), args[0], path, false)
 			if err != nil {
 				return err
 			}

@@ -190,7 +190,7 @@ func TestRunSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	if _, err := c.CreatePool(ctx, "smoke", dir); err != nil {
+	if _, err := c.CreatePool(ctx, "smoke", dir, false); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(30 * time.Second)

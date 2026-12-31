@@ -76,7 +76,7 @@ func TestCreatePool(t *testing.T) {
 	self := testDevice(1)
 	e := newEnv(t, self)
 	dir := filepath.Join(e.home, "Projekte")
-	res, err := e.m.CreatePool(context.Background(), "projects", dir)
+	res, err := e.m.CreatePool(context.Background(), "projects", dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,13 +106,30 @@ func TestCreatePool(t *testing.T) {
 	}
 }
 
+// The build folders of software projects are in the list only when the user
+// says that the folder has some.
+func TestCreateSoftware(t *testing.T) {
+	self := testDevice(1)
+	e := newEnv(t, self)
+	for name, want := range map[string][]string{"photos": DefaultIgnores, "code": append(slices.Clone(DefaultIgnores), "build", "dist", "target")} {
+		res, err := e.m.CreatePool(context.Background(), name, filepath.Join(e.home, name), name == "code")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := ledger.Open(CtlDir(e.paths.PoolsDir, res.Pool.ID), self).State()
+		if err != nil || !slices.Equal(st.Ignores, want) {
+			t.Errorf("%s: %v, want %v (%v)", name, st.Ignores, want, err)
+		}
+	}
+}
+
 func TestCreateRejectsBadNames(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()
 	bad := []string{"", "   ", strings.Repeat("ä", 40), strings.Repeat("x", invite.MaxNameBytes+1), "a\nb", "tab\there", "esc\x1b[31m", "del\x7f", "nul\x00", "bad\xffutf8",
 		"bidi\u202eevil", "zero\u200bwidth", "bom\ufeffname", "soft\u00adhyphen"}
 	for _, n := range bad {
-		_, err := e.m.CreatePool(ctx, n, filepath.Join(e.home, "x"))
+		_, err := e.m.CreatePool(ctx, n, filepath.Join(e.home, "x"), false)
 		if model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "invalid name") {
 			t.Errorf("name %q: err = %v, want usage error about the name", n, err)
 		}
@@ -124,7 +141,7 @@ func TestCreateRejectsBadNames(t *testing.T) {
 		t.Fatal("a rejected name created the folder")
 	}
 	for i, n := range []string{"Über Projekte 🚀", strings.Repeat("x", invite.MaxNameBytes), "  padded  "} {
-		res, err := e.m.CreatePool(ctx, n, filepath.Join(e.home, fmt.Sprint("ok", i)))
+		res, err := e.m.CreatePool(ctx, n, filepath.Join(e.home, fmt.Sprint("ok", i)), false)
 		if err != nil {
 			t.Errorf("name %q rejected: %v", n, err)
 			continue
@@ -140,7 +157,7 @@ func TestNewPoolNamesMustNotLookLikeAPoolID(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()
 	const idLike = "abcdefgh23456777"
-	_, err := e.m.CreatePool(ctx, idLike, filepath.Join(e.home, "x"))
+	_, err := e.m.CreatePool(ctx, idLike, filepath.Join(e.home, "x"), false)
 	if model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "invalid name") || !strings.Contains(err.Error(), "pool ID") {
 		t.Errorf("create: %v", err)
 	}
@@ -152,7 +169,7 @@ func TestNewPoolNamesMustNotLookLikeAPoolID(t *testing.T) {
 	if len(e.store.Pools()) != 0 {
 		t.Fatalf("pools = %+v", e.store.Pools())
 	}
-	if _, err := e.m.CreatePool(ctx, "abcdefgh2345677", filepath.Join(e.home, "x")); err != nil {
+	if _, err := e.m.CreatePool(ctx, "abcdefgh2345677", filepath.Join(e.home, "x"), false); err != nil {
 		t.Errorf("a name of 15 characters: %v", err)
 	}
 }
@@ -161,19 +178,19 @@ func TestCreateRejectsDuplicateNameAndNestedPath(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()
 	dir := filepath.Join(e.home, "p")
-	if _, err := e.m.CreatePool(ctx, "p", dir); err != nil {
+	if _, err := e.m.CreatePool(ctx, "p", dir, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "q")); model.KindOf(err) != model.KindConflict {
+	if _, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "q"), false); model.KindOf(err) != model.KindConflict {
 		t.Errorf("duplicate name: %v", err)
 	}
 	for _, path := range []string{dir, filepath.Join(dir, "sub")} {
-		if _, err := e.m.CreatePool(ctx, "other", path); model.KindOf(err) != model.KindConflict {
+		if _, err := e.m.CreatePool(ctx, "other", path, false); model.KindOf(err) != model.KindConflict {
 			t.Errorf("path %s: err = %v, want conflict", path, err)
 		}
 	}
 	for _, path := range []string{e.home + "/..", e.home, "", filepath.Join(e.paths.PoolsDir, "x")} {
-		if _, err := e.m.CreatePool(ctx, "other", path); model.KindOf(err) != model.KindUsage {
+		if _, err := e.m.CreatePool(ctx, "other", path, false); model.KindOf(err) != model.KindUsage {
 			t.Errorf("path %q: err = %v, want usage", path, err)
 		}
 	}
@@ -193,7 +210,7 @@ func TestConcurrentCreatesAreSerialized(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := e.m.CreatePool(ctx, "same", filepath.Join(e.home, fmt.Sprint("s", i))); err == nil {
+			if _, err := e.m.CreatePool(ctx, "same", filepath.Join(e.home, fmt.Sprint("s", i)), false); err == nil {
 				ok.Add(1)
 			}
 		}()
@@ -324,7 +341,7 @@ func TestJoinNameClash(t *testing.T) {
 	b := testDevice(2)
 	e := newEnv(t, b)
 	ctx := context.Background()
-	if _, err := e.m.CreatePool(ctx, "projects", filepath.Join(e.home, "mine")); err != nil {
+	if _, err := e.m.CreatePool(ctx, "projects", filepath.Join(e.home, "mine"), false); err != nil {
 		t.Fatal(err)
 	}
 	id, code := newCode(t, testDevice(1))
@@ -349,7 +366,7 @@ func TestInviteListsMembersSelfFirst(t *testing.T) {
 	self, other := testDevice(9), testDevice(1)
 	e := newEnv(t, self)
 	ctx := context.Background()
-	res, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"))
+	res, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +402,7 @@ func TestListAndShow(t *testing.T) {
 	self, other := testDevice(1), testDevice(2)
 	e := newEnv(t, self)
 	ctx := context.Background()
-	res, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"))
+	res, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +454,7 @@ func TestListAndShow(t *testing.T) {
 func TestSummaryWithoutSyncthingFolder(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()
-	if _, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p")); err != nil {
+	if _, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"), false); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := e.m.ListPools(ctx)
@@ -451,7 +468,7 @@ func TestStatus(t *testing.T) {
 	e := newEnv(t, self)
 	e.m.d.SyncthingState = func() model.SyncthingView { return model.SyncthingView{Running: true, PID: 42} }
 	ctx := context.Background()
-	if _, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p")); err != nil {
+	if _, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"), false); err != nil {
 		t.Fatal(err)
 	}
 	sv, err := e.m.Status(ctx)
@@ -601,7 +618,7 @@ func TestCreateRollsBackOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := filepath.Join(e.home, "new", "deep")
-	if _, err := e.m.CreatePool(ctx, "a", fresh); err == nil {
+	if _, err := e.m.CreatePool(ctx, "a", fresh, false); err == nil {
 		t.Fatal("create succeeded")
 	}
 	if _, err := os.Stat(filepath.Join(e.home, "new")); !os.IsNotExist(err) {
@@ -611,7 +628,7 @@ func TestCreateRollsBackOnFailure(t *testing.T) {
 	if err := os.MkdirAll(existing, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.m.CreatePool(ctx, "b", existing); err == nil {
+	if _, err := e.m.CreatePool(ctx, "b", existing, false); err == nil {
 		t.Fatal("create succeeded")
 	}
 	if _, err := os.Stat(existing); err != nil {
@@ -627,7 +644,7 @@ func TestSummaryKeepsLedgerErrorBesideFolderStatus(t *testing.T) {
 	self := testDevice(1)
 	e := newEnv(t, self)
 	ctx := context.Background()
-	res, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"))
+	res, err := e.m.CreatePool(ctx, "p", filepath.Join(e.home, "p"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -656,7 +673,7 @@ func TestShowCountsConflictsDespiteUnreadableSubfolder(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()
 	dir := filepath.Join(e.home, "p")
-	if _, err := e.m.CreatePool(ctx, "p", dir); err != nil {
+	if _, err := e.m.CreatePool(ctx, "p", dir, false); err != nil {
 		t.Fatal(err)
 	}
 	conflict := "x.sync-conflict-20260927-120000-ABCDEFG.txt"
@@ -686,7 +703,7 @@ func TestShowReportsUnreadablePoolFolder(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	ctx := context.Background()
 	dir := filepath.Join(e.home, "p")
-	if _, err := e.m.CreatePool(ctx, "p", dir); err != nil {
+	if _, err := e.m.CreatePool(ctx, "p", dir, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(dir); err != nil {

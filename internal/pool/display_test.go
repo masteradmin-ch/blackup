@@ -159,7 +159,7 @@ func TestCreatePoolResultDoesNotStallOnConnections(t *testing.T) {
 	e := newEnv(t, testDevice(1))
 	e.m.d.API = stallingAPI{Fake: e.fake, conns: true}
 	within(t, boundFactor*timeout, func() {
-		res, err := e.m.CreatePool(context.Background(), "p", filepath.Join(e.home, "p"))
+		res, err := e.m.CreatePool(context.Background(), "p", filepath.Join(e.home, "p"), false)
 		noErr(t, err)
 		if res.Pool.Name != "p" {
 			t.Errorf("%+v", res.Pool)

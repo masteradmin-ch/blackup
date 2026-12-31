@@ -525,3 +525,33 @@ func TestServerShowsThePausedHub(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+// ignoredHub has a hint about files that were moved aside on the hub.
+type ignoredHub struct{ *hub }
+
+func (h ignoredHub) NotifyStatus(context.Context) (model.NotifyStatusView, error) {
+	text := `"House" was deleted or renamed on another device. Files that are not synced were in it. They are kept here until 2027-01-07: /srv/p/.stversions/.blackup-ignored/20261231-115229.`
+	args := map[string]string{"pool": "p", "path": "House", "more": "0", "until": "2027-01-07T11:52:29Z", "folder": "/srv/p/.stversions/.blackup-ignored/20261231-115229"}
+	return model.NotifyStatusView{Alarms: []model.AlarmView{
+		{ID: "aaaa0020", Key: "ignored:abcd2345abcd2345", PoolID: "abcd2345abcd2345", Severity: model.SeverityHint, Text: text, Code: model.AlarmIgnoredKept, Args: args},
+		{ID: "aaaa0021", Key: "ignored:zzzz2345zzzz2345", PoolID: "zzzz2345zzzz2345", Severity: model.SeverityHint, Text: text, Code: model.AlarmIgnoredKept, Args: args},
+	}}, nil
+}
+
+// Members of the pool see the hub's hint, with its code; "here" would be
+// read as their own device.
+func TestServerShowsFilesKeptOnTheHub(t *testing.T) {
+	s := newServer(&hub{})
+	s.Notify = ignoredHub{&hub{}}
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), lap, model.RemoteRequest{Op: "alarms"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var st model.NotifyStatusView
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || len(st.Alarms) != 1 {
+		t.Fatalf("%s %v", out.String(), err)
+	}
+	if a := st.Alarms[0]; a.Code != model.AlarmIgnoredKept || a.Args["path"] != "House" || strings.Contains(a.Text, "here") || !strings.Contains(a.Text, "They are kept on the hub until 2027-01-07: /srv/p/") {
+		t.Fatalf("%+v", a)
+	}
+}

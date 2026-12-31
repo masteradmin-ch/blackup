@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -477,8 +478,8 @@ func TestMessageNamesSinceInUTC(t *testing.T) {
 // The condition an alarm stands for, as a checker that keeps it reports it.
 func TestAlarmCondition(t *testing.T) {
 	since := time.Date(2026, 10, 9, 10, 30, 0, 0, time.UTC)
-	a := Alarm{ID: "x", Key: "disk:fs", Severity: model.SeverityHint, Title: "T", Text: "x", PoolID: "p", Since: since, Raised: since.Add(time.Hour)}
-	if c := a.Condition(); c != (model.AlarmCondition{Severity: model.SeverityHint, Title: "T", Text: "x", PoolID: "p", Since: since}) {
+	a := Alarm{ID: "x", Key: "disk:fs", Severity: model.SeverityHint, Title: "T", Text: "x", PoolID: "p", Since: since, Raised: since.Add(time.Hour), Code: "c", Args: map[string]string{"a": "b"}}
+	if c := a.Condition(); !reflect.DeepEqual(c, model.AlarmCondition{Severity: model.SeverityHint, Title: "T", Text: "x", PoolID: "p", Since: since, Code: "c", Args: map[string]string{"a": "b"}}) {
 		t.Fatalf("%+v", c)
 	}
 }

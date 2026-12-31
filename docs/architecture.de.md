@@ -860,7 +860,9 @@ Remote-Einstellungen, `model.APILevel`), v0.5 Stufe 3 (Konflikte auflösen),
 v0.6 Stufe 4 (Angaben pro Konfliktdatei, Git-Einstellungen, Updates,
 Hub-Version), v0.7 Stufe 5 (Pause), v0.8 Stufe 6 (Explorer für frühere
 Versionen: `/v1/explorer/states`, `browse`, `history`; Wiederherstellungen, die im
-Daemon laufen: `/v1/restore/preview`, `start`, `job`, `cancel`). Die GUI kennt die Mindeststufe, die
+Daemon laufen: `/v1/restore/preview`, `start`, `job`, `cancel`), v0.8.1 Stufe 7 (Alarme mit
+`code` und `args`, die die GUI übersetzt, siehe `model.AlarmCodes`;
+`target_codes`; `software` beim Anlegen eines Pools). Die GUI kennt die Mindeststufe, die
 sie braucht, und zeigt bei einem älteren Daemon "blackup ist älter als
 dieses Fenster", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
 die GUI stützt, erhöht die Stufe; Endpunkte werden nie stillschweigend

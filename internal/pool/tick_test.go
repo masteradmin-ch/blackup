@@ -37,7 +37,7 @@ func noErr(t *testing.T, err error) {
 
 func mustCreate(t *testing.T, e *env, name, dir string) model.CreateResult {
 	t.Helper()
-	res, err := e.m.CreatePool(context.Background(), name, dir)
+	res, err := e.m.CreatePool(context.Background(), name, dir, false)
 	noErr(t, err)
 	return res
 }

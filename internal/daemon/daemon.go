@@ -225,7 +225,7 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	// made below; they call it only at run time (spec §6.4 "Vom Client").
 	var vs *versions.Service
 	nt, err := newNotify(notify.Deps{
-		Dir: paths.NotifyDir(), DeviceName: cfg.DeviceName, Devices: mgr, DiskPaths: diskPaths(paths, mgr),
+		Dir: paths.NotifyDir(), DeviceName: cfg.DeviceName, Devices: mgr, DiskPaths: diskPaths(paths, mgr), Aside: mgr.AsideSets,
 		Hub:   notifyHub(func() *versions.Service { return vs }),
 		Pause: pauseView, ResumedAt: func() time.Time { return eng.later(pz.ResumedAt()) },
 		Log: log.With("component", "notify"),

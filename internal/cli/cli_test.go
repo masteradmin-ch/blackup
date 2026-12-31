@@ -101,7 +101,7 @@ func (f *fake) ListPools(ctx context.Context) ([]model.PoolSummary, error) {
 	s, _ := f.Status(ctx)
 	return s.Pools, f.rec("ListPools")
 }
-func (f *fake) CreatePool(_ context.Context, name, path string) (model.CreateResult, error) {
+func (f *fake) CreatePool(_ context.Context, name, path string, _ bool) (model.CreateResult, error) {
 	return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-CODE"}, f.rec("CreatePool:" + name + ":" + path)
 }
 func (f *fake) JoinPool(_ context.Context, code, path, name string) (model.PoolSummary, error) {

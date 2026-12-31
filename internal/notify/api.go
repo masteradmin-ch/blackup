@@ -33,7 +33,7 @@ func tp(t time.Time) *time.Time {
 
 func alarmView(a Alarm) model.AlarmView {
 	return model.AlarmView{ID: a.ID, Key: a.Key, Severity: a.Severity, Title: a.Title, Text: a.Text, PoolID: a.PoolID,
-		Raised: a.Raised, Acked: tp(a.Acked), Resolved: tp(a.Resolved), Since: tp(a.Since)}
+		Raised: a.Raised, Acked: tp(a.Acked), Resolved: tp(a.Resolved), Since: tp(a.Since), Code: a.Code, Args: a.Args}
 }
 
 // kinds lists the events a channel gets; none configured means all.
@@ -67,6 +67,21 @@ func targets(cfg Config) map[string]string {
 		t["kuma"] = "push URL in " + k.PushURLFile
 	}
 	return t
+}
+
+// targetCodes says which channels have no target yet, and why.
+func targetCodes(cfg Config) map[string]string {
+	c := map[string]string{}
+	if cfg.Ntfy.TopicFile == "" {
+		c["ntfy"] = model.TargetNoTopic
+	}
+	if cfg.Mail.Host == "" {
+		c["mail"] = model.TargetNotSetUp
+	}
+	if cfg.Kuma.PushURLFile == "" {
+		c["kuma"] = model.TargetNotSetUp
+	}
+	return c
 }
 
 // NotifyStatus lists the channels, the unresolved alarms and the settings,
@@ -111,7 +126,7 @@ func (s *Service) status(ctx context.Context) model.NotifyStatusView {
 	events := map[string][]string{"ntfy": kinds(cfg.Ntfy.Events), "mail": kinds(cfg.Mail.Events), "kuma": {"state"}}
 	tgt := targets(cfg)
 	v := model.NotifyStatusView{Channels: []model.ChannelView{}, Alarms: []model.AlarmView{}, AlarmAfterS: cfg.AlarmAfterS,
-		DiskMinFreePct: cfg.DiskMinFreePct, RemindS: cfg.RemindS, Stale: []model.StaleView{}}
+		DiskMinFreePct: cfg.DiskMinFreePct, RemindS: cfg.RemindS, Stale: []model.StaleView{}, TargetCodes: targetCodes(cfg)}
 	if s.cfgErr != nil {
 		v.ConfigError = s.cfgErr.Error()
 	}

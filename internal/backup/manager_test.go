@@ -2,6 +2,8 @@ package backup
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +55,11 @@ func (f *fakeAlarms) Sync(prefix string, active map[string]model.AlarmCondition)
 	defer f.mu.Unlock()
 	if prefix != "backup:" {
 		panic(prefix)
+	}
+	for k, c := range active { // every condition has a code and what that needs
+		if want, ok := model.AlarmCodes[c.Code]; !ok || !slices.Equal(slices.Sorted(maps.Keys(c.Args)), want) {
+			panic(fmt.Sprintf("%s: code %q with %v, want %v", k, c.Code, c.Args, want))
+		}
 	}
 	if f.raised == nil {
 		f.raised, f.resolved = map[string]int{}, map[string]int{}
@@ -445,7 +452,7 @@ func TestAlarmsFailingAfterAlarmAfter(t *testing.T) {
 	// own time zone, not a UTC time baked into the text
 	if c := e.alarms.active["backup:"+pid+":failing"]; !strings.Contains(c.Title, "projects") || !strings.Contains(c.Text, "Connection closed") ||
 		strings.Contains(c.Text, "since") || strings.Contains(c.Text, "2026") || !c.Since.Equal(time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)) ||
-		c.Severity != model.SeverityAlarm || c.PoolID != pid {
+		c.Severity != model.SeverityAlarm || c.PoolID != pid || c.Code != model.AlarmBackupFailing || c.Args["pool"] != "projects" {
 		t.Fatalf("%+v", c)
 	}
 	e.clock.Advance(2 * time.Hour)
@@ -464,7 +471,7 @@ func TestAlarmsSuspiciousAndConfigImmediately(t *testing.T) {
 	e.clock.Advance(time.Hour)
 	e.pools.set(0, func(p *model.BackupPool) { p.LastChange = e.clock.Now().Add(-2 * time.Minute) })
 	e.m.Tick(context.Background())
-	if k := e.alarms.keys(); len(k) != 1 || !strings.HasSuffix(k[0], ":suspicious") {
+	if k := e.alarms.keys(); len(k) != 1 || !strings.HasSuffix(k[0], ":suspicious") || e.alarms.active[k[0]].Code != model.AlarmBackupSuspicious {
 		t.Fatalf("%v", k)
 	}
 	e2 := newMgrEnv(t)
@@ -475,7 +482,7 @@ func TestAlarmsSuspiciousAndConfigImmediately(t *testing.T) {
 		t.Fatalf("%v", k)
 	}
 	c := e2.alarms.active["backup:"+pid+":config"]
-	if c.Title != "Backup of projects has a configuration error" || !strings.HasSuffix(c.Text, " — fix it, then run: blackup backup run projects") {
+	if c.Title != "Backup of projects has a configuration error" || !strings.HasSuffix(c.Text, " — fix it, then run: blackup backup run projects") || c.Code != model.AlarmBackupConfigError {
 		t.Fatalf("%+v", c)
 	}
 	// A disabled pool raises nothing.
@@ -960,7 +967,7 @@ func TestBrokenStatusFileRaisesItsOwnAlarmAndKeepsTheOthers(t *testing.T) {
 	}
 	c := e.alarms.active["backup:"+pidB+":status"]
 	if c.Title != "Backup of beta is stopped: its status file cannot be read or written" || c.PoolID != pidB ||
-		!strings.Contains(c.Text, "corrupt") || c.Severity != model.SeverityAlarm {
+		!strings.Contains(c.Text, "corrupt") || c.Severity != model.SeverityAlarm || c.Code != model.AlarmBackupStatusFile || c.Args["pool"] != "beta" {
 		t.Fatalf("%+v", c)
 	}
 	if strings.Contains(c.Title, "/") {

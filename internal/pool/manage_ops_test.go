@@ -20,7 +20,7 @@ import (
 
 func createWithPeer(t *testing.T, e *env, self, peer string) string {
 	t.Helper()
-	res, err := e.m.CreatePool(context.Background(), "p", filepath.Join(e.home, "p"))
+	res, err := e.m.CreatePool(context.Background(), "p", filepath.Join(e.home, "p"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +479,7 @@ func TestSetDeviceNameAllOrNothing(t *testing.T) {
 	e, id, ctl, _ := ownLogEnv(t)
 	e.store.Put(store.Pool{ID: id, Name: "gated", Path: filepath.Join(e.home, "g"), Status: store.StatusMember})
 	e.fake.StatusM[CtlFolderID(id)] = syncthing.FolderStatus{State: "syncing"}
-	res, err := e.m.CreatePool(context.Background(), "own", filepath.Join(e.home, "own"))
+	res, err := e.m.CreatePool(context.Background(), "own", filepath.Join(e.home, "own"), false)
 	if err != nil {
 		t.Fatal(err)
 	}

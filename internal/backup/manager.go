@@ -782,7 +782,7 @@ func (m *Manager) syncAlarms() {
 	defer m.alarmMu.Unlock()
 	if m.cfgErr != nil {
 		m.d.Alarms.Sync("backup:", map[string]model.AlarmCondition{"backup:config-file": {
-			Severity: model.SeverityAlarm, Title: "Backups are off: the backup settings file is invalid", Text: m.cfgErr.Error()}})
+			Severity: model.SeverityAlarm, Title: "Backups are off: the backup settings file is invalid", Text: m.cfgErr.Error(), Code: model.AlarmBackupConfig}})
 		return
 	}
 	m.mu.Lock()
@@ -812,7 +812,8 @@ func (m *Manager) syncAlarms() {
 		}
 		active["backup:"+id+":status"] = model.AlarmCondition{Severity: model.SeverityAlarm, PoolID: id,
 			Title: "Backup of " + b.name + " is stopped: its status file cannot be read or written",
-			Text:  b.err.Error() + " — fix or remove the file; blackup then starts the pool's status over"}
+			Text:  b.err.Error() + " — fix or remove the file; blackup then starts the pool's status over",
+			Code:  model.AlarmBackupStatusFile, Args: map[string]string{"pool": b.name}}
 	}
 	paused := m.paused()
 	resumed := m.resumedAt() // before now: an end noticed here is not later
@@ -825,14 +826,15 @@ func (m *Manager) syncAlarms() {
 			continue
 		}
 		key, name := "backup:"+st.PoolID, st.PoolName
-		cond := func(title, text string) model.AlarmCondition {
-			return model.AlarmCondition{Severity: model.SeverityAlarm, Title: title, Text: text, PoolID: st.PoolID}
+		cond := func(code, title, text string) model.AlarmCondition {
+			return model.AlarmCondition{Severity: model.SeverityAlarm, Title: title, Text: text, PoolID: st.PoolID,
+				Code: code, Args: map[string]string{"pool": name}}
 		}
 		if st.State == StateConfigError {
-			active[key+":config"] = cond("Backup of "+name+" has a configuration error", st.LastError+" — fix it, then run: blackup backup run "+name)
+			active[key+":config"] = cond(model.AlarmBackupConfigError, "Backup of "+name+" has a configuration error", st.LastError+" — fix it, then run: blackup backup run "+name)
 		}
 		if st.Suspicious != "" {
-			active[key+":suspicious"] = cond("Backup of "+name+" needs a look", st.Suspicious)
+			active[key+":suspicious"] = cond(model.AlarmBackupSuspicious, "Backup of "+name+" needs a look", st.Suspicious)
 		}
 		if !st.FailingSince.IsZero() && st.State != StateConfigError {
 			// A paused pool cannot retry: that raises no alarm, and after
@@ -849,7 +851,7 @@ func (m *Manager) syncAlarms() {
 			}
 			// the start is a field, so each reader shows it in its own
 			// time zone (G13)
-			failing := cond("Backup of "+name+" is failing", st.LastError)
+			failing := cond(model.AlarmBackupFailing, "Backup of "+name+" is failing", st.LastError)
 			failing.Since = st.FailingSince
 			active[key+":failing"] = failing
 		}

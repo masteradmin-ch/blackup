@@ -87,8 +87,8 @@ func (c *Client) ListPools(ctx context.Context) (out []model.PoolSummary, err er
 	return
 }
 
-func (c *Client) CreatePool(ctx context.Context, name, path string) (out model.CreateResult, err error) {
-	err = c.call(ctx, http.MethodPost, "/v1/pools", model.CreatePoolRequest{Name: name, Path: path}, &out)
+func (c *Client) CreatePool(ctx context.Context, name, path string, software bool) (out model.CreateResult, err error) {
+	err = c.call(ctx, http.MethodPost, "/v1/pools", model.CreatePoolRequest{Name: name, Path: path, Software: software}, &out)
 	return
 }
 

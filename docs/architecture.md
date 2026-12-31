@@ -814,7 +814,9 @@ remote settings, `model.APILevel`), v0.5 level 3 (resolving conflicts), v0.6
 level 4 (facts per conflicted file, Git settings, updates, hub version), v0.7
 level 5 (pause), v0.8 level 6 (explorer for earlier versions:
 `/v1/explorer/states`, `browse`, `history`; restores that run in the daemon:
-`/v1/restore/preview`, `start`, `job`, `cancel`). The GUI knows the minimum level it needs
+`/v1/restore/preview`, `start`, `job`, `cancel`), v0.8.1 level 7 (alarms with
+`code` and `args`, which the GUI translates, see `model.AlarmCodes`;
+`target_codes`; `software` when a pool is created). The GUI knows the minimum level it needs
 and shows "blackup is older than this window" for an older daemon, instead
 of individual errors. Every later API extension the GUI relies on raises the
 level; endpoints are never silently redefined.

@@ -107,7 +107,7 @@ func checkRefusals(t *testing.T, e *env, id, peer, wantCode, wantText string) {
 	cfgFile, _ := os.ReadFile(e.paths.ConfigFile)
 	calls, kicks := len(e.fake.Calls), e.kicks.Load()
 	for name, call := range map[string]func() error{
-		"CreatePool": func() error { _, err := e.m.CreatePool(ctx, "new", filepath.Join(e.home, "new")); return err },
+		"CreatePool": func() error { _, err := e.m.CreatePool(ctx, "new", filepath.Join(e.home, "new"), false); return err },
 		"JoinPool":   func() error { _, err := e.m.JoinPool(ctx, code, filepath.Join(e.home, "far"), ""); return err },
 		"Invite":     func() error { _, err := e.m.Invite(ctx, "docs"); return err },
 		"OpenPool":   func() error { return e.m.OpenPool(ctx, "docs") },

@@ -9,6 +9,9 @@ import "time"
 type CreatePoolRequest struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// Software leaves the build folders of software projects out, too. From API
+	// level 7 on; daemons before that refuse the field, so it is sent only when set.
+	Software bool `json:"software,omitempty"`
 }
 
 type JoinRequest struct {

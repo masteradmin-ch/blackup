@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -32,13 +33,16 @@ type Alarm struct {
 	Resolved time.Time `json:"resolved,omitzero"`
 	Reminded time.Time `json:"reminded,omitzero"`
 	Since    time.Time `json:"since,omitzero"` // when the problem began (AlarmCondition.Since)
+
+	Code string            `json:"code,omitempty"`
+	Args map[string]string `json:"args,omitempty"`
 }
 
 func (a Alarm) Active() bool { return a.Resolved.IsZero() }
 
 // Condition is what a checker reports to keep a as it is.
 func (a Alarm) Condition() model.AlarmCondition {
-	return model.AlarmCondition{Severity: a.Severity, Title: a.Title, Text: a.Text, PoolID: a.PoolID, Since: a.Since}
+	return model.AlarmCondition{Severity: a.Severity, Title: a.Title, Text: a.Text, PoolID: a.PoolID, Since: a.Since, Code: a.Code, Args: a.Args}
 }
 
 type record struct {
@@ -50,6 +54,10 @@ type record struct {
 	// update: the new Text and Since (an update from before G13 has no
 	// Since, its alarm had none)
 	Since time.Time `json:"since,omitzero"`
+	// update: the new ones; an update by a daemon before v0.8.1 has none, and
+	// then the old ones no longer fit the text
+	Code string            `json:"code,omitempty"`
+	Args map[string]string `json:"args,omitempty"`
 	// notified: ID = alarm, Event = raised|resolved|reminded, Channel, At = time
 	// of the event that was delivered (not of the delivery).
 	Event   string `json:"event,omitempty"`
@@ -155,7 +163,7 @@ func (c *Center) apply(r record) {
 		}
 	case "update":
 		if a := c.alarms[r.ID]; a != nil {
-			a.Text, a.Since = r.Text, r.Since
+			a.Text, a.Since, a.Code, a.Args = r.Text, r.Since, r.Code, r.Args
 		}
 	case "ack":
 		if a := c.alarms[r.ID]; a != nil {
@@ -302,8 +310,8 @@ func (c *Center) Sync(prefix string, active map[string]model.AlarmCondition) {
 	for _, k := range keys {
 		cond := active[k]
 		if id, ok := c.active[k]; ok {
-			if a := c.alarms[id]; a.Text != cond.Text || !a.Since.Equal(cond.Since) {
-				c.record(record{Op: "update", ID: id, Text: cond.Text, Since: cond.Since})
+			if a := c.alarms[id]; a.Text != cond.Text || !a.Since.Equal(cond.Since) || a.Code != cond.Code || !maps.Equal(a.Args, cond.Args) {
+				c.record(record{Op: "update", ID: id, Text: cond.Text, Since: cond.Since, Code: cond.Code, Args: cond.Args})
 			}
 			continue
 		}
@@ -311,7 +319,8 @@ func (c *Center) Sync(prefix string, active map[string]model.AlarmCondition) {
 			c.log.Warn("unknown alarm severity, treating it as alarm", "key", k, "severity", cond.Severity)
 			cond.Severity = model.SeverityAlarm
 		}
-		a := &Alarm{ID: newID(), Key: k, Severity: cond.Severity, Title: cond.Title, Text: cond.Text, PoolID: cond.PoolID, Raised: now, Since: cond.Since}
+		a := &Alarm{ID: newID(), Key: k, Severity: cond.Severity, Title: cond.Title, Text: cond.Text, PoolID: cond.PoolID, Raised: now, Since: cond.Since,
+			Code: cond.Code, Args: cond.Args}
 		c.record(record{Op: "raise", Alarm: a})
 		c.log.Warn("alarm raised", "id", a.ID, "key", k, "title", a.Title)
 		m, _ := message(a, eventRaised)

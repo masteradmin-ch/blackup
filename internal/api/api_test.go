@@ -37,7 +37,10 @@ func (f *fakeService) Status(context.Context) (model.StatusView, error) {
 func (f *fakeService) ListPools(context.Context) ([]model.PoolSummary, error) {
 	return []model.PoolSummary{{Name: "p"}}, f.rec("ListPools")
 }
-func (f *fakeService) CreatePool(_ context.Context, name, path string) (model.CreateResult, error) {
+func (f *fakeService) CreatePool(_ context.Context, name, path string, software bool) (model.CreateResult, error) {
+	if software {
+		return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-S"}, f.rec("CreatePool:software")
+	}
 	return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-X"}, f.rec("CreatePool")
 }
 func (f *fakeService) JoinPool(_ context.Context, code, path, name string) (model.PoolSummary, error) {
@@ -188,7 +191,7 @@ func TestRoundTripAllMethods(t *testing.T) {
 	if st.DeviceName != "dev" {
 		t.Fatalf("status = %+v", st)
 	}
-	res, err := c.CreatePool(ctx, "Über", "/home/u/Ü ber")
+	res, err := c.CreatePool(ctx, "Über", "/home/u/Ü ber", false)
 	must(err)
 	if res.Code != "BLK1-X" || res.Pool.Path != "/home/u/Ü ber" {
 		t.Fatalf("create = %+v", res)
@@ -1332,5 +1335,14 @@ func TestUnknownEndpointNamesOldDaemon(t *testing.T) {
 	_, err = NewClient(sock).GitSettings(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "older than this program") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCreateSoftware(t *testing.T) {
+	c := startServer(t, &fakeService{})
+	for software, want := range map[bool]string{false: "BLK1-X", true: "BLK1-S"} {
+		if res, err := c.CreatePool(context.Background(), "p", "/p", software); err != nil || res.Code != want {
+			t.Fatalf("software %v: %+v %v", software, res, err)
+		}
 	}
 }

@@ -104,6 +104,9 @@ func (s *Server) visible(device string, as []model.AlarmView) []model.AlarmView 
 		case a.OnHub:
 		case a.PoolID != "":
 			if slices.Contains(pools, a.PoolID) {
+				if a.Code == model.AlarmIgnoredKept { // "here" is the hub, not the client
+					a.Text = strings.Replace(a.Text, "They are kept here until ", "They are kept on the hub until ", 1)
+				}
 				out = append(out, a)
 			}
 		case a.Key == "stale:"+device || slices.Contains(s.HubKeys, a.Key):

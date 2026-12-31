@@ -454,3 +454,39 @@ func TestRunWritesIgnoresFirst(t *testing.T) {
 		d.stop(t, borgStopTimeout)
 	}
 }
+
+// Files that were moved aside in a pool become a hint of a running daemon.
+func TestRunWiresTheIgnoredHint(t *testing.T) {
+	d := startDaemon(t, func(paths config.Paths) {
+		cfg, err := config.Load(paths.ConfigFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.NotifyTickS = 1
+		if err := cfg.Save(paths.ConfigFile); err != nil {
+			t.Fatal(err)
+		}
+	})
+	bg := context.Background()
+	dir := t.TempDir()
+	res, err := d.c.CreatePool(bg, "bk", dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := filepath.Join(dir, ".stversions", ".blackup-ignored", time.Now().UTC().Format("20060102-150405"))
+	if err := os.MkdirAll(filepath.Join(set, "House", "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(set, "House", "build", "a.bin"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the hint", func() bool {
+		st, err := d.c.NotifyStatus(bg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(st.Alarms, func(a model.AlarmView) bool {
+			return a.Key == "ignored:"+res.Pool.ID && a.Code == model.AlarmIgnoredKept && a.Args["path"] == "House" && a.Args["folder"] == set
+		})
+	})
+}

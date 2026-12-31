@@ -367,7 +367,8 @@ func (m *Manager) memberPool(ref string) (store.Pool, *ledger.Ledger, ledger.Poo
 }
 
 // CreatePool creates a new pool on folder path and returns its first invite code.
-func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.CreateResult, error) {
+// With software, the build folders of software projects are ignored, too.
+func (m *Manager) CreatePool(ctx context.Context, name, path string, software bool) (model.CreateResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ready(); err != nil {
@@ -409,8 +410,12 @@ func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.Crea
 		rollback()
 		return model.CreateResult{}, err
 	}
+	ignores := slices.Clone(DefaultIgnores)
+	if software {
+		ignores = append(ignores, SoftwareIgnores...)
+	}
 	ev, err := m.appendOwn(ctx, id, ledger.TypeCreated, ledger.CreatedData{
-		Name: name, Secret: secret, Ignores: slices.Clone(DefaultIgnores), CreatorName: m.cfg.DeviceName,
+		Name: name, Secret: secret, Ignores: ignores, CreatorName: m.cfg.DeviceName,
 	})
 	if err != nil {
 		rollback()
