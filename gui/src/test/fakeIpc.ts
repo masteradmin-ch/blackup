@@ -33,6 +33,8 @@ export class FakeIpc implements Ipc {
   updateCb: ((s: UpdateStep) => void) | null = null;
   windowRestarts = 0;
   battery = false;
+  openedFolders: string[] = [];
+  openError: IpcError | null = null;
 
   on(method: Method, path: string, answer: unknown): this {
     this.routes.set(`${method} ${path}`, typeof answer === 'function' ? (answer as Handler) : () => structuredClone(answer));
@@ -88,6 +90,10 @@ export class FakeIpc implements Ipc {
   async hasBattery(): Promise<boolean> { return this.battery; }
   async pickFolder(): Promise<string | null> { return this.folder; }
   async downloadTarget(name: string, dir = this.downloads): Promise<string | null> { return dir && `${dir}/${name}`; }
+  async openKeptFolder(path: string): Promise<void> {
+    if (this.openError) throw this.openError;
+    this.openedFolders.push(path);
+  }
   async writeClipboard(text: string): Promise<void> { this.clipboard = text; }
   async readClipboard(): Promise<string> { return this.clipboard; }
   async onTray(cb: (e: TrayEvent) => void): Promise<() => void> {

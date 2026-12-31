@@ -358,6 +358,8 @@ The tab "Settings" has:
   for a full disk.
   Acknowledge one message or all of them: it stays until its cause is gone, but no longer
   counts or reminds you. Hints ("not seen for a long time") are listed on their own.
+  The hint about ignored files that were kept has a button "Open folder", which shows
+  them in the file manager. For files kept on the hub there is only the path.
 - **Earlier:** what has been resolved.
 - **Where messages go:** e-mail, phone (ntfy) and monitor (Uptime Kuma), each with a
   switch that takes effect at once, "Change" for its settings and a "Send test" button,
@@ -421,8 +423,9 @@ which starts it at login with only the tray icon (`--hidden`).
 ## Language
 
 The GUI follows the system language (English and German are included) and
-falls back to English. Messages that come from the daemon stay English, as in
-the CLI.
+falls back to English. The titles of messages are in the language of the window, too.
+Details that come from the daemon, such as why a backup failed, stay English, as in the
+CLI, and so does every message of a daemon or a hub older than 0.8.1.
 
 ## Files
 

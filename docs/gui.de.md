@@ -376,6 +376,8 @@ Der Tab "Einstellungen" hat:
   "Zur Übersicht"; er fehlt, wenn das in diesem Fenster nicht geht, etwa bei einer vollen
   Platte. Du kannst eine Meldung oder alle quittieren: Sie bleibt, bis ihre Ursache weg ist, zählt
   und erinnert aber nicht mehr. Hinweise ("lange nicht gesehen") stehen für sich.
+  Beim Hinweis auf aufbewahrte ignorierte Dateien zeigt der Knopf "Ordner öffnen" sie im
+  Dateimanager. Liegen sie auf dem Hub, steht dort nur der Pfad.
 - **Früher:** was gelöst ist.
 - **Wohin Meldungen gehen:** E-Mail, Handy (ntfy) und Monitor (Uptime Kuma), je mit einem
   Schalter, der sofort wirkt, "Ändern" für die Einstellungen und einem Knopf
@@ -443,8 +445,9 @@ das sie bei der Anmeldung nur mit dem Tray-Symbol startet (`--hidden`).
 ## Sprache
 
 Die GUI folgt der Systemsprache (Englisch und Deutsch sind enthalten) und
-fällt auf Englisch zurück. Meldungen, die vom Daemon kommen, bleiben
-englisch, wie in der CLI.
+fällt auf Englisch zurück. Auch die Titel der Meldungen sind in der Sprache
+des Fensters. Einzelheiten vom Daemon, etwa warum ein Backup fehlschlug, bleiben
+englisch, wie in der CLI, ebenso jede Meldung eines Daemons oder Hubs vor 0.8.1.
 
 ## Dateien
 

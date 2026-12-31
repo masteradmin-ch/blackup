@@ -12,7 +12,10 @@
   import { topicStore, type TopicStore } from '../lib/stores/topics.svelte';
   import { canAct, connection } from '../lib/stores/connection.svelte';
   import type { AlarmView } from '../lib/gen/model';
-  import { alarmTarget, alarmText, alarmTitle, isHint, isOpen } from '../lib/alarms';
+  import { alarmTarget, isHint, isOpen } from '../lib/alarms';
+  import { alarmFolder, alarmText, alarmTitle } from '../lib/alarmText';
+  import { FOLDER_GONE, FOLDER_REFUSED, ipc } from '../lib/ipc';
+  import { shownName, shownText } from '../lib/shownName';
   import Button from '../lib/ui/Button.svelte';
   import Banner from '../lib/ui/Banner.svelte';
   import Field from '../lib/ui/Field.svelte';
@@ -111,6 +114,21 @@
     if (!at || at === document.body) panelEl?.focus({ preventScroll: true });
   }
 
+  /** Why the folder with kept files did not open, at its message. */
+  let openFailed = $state.raw<{ folder: string; text: string } | null>(null);
+  async function openFolder(folder: string) {
+    openFailed = null;
+    try {
+      await ipc.openKeptFolder(folder);
+    } catch (e) {
+      const { code, message } = toApiError(e);
+      openFailed = {
+        folder, text: code === FOLDER_GONE ? t('notify.openFolder.gone') : code === FOLDER_REFUSED ? t('notify.openFolder.refused')
+          : t('notify.openFolder.failed', { error: shownText(message) }),
+      };
+    }
+  }
+
   async function saveGeneral() {
     if (busy) return;
     generalSaved = false;
@@ -162,14 +180,18 @@
     <strong><bdi>{alarmTitle(a)}</bdi></strong>
     <p class="muted">{#each meta as part, i (i)}{i > 0 ? ' ' : ''}<span class="whole">{i > 0 ? '· ' : ''}{part}</span>{/each}</p>
     {#if alarmText(a)}<p><bdi>{alarmText(a)}</bdi></p>{/if}
+    {#if alarmFolder(a)}<p class="muted"><bdi>{shownName(alarmFolder(a))}</bdi></p>{/if}
   </div>
   {@render action?.(a)}
 {/snippet}
 
 {#snippet ackPart(a: AlarmView)}
   {@const to = alarmTarget(a, pools.value ?? [])}
+  <!-- one on the hub is not on this device -->
+  {@const folder = a.on_hub ? '' : alarmFolder(a)}
   <div class="acts">
     {#if to}<a class={['btn', { primary: isOpen(a) }]} href={href(to.path)} aria-describedby="{uid}-{rowId(a)}">{t(to.label)}</a>{/if}
+    {#if folder}<Button variant="secondary" onclick={() => void openFolder(folder)} describedby="{uid}-{rowId(a)}" testid="open-folder">{t('notify.openFolder')}</Button>{/if}
     {#if a.acked}
       <span class="muted">{t('notify.acked')}</span>
     {:else if cannotAck(a)}
@@ -179,6 +201,7 @@
     {/if}
   </div>
   {#if !a.acked && !cannotAck(a) && ackFailed?.row === rowId(a)}<div class="failed"><ErrorText error={ackFailed.error} /></div>{/if}
+  {#if folder && openFailed?.folder === folder}<p class="failed error-text" role="alert">{openFailed.text}</p>{/if}
 {/snippet}
 
 <section class="page">
@@ -249,7 +272,7 @@
       <div class="part" hidden={tab !== 'channels'}>
         <p class="muted">{t('notify.channelsHint')}</p>
         <div class="panel">
-          {#each lastGood.channels as c (c.name)}<ChannelForm channel={c} stale={!!st.error || connection.state !== 'up'} onchanged={() => void st.reload()} />{/each}
+          {#each lastGood.channels as c (c.name)}<ChannelForm channel={c} targetCode={lastGood.target_codes?.[c.name]} stale={!!st.error || connection.state !== 'up'} onchanged={() => void st.reload()} />{/each}
         </div>
         <div class="when"><Panel title={t('notify.general')}>
           <div class="general" oninput={() => (generalSaved = false)}>

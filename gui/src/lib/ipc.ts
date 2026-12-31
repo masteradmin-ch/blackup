@@ -10,6 +10,10 @@ import type { PauseChoice } from './pause';
 /** The code of an IpcError from the shell: the daemon's answer is over the limit. As in forward.rs. */
 export const ANSWER_TOO_LARGE = 'answer_too_large';
 
+/** The codes of openKeptFolder's errors. As in kept.rs. */
+export const FOLDER_GONE = 'folder_gone';
+export const FOLDER_REFUSED = 'folder_refused';
+
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 export type TrayState = 'ok' | 'syncing' | 'problem' | 'down' | 'paused';
 /**
@@ -70,6 +74,8 @@ export interface Ipc {
   pickFolder(): Promise<string | null>;
   /** The first free path for `name` (no path itself) in the folder `dir`, or in Downloads; null without that. Creates nothing. */
   downloadTarget(name: string, dir?: string): Promise<string | null>;
+  /** Shows a folder with ignored files that were kept (alarmFolder) in the file manager; any other is refused. The error's code is FOLDER_GONE, FOLDER_REFUSED or null. */
+  openKeptFolder(path: string): Promise<void>;
   writeClipboard(text: string): Promise<void>;
   readClipboard(): Promise<string>;
   onTray(cb: (e: TrayEvent) => void): Promise<() => void>;
@@ -99,6 +105,7 @@ const real: Ipc = {
     return typeof picked === 'string' ? picked : null;
   },
   downloadTarget: (name, dir) => invoke<string | null>('download_target', { name, dir: dir ?? null }),
+  openKeptFolder: (path) => invoke('open_kept_folder', { path }),
   writeClipboard: (text) => writeText(text),
   readClipboard: () => readText(),
   onTray: async (cb) => {

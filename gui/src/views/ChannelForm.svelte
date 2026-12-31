@@ -1,6 +1,7 @@
 <!-- One way to send messages: its state, and on demand its settings. -->
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
+  import { targetText } from '../lib/alarmText';
   import { copySecret, CLEAR_AFTER_MS } from '../lib/clipboard';
   import { formatDate, hasKey, t, type Key } from '../lib/i18n/index.svelte';
   import { ApiError, notifySet, notifyTest, toApiError } from '../lib/api';
@@ -11,8 +12,10 @@
   import Field from '../lib/ui/Field.svelte';
   import ErrorText from './parts/ErrorText.svelte';
 
-  let { channel, stale = false, onchanged }: {
+  let { channel, targetCode, stale = false, onchanged }: {
     channel: ChannelView;
+    /** Why it has no target yet, if the daemon says so. */
+    targetCode?: string;
     /** What is known of it is not current: nothing can be changed. */
     stale?: boolean;
     onchanged: () => void;
@@ -184,7 +187,7 @@
   <div class="row">
     <div class="what">
       <div class="name"><h2 id="{uid}-name">{label}</h2> <p class={broken ? 'problem' : 'muted'}>{stateText}</p></div>
-      {#if channel.target}<p class="muted"><bdi>{channel.target}</bdi></p>{/if}
+      {#if channel.target}<p class="muted"><bdi>{targetText(channel.target, targetCode)}</bdi></p>{/if}
       {#if channel.problem}<p class:problem={broken}><bdi>{channel.problem}</bdi></p>{/if}
       {#if lastError}<p class={broken && failing ? 'problem' : 'muted'}><bdi>{lastError}</bdi></p>{/if}
       {#if dirty && !open}<p>{t('notify.channel.unsaved')}</p>{/if}

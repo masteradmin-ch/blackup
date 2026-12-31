@@ -17,6 +17,7 @@
     "allow-app-info",
     "allow-has-battery",
     "allow-download-target",
+    "allow-open-kept-folder",
     "allow-run-update",
     "allow-restart-window",
     "dialog:allow-open",

@@ -1,5 +1,5 @@
 import type { AlarmView, PoolSummary } from './gen/model';
-import { formatDate, t, type Key } from './i18n/index.svelte';
+import type { Key } from './i18n/index.svelte';
 
 /** Good to know only. Everything else is an alarm: only those count, so list and count agree. */
 export function isHint(a: AlarmView): boolean {
@@ -14,25 +14,7 @@ export function alarmTarget(a: AlarmView, pools: PoolSummary[]): { path: string;
   return null;
 }
 
-/** The daemon's title; the key is never shown. */
-export function alarmTitle(a: AlarmView): string {
-  return a.title.trim() || t('notify.untitled');
-}
-
 /** Counts as something that needs the user: hints never do, nor what is acknowledged or over. */
 export function isOpen(a: AlarmView): boolean {
   return !isHint(a) && !a.acked && !a.resolved;
-}
-
-/**
- * An alarm's text with the start of its problem, if the daemon names it, in the reader's time (G13).
- * For the "not seen" hint (key stale:<device>) the start is when the device was last seen; its text
- * then only repeats that as an age for older readers, so it is left out.
- */
-export function alarmText(a: AlarmView): string {
-  if (!a.since) return a.text;
-  const when = formatDate(a.since);
-  if (a.key.startsWith('stale:')) return t('notify.lastSeen', { when });
-  if (a.key === 'pause:device') return t('notify.pausedSince', { when, text: a.text }).trim();
-  return a.text ? t('notify.problemSinceText', { when, text: a.text }) : t('notify.problemSince', { when });
 }

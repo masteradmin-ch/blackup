@@ -80,6 +80,14 @@ impl ApiErr {
             code: None,
         }
     }
+
+    /// With a code by which the window finds its own words.
+    pub fn with_code(self, code: &str) -> ApiErr {
+        ApiErr {
+            code: Some(code.to_string()),
+            ..self
+        }
+    }
 }
 
 impl fmt::Display for ApiErr {

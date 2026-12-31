@@ -82,7 +82,7 @@ When the cause is gone, the message disappears by itself. That can take up to ab
 
 ## Messages
 
-These are the titles of messages, in the window under "Messages", by email and on the phone. They are always in English. "Documents" and "home-server" stand for your names.
+These are the titles of messages, in the window under "Messages", by email and on the phone. The window shows them in its own language; by email and on the phone they are always in English. "Documents" and "home-server" stand for your names.
 
 | Title | What to do |
 |---|---|

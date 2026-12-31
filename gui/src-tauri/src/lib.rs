@@ -4,6 +4,7 @@
 mod daemon;
 mod desktop;
 mod forward;
+mod kept;
 mod platform;
 mod settings;
 mod sse;
@@ -70,6 +71,7 @@ pub fn run() {
             desktop::app_info,
             platform::has_battery,
             platform::download_target,
+            kept::open_kept_folder,
             update::run_update,
             update::restart_window,
         ])

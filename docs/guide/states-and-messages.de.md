@@ -82,7 +82,7 @@ Ist die Ursache weg, verschwindet die Meldung von selbst. Das kann bis zu etwa e
 
 ## Meldungen
 
-Das sind die Titel der Meldungen, im Fenster unter "Meldungen", per E-Mail und auf dem Handy. Sie sind immer englisch. "Documents" und "home-server" stehen für deine Namen.
+Das sind die Titel der Meldungen, im Fenster unter "Meldungen", per E-Mail und auf dem Handy. Das Fenster zeigt sie in seiner Sprache, per E-Mail und auf dem Handy sind sie immer englisch. "Documents" und "home-server" stehen für deine Namen.
 
 | Titel | Was tun |
 |---|---|

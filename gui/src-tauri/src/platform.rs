@@ -47,7 +47,7 @@ impl Env {
 }
 
 /// Lexically cleaned absolute path, like Go's filepath.Abs/Clean.
-fn clean(p: &Path) -> PathBuf {
+pub fn clean(p: &Path) -> PathBuf {
     let mut out = PathBuf::from("/");
     for c in p.components() {
         match c {
