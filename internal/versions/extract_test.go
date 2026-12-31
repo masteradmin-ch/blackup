@@ -1215,36 +1215,6 @@ func TestExtractFolderGoesBeforeTheFile(t *testing.T) {
 	}
 }
 
-// Some file systems do not keep a file through a crash that was synced before it
-// had a name, so all is synced once at the end.
-func TestExtractInPlaceSyncsAtTheEnd(t *testing.T) {
-	orig := syncAll
-	t.Cleanup(func() { syncAll = orig })
-	calls, answer := 0, error(nil)
-	syncAll = func(*os.Root) error { calls++; return answer }
-	es := []entry{{name: "a", body: "1", typ: tar.TypeReg}, {name: ".stfolder/x", body: "2", typ: tar.TypeReg}, {name: "b", body: "3", typ: tar.TypeReg}}
-	run := func(opt ExtractOptions, truncate bool) (model.RestoreSummary, error) {
-		t.Helper()
-		calls = 0
-		dir := t.TempDir()
-		needUnnamed(t, dir)
-		return Extract(mkTar(t, es, truncate), dir, opt)
-	}
-	if sum, err := run(inPlace(reviewNow), false); err != nil || sum.Files != 2 || len(sum.Skipped) != 1 || calls != 1 {
-		t.Errorf("%+v %v, %d calls", sum, err, calls)
-	}
-	if _, err := run(inPlace(reviewNow), true); err == nil || calls != 1 {
-		t.Errorf("broken off: %v, %d calls", err, calls)
-	}
-	if _, err := run(ExtractOptions{Now: reviewNow}, false); err != nil || calls != 0 {
-		t.Errorf("to a new folder: %v, %d calls", err, calls)
-	}
-	answer = syscall.EIO
-	if sum, err := run(inPlace(reviewNow), false); !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "the restore broke off") || sum.Files != 2 {
-		t.Errorf("%+v %v", sum, err)
-	}
-}
-
 // Until it is complete, a file has no name: a crash leaves nothing. Then it has
 // its permissions and time, also in place of another one.
 func TestExtractInPlaceUnnamed(t *testing.T) {

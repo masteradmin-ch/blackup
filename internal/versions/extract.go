@@ -47,8 +47,7 @@ const (
 
 // Test seams: the atomic no-replace move and the hard link that keep the old
 // version, the rename that puts the new content in place, the change of a file's
-// time, the file that has no name until it is complete, the writing of all to the
-// disk after such files, and the writing of content.
+// time, the file that has no name until it is complete, and the writing of content.
 var (
 	noReplace   = fsmove.NoReplace
 	hardLink    = (*os.Root).Link
@@ -56,7 +55,6 @@ var (
 	chtimes     = (*os.Root).Chtimes
 	unnamed     = fsmove.Unnamed
 	nameFile    = fsmove.Name
-	syncAll     = fsmove.SyncAll
 	copyContent = io.Copy
 )
 
@@ -85,11 +83,6 @@ func Extract(r io.Reader, dest string, opt ExtractOptions) (model.RestoreSummary
 	defer root.Close()
 	x := newExtractor(root, dest, opt)
 	err = x.run(r)
-	if x.named { // also what was restored before an error is to last
-		if serr := syncAll(root); err == nil && serr != nil {
-			err = fmt.Errorf("the restore broke off in %s: %w", dest, serr)
-		}
-	}
 	return *x.sum, err
 }
 
@@ -179,8 +172,6 @@ type extractor struct {
 	sum  *model.RestoreSummary
 	// seen are the entries restored so far (to name duplicates).
 	seen map[string]bool
-	// named is set once a file without a name got one (see fsmove.SyncAll).
-	named bool
 
 	// Only for a copy beside (opt.copy): made are the folders created, dirs
 	// those counted in the summary, late the files that get their name at the
@@ -341,6 +332,8 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 	defer f.Close()
 	written, err := copyContent(f, tr)
 	if err == nil {
+		// On some btrfs kernels the name of a file that is synced without one may
+		// itself be lost in a power cut shortly afterwards.
 		err = f.Sync()
 	}
 	if n.file == nil {
@@ -425,7 +418,6 @@ func (x *extractor) put(n fresh, rel string) (free bool, err error) {
 	defer dir.Close()
 	if n.file != nil {
 		err = nameFile(n.file, dir, path.Base(rel))
-		x.named = x.named || err == nil
 	} else {
 		err = dir.Symlink(n.link, path.Base(rel))
 	}

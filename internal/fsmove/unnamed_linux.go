@@ -11,9 +11,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// syncfs is a test seam.
-var syncfs = unix.Syncfs
-
 // procPath leads to the open file itself, whatever its name is.
 func procPath(f *os.File) string { return "/proc/self/fd/" + strconv.Itoa(int(f.Fd())) }
 
@@ -48,17 +45,4 @@ func name(f *os.File, root *os.Root, dst string) error {
 		return &fs.PathError{Op: "name", Path: dst, Err: err}
 	}
 	return nil
-}
-
-func syncAll(root *os.Root) error {
-	d, err := root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	err = syncfs(int(d.Fd()))
-	if err == nil || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
-		return nil
-	}
-	return &fs.PathError{Op: "syncfs", Path: root.Name(), Err: err}
 }

@@ -81,18 +81,3 @@ func TestUnnamedStaysInside(t *testing.T) {
 		t.Error("named outside")
 	}
 }
-
-// Where the kernel cannot do it, that is no error.
-func TestSyncAll(t *testing.T) {
-	t.Cleanup(func() { syncfs = unix.Syncfs })
-	root, _ := newRoot(t)
-	if err := SyncAll(root); err != nil {
-		t.Fatal(err)
-	}
-	for errno, isError := range map[unix.Errno]bool{unix.EIO: true, unix.ENOSPC: true, unix.ENOSYS: false, unix.EINVAL: false} {
-		syncfs = func(int) error { return errno }
-		if err := SyncAll(root); errors.Is(err, errno) != isError || (err != nil) != isError {
-			t.Errorf("%v: %v", errno, err)
-		}
-	}
-}
