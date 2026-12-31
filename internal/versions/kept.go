@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/masteradmin-ch/blackup/internal/aside"
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
@@ -24,7 +25,8 @@ const WorkPrefix = ".blackup-restore-"
 // newest first. For each file they are the ones Local finds, except that the
 // version of a conflict copy comes once, for the file it conflicts with.
 // Nothing is looked up through a symlink, and only folders are opened. Names
-// that no file of a pool can have are left out.
+// that no file of a pool can have are left out, and so are files that were moved
+// aside (aside.Dir).
 //
 // incomplete means that something is there but could not be read: the rest is
 // listed all the same, and a file that could not be checked counts as existing,
@@ -144,7 +146,7 @@ func (w *keptWalk) folder(dir string, inPool presence) error {
 		}
 		if e.IsDir() {
 			sub, ok := w.below(dir, e.Name())
-			if !ok || dir == "" && w.isWork(e.Name()) {
+			if !ok || dir == "" && (e.Name() == path.Base(aside.Dir) || w.isWork(e.Name())) {
 				continue
 			}
 			subInPool := inPool
