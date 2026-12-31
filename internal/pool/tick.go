@@ -479,12 +479,8 @@ func (m *Manager) safeIgnores(p store.Pool, patterns []string) []string {
 	for _, pat := range patterns {
 		for l := range strings.FieldsFuncSeq(pat, func(r rune) bool { return r == '\r' || r == '\n' }) {
 			disk := diskPattern(l)
-			if s := shownPattern(l); s != "" && (disk == "" || strings.HasPrefix(disk, includeLine)) {
-				msg := "ignoring #include line in the pool's ignore list"
-				if disk == "" && strings.HasPrefix(s, escapeLine) {
-					msg = "ignoring #escape line in the pool's ignore list that never had an effect"
-				}
-				m.warnOnce(p.ID+"\x00include\x00"+l, msg, "pool", p.Name, "line", s)
+			if strings.HasPrefix(disk, includeLine) {
+				m.warnOnce(p.ID+"\x00include\x00"+l, "ignoring #include line in the pool's ignore list", "pool", p.Name, "line", disk)
 				continue
 			}
 			if disk != "" {

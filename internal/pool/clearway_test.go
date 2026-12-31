@@ -508,10 +508,13 @@ func TestStrictClock(t *testing.T) {
 		want  time.Duration // error of the result, at every one of these looks
 	}
 	for name, steps := range map[string][]step{
-		"right":               {{time.Minute, 5000, 0, 0}},
-		"ahead for a while":   {{time.Hour, 2, 0, 0}, {time.Hour, 23, year, 0}, {time.Hour, 50, 0, 0}},
-		"ahead twice":         {{time.Hour, 2, 0, 0}, {time.Hour, 20, year, 0}, {time.Hour, 1, 0, 0}, {time.Hour, 20, year, 0}},
-		"ahead more and more": {{time.Hour, 20, day, 0}, {time.Hour, 20, 2 * day, 0}, {time.Hour, 20, 3 * day, 0}},
+		"right":             {{time.Minute, 5000, 0, 0}},
+		"ahead for a while": {{time.Hour, 2, 0, 0}, {time.Hour, 23, year, 0}, {time.Hour, 50, 0, 0}},
+		"ahead twice":       {{time.Hour, 2, 0, 0}, {time.Hour, 20, year, 0}, {time.Hour, 1, 0, 0}, {time.Hour, 20, year, 0}},
+		// after a day it goes forward by what it was ahead all the time
+		"ahead more and more": {{time.Hour, 20, day, 0}, {time.Hour, 4, 2 * day, 0}, {time.Hour, 16, 2 * day, day}, {time.Hour, 9, 3 * day, day}, {time.Hour, 5, 3 * day, 2 * day}},
+		"ahead less and less": {{time.Hour, 20, 2 * day, 0}, {time.Hour, 4, day, 0}, {time.Hour, 5, day, day}},
+		"a jump while behind": {{time.Hour, 1, -day, -day}, {time.Hour, 20, 0, -day}, {time.Hour, 4, year, -day}, {time.Hour, 24, year, 0}, {time.Hour, 5, 0, 0}},
 		"ahead for good":      {{time.Hour, 24, year, 0}, {time.Hour, 5, year, year}, {time.Hour, 5, 0, 0}},
 		"behind":              {{time.Hour, 5, -year, -year}, {time.Hour, 24, 0, -year}, {time.Hour, 5, 0, 0}},
 		"sleep":               {{time.Hour, 2, 0, 0}, {10 * day, 1, 0, 0}, {time.Hour, 2, 0, 0}},
@@ -541,6 +544,24 @@ func TestStrictClock(t *testing.T) {
 	}
 	if got := c.now(start.Add(day), day); !got.Equal(start.Add(day)) {
 		t.Fatalf("behind for good: %v", got)
+	}
+}
+
+// The time since boot does not count the hours in which the host pauses the
+// machine every night. The clock stays behind by a few days at most, and is never
+// ahead.
+func TestStrictClockPausedNightly(t *testing.T) {
+	var c strictClock
+	real, boot := time.Date(2026, 9, 27, 8, 0, 0, 0, time.UTC), time.Duration(0)
+	c.now(real, boot)
+	for d := range 60 {
+		real = real.Add(8 * time.Hour)
+		for range 16 {
+			real, boot = real.Add(time.Hour), boot+time.Hour
+			if got := real.Sub(c.now(real, boot)); got < 0 || got > 48*time.Hour {
+				t.Fatalf("day %d: behind by %v", d, got)
+			}
+		}
 	}
 }
 
@@ -822,28 +843,84 @@ func TestClearWayNothingFound(t *testing.T) {
 	}
 }
 
-// slowScan is a Syncthing that does not finish the scan of one folder.
+// slowScan is a Syncthing that needs a while for the scan of some folders.
 type slowScan struct {
 	syncthing.API
-	sub string
+	takes map[string]time.Duration
 }
 
 func (s slowScan) ScanSub(ctx context.Context, folder, sub string) error {
-	if sub != s.sub {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(s.takes[sub]):
 		return s.API.ScanSub(ctx, folder, sub)
 	}
-	<-ctx.Done()
-	return ctx.Err()
+}
+
+func shortScans(t *testing.T, d time.Duration) {
+	before := scanTimeout
+	t.Cleanup(func() { scanTimeout = before })
+	scanTimeout = d
+}
+
+// A folder whose scan takes most of the time is cleared, although there is not
+// enough left for the next one. That one is not blamed and has its turn at once,
+// and old sets are deleted all the same.
+func TestClearWaySlowScans(t *testing.T) {
+	shortScans(t, 3*time.Second)
+	c := newClearEnv(t, "build")
+	c.write(t, "House/build/x", "Shed/build/x", "Yard/build/x")
+	c.report("House", "Shed", "Yard")
+	c.later(t, time.Hour-time.Minute)
+	old := c.putSet(t, c.clock.Now().AddDate(0, 0, -8))
+	c.m.d.API = slowScan{c.fake, map[string]time.Duration{"House": 2500 * time.Millisecond, "Shed": time.Hour}}
+	c.want(t, "House/build/x", "Shed/build/x", "Yard/build/x", old)
+
+	kicks := c.kicks.Load()
+	c.later(t, time.Minute)
+	first := inSet(c.clock.Now(), "House/build/x")
+	c.want(t, first, "Shed/build/x", "Yard/build/x")
+	if got := c.error(t); got != "" {
+		t.Errorf("blamed: %q", got)
+	}
+	if c.kicks.Load() == kicks {
+		t.Error("no next tick asked for")
+	}
+
+	kicks = c.kicks.Load()
+	c.later(t, time.Second)
+	if got := c.error(t); !strings.HasPrefix(got, `cannot keep ignored files of "Shed": `) || strings.Contains(got, "Yard") {
+		t.Errorf("issue = %q", got)
+	}
+	if c.kicks.Load() == kicks {
+		t.Error("no next tick asked for")
+	}
+	c.later(t, time.Second)
+	c.want(t, first, "Shed/build/x", strings.Replace(first, "House", "Yard", 1))
+}
+
+// After a long pause the pass that is due comes before any complaint.
+func TestClearWayAfterLongPause(t *testing.T) {
+	c := newClearEnv(t, "build")
+	c.write(t, "House/build/x")
+	c.report("House")
+	tick(t, c.env)
+	c.clock.Advance(3 * time.Hour)
+	tick(t, c.env)
+	c.want(t, inSet(c.clock.Now(), "House/build/x"))
+	if strings.Contains(c.log.String(), "none was found") || c.error(t) != "" {
+		t.Errorf("issue %q, log:\n%s", c.error(t), c.log)
+	}
 }
 
 func TestClearWayScanTimeout(t *testing.T) {
-	defer func(d time.Duration) { clearTimeout = d }(clearTimeout)
-	clearTimeout = 300 * time.Millisecond
+	shortScans(t, 300*time.Millisecond)
 	c := newClearEnv(t, "build")
 	c.write(t, "House/build/x", "Shed/build/x")
 	c.report("House", "Shed")
 	tick(t, c.env)
-	c.m.d.API = slowScan{c.fake, "House"}
+	c.m.d.API = slowScan{c.fake, map[string]time.Duration{"House": time.Hour}}
 	c.pass(t)
 	if got := c.error(t); !strings.HasPrefix(got, `cannot keep ignored files of "House": `) || strings.Contains(got, "Shed") {
 		t.Errorf("issue = %q", got)

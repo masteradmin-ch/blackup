@@ -298,13 +298,13 @@ func (m *Manager) Ignores(ctx context.Context, ref string) ([]string, error) {
 // dropped) and returns the new list. Lines that are there already stay as they
 // are stored.
 func (m *Manager) SetIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
-	if err := checkPatterns(patterns); err != nil {
-		return nil, err
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, _, st, err := m.memberPool(ref)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkPatterns(patterns, shownList(st.Ignores)); err != nil {
 		return nil, err
 	}
 	next := mergePatterns(st.Ignores, patterns)
@@ -319,7 +319,7 @@ func (m *Manager) SetIgnores(ctx context.Context, ref string, patterns []string)
 // AddIgnores appends patterns that are not in the list yet, without "(?d)", and
 // returns the new list.
 func (m *Manager) AddIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
-	if err := checkPatterns(patterns); err != nil {
+	if err := checkPatterns(patterns, nil); err != nil {
 		return nil, err
 	}
 	for _, pat := range patterns {
@@ -378,16 +378,16 @@ func (m *Manager) RemoveIgnores(ctx context.Context, ref string, patterns []stri
 //   - multi-line patterns (each entry becomes one line of .stignore),
 //   - "#include" directives: any member could make every device read an
 //     arbitrary local file into its ignore list. Also behind a "(?d)", which
-//     is taken away.
+//     is taken away. One of the shown lines may come back: it stays as it is
+//     stored, where it does nothing or is the name of a file.
 //
-// Other lines starting with "#" (such as the "#escape=" directive) are
-// passed to Syncthing unchanged.
-func checkPatterns(patterns []string) error {
+// checkEscape is for "#escape"; any other line that begins with "#" is a pattern.
+func checkPatterns(patterns, shown []string) error {
 	for _, p := range patterns {
 		if strings.ContainsAny(p, "\r\n") {
 			return model.Errorf(model.KindUsage, "ignore pattern must be a single line: %q", p)
 		}
-		if strings.HasPrefix(shownPattern(p), includeLine) {
+		if s := shownPattern(p); strings.HasPrefix(s, includeLine) && !slices.Contains(shown, s) {
 			return model.Errorf(model.KindUsage, "#include is not allowed in pool ignore patterns: %q", p)
 		}
 	}

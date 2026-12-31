@@ -59,8 +59,7 @@ func shownPattern(stored string) string {
 }
 
 // diskPattern is a stored line as it stands in .stignore: "(?d)" stays only in
-// front of a throwaway name. It leaves its own result as it is. "" is for a line
-// that must not get there: without its "(?d)" it would become an order.
+// front of a throwaway name. It leaves its own result as it is.
 func diskPattern(stored string) string {
 	line, had := cutDeletable(stored)
 	switch {
@@ -68,10 +67,11 @@ func diskPattern(stored string) string {
 		return line
 	case throwaway[line]:
 		return deletable + line
-	case strings.HasPrefix(line, includeLine) || setsEscape(line):
-		return ""
-	case strings.HasPrefix(line, escapeLine): // a name, such as "#escapes"
-		return "**/" + line // means the same
+	case strings.HasPrefix(line, includeLine), strings.HasPrefix(line, escapeLine):
+		// The name of a file, which would become an order without its "(?d)".
+		// This means the same, unless "*" is the escape character, and Syncthing
+		// never takes a line that begins with "**/" for an order.
+		return "**/" + line
 	}
 	return line
 }
@@ -89,22 +89,29 @@ func setsEscape(line string) bool {
 // checkEscape refuses a list, in stored form, with an "#escape" line for which
 // Syncthing would refuse the whole file, on every device of the pool.
 func checkEscape(stored []string) error {
-	patterns, seen := false, false
-	for _, l := range stored {
+	seen := false
+	for i, l := range stored {
 		disk := diskPattern(l)
 		switch {
-		case disk == "", strings.HasPrefix(disk, "//"), strings.HasPrefix(disk, includeLine):
 		case !strings.HasPrefix(disk, escapeLine):
-			patterns = true
 		case !setsEscape(disk):
 			return model.Errorf(model.KindUsage, "a line that begins with #escape must read #escape= and one character: %q; for a file of that name write **/ in front of it", disk)
-		case patterns || seen:
+		case seen || hasPattern(stored[:i]):
 			return model.Errorf(model.KindUsage, "%q must stand before all patterns, and only once", disk)
 		default:
 			seen = true
 		}
 	}
 	return nil
+}
+
+// hasPattern reports whether one of the stored lines is a pattern in .stignore,
+// and not a comment or an order.
+func hasPattern(stored []string) bool {
+	return slices.ContainsFunc(stored, func(l string) bool {
+		disk := diskPattern(l)
+		return disk != "" && !strings.HasPrefix(disk, "//") && !strings.HasPrefix(disk, includeLine) && !strings.HasPrefix(disk, escapeLine)
+	})
 }
 
 // diskContent is the content of an ignore file with every line in the form of
@@ -135,7 +142,8 @@ func shownList(stored []string) []string {
 // mergePatterns is what to store when the user, who sees stored as shownList,
 // wants given: a line that shows the same as a stored one becomes that stored
 // line, any other goes in without "(?d)". A list that shows no change is
-// stored, with its doubles.
+// stored, with its doubles. A stored "(?d)#escape=" line never had an effect; it
+// is not kept when the user moves it before all patterns, where it can have one.
 func mergePatterns(stored, given []string) []string {
 	want := shownList(given)
 	if slices.Equal(want, shownList(stored)) {
@@ -143,6 +151,9 @@ func mergePatterns(stored, given []string) []string {
 	}
 	for i, s := range want {
 		if j := slices.IndexFunc(stored, func(l string) bool { return shownPattern(l) == s }); j >= 0 {
+			if setsEscape(s) && !hasPattern(want[:i]) && hasPattern(stored[:j]) {
+				continue
+			}
 			want[i] = stored[j]
 		}
 	}

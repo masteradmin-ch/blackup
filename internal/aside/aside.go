@@ -72,6 +72,11 @@ func setTime(name string) (time.Time, bool) {
 // version get the suffix ".kept", because Syncthing would delete them there; it
 // also deletes folders without any file, which hold nothing.
 //
+// A folder in which another one is mounted stays. Not so with a single file that
+// is mounted by itself: it moves along, and as nobody can delete it while it is
+// mounted, neither can Sweep the set. Looking for one would take many times as
+// long as all the rest.
+//
 // The error is ErrStays if nothing was changed. Any other error says what is left
 // to do: files got the suffix and could not be given their name back, or the
 // folder was moved, but not all files in it that need the suffix have it.

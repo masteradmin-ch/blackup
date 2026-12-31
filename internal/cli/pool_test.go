@@ -118,6 +118,18 @@ func TestLeaveAndRemoveQuestionsEscapeNames(t *testing.T) {
 	}
 }
 
+func TestLeaveAndRemoveMessagesEscapeNames(t *testing.T) {
+	for _, args := range [][]string{
+		{"pool", "leave", "a\x1b[2J\u202e"},
+		{"pool", "remove", "a\x1b[2J\u202e", "b\x07"},
+	} {
+		code, out, errOut := run(t, &fake{}, args...)
+		if code != 0 || strings.ContainsAny(out, "\x1b\x07\u202e") || !strings.Contains(out, `a\x1b[2J\u202e`) {
+			t.Errorf("%q: code %d, out %q, err %q", args, code, out, errOut)
+		}
+	}
+}
+
 func TestLeaveAndRemoveHelpNamesYes(t *testing.T) {
 	for _, cmd := range []string{"leave", "remove"} {
 		_, out, _ := run(t, &fake{}, "pool", cmd, "--help")

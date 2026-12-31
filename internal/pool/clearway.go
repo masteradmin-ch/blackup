@@ -49,7 +49,8 @@ const (
 var (
 	maxClearFolders = 50   // reported folders
 	maxClearEntries = 1000 // files and folders asked for and moved
-	clearTimeout    = 20 * time.Second
+	scanTimeout     = 20 * time.Second
+	clearTimeout    = 30 * time.Second // with the scans: what was scanned can be cleared
 )
 
 // clearing is the state of clearWay. mu is held during a run and never taken
@@ -98,11 +99,13 @@ func (m *Manager) clearWay(ctx context.Context, pools []store.Pool) {
 		return
 	}
 	defer m.clear.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, clearTimeout)
+	cctx, cancel := context.WithTimeout(ctx, clearTimeout)
 	defer cancel()
-	run := &clearRun{m: m, folders: maxClearFolders, entries: maxClearEntries}
+	scans, cancelScans := context.WithTimeout(cctx, scanTimeout)
+	defer cancelScans()
+	run := &clearRun{m: m, scans: scans, folders: maxClearFolders, entries: maxClearEntries}
 	for _, p := range pools {
-		if err := run.pool(ctx, p); err != nil && !syncthing.IsNotReady(err) {
+		if err := run.pool(cctx, p); err != nil && !syncthing.IsNotReady(err) {
 			m.d.Log.Debug("cannot look for ignored files in the way of Syncthing", "pool", p.Name, "err", err)
 		}
 	}
@@ -115,7 +118,10 @@ func (m *Manager) clearWay(ctx context.Context, pools []store.Pool) {
 	if run.more {
 		m.d.Kick()
 	}
-	m.tendAside(ctx, pools)
+	// It has its own time: a slow scan does not keep old sets.
+	tctx, cancelTend := context.WithTimeout(ctx, clearTimeout)
+	defer cancelTend()
+	m.tendAside(tctx, pools)
 }
 
 // mayClear reports whether files in the pool may be touched now. A pause or a
@@ -134,8 +140,9 @@ var errMayNotClear = errors.New("the pool is paused, left or not there")
 // clearRun is what clearWay does in one Tick.
 type clearRun struct {
 	m                *Manager
-	folders, entries int  // left
-	more             bool // something is left for the next Tick
+	scans            context.Context // ends when there is no time left for scans
+	folders, entries int             // left
+	more             bool            // something is left for the next Tick
 }
 
 func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
@@ -175,52 +182,63 @@ func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
 	if err != nil {
 		return err
 	}
-	// Files that are new since the last scan become known.
-	for _, top := range topmost(due) {
-		start := time.Now()
-		err := m.d.API.ScanSub(ctx, folder, top)
-		if err == nil {
-			continue
-		}
-		// It must not hold up the others in every Tick. If there was hardly any
-		// time left for it, that was not its fault.
-		if errors.Is(err, context.DeadlineExceeded) && time.Since(start) >= clearTimeout/4 {
-			for _, f := range due {
-				if rep := m.clear.reports[p.ID][f]; topOf(f, due) == top {
-					rep.fail(errors.New("it takes Syncthing too long to look through the folder"))
-					m.passDone(p, f, rep)
-				}
-			}
-		}
-		return err
-	}
-	if errs, err = folderErrors(ctx, m.d.API, folder); err != nil {
-		return err
-	}
 	root, err := os.OpenRoot(p.Path)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	c := &poolClearing{run: r, p: p, root: root, folder: folder, errs: errs, exceptions: hasExceptions(lines)}
-	reported := reportedFolders(errs)
-	for _, f := range due {
+	c := &poolClearing{run: r, p: p, root: root, folder: folder, exceptions: hasExceptions(lines)}
+	// Each topmost folder is scanned and cleared before the next one, so that the
+	// time spent on it is never lost.
+	tops := topmost(due)
+	for i, top := range tops {
+		in := slices.DeleteFunc(slices.Clone(due), func(f string) bool { return topOf(f, due) != top })
+		// Files that are new since the last scan become known.
+		start := time.Now()
+		if err := m.d.API.ScanSub(r.scans, folder, top); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				// It must not hold up the others in every Tick. If there was hardly
+				// any time left for it, that was not its fault.
+				blamed := time.Since(start) >= scanTimeout/4
+				if blamed {
+					for _, f := range in {
+						rep := m.clear.reports[p.ID][f]
+						rep.fail(errors.New("it takes Syncthing too long to look through the folder"))
+						m.passDone(p, f, rep)
+					}
+				}
+				r.more = r.more || !blamed || i < len(tops)-1
+			}
+			return err
+		}
+		if done, err := c.clear(ctx, in); err != nil || !done {
+			r.more = r.more || err == nil
+			return err
+		}
+	}
+	return nil
+}
+
+// clear clears those of the folders that Syncthing still reports after the scan.
+// done is false if the rest has to wait for the next Tick.
+func (c *poolClearing) clear(ctx context.Context, folders []string) (done bool, err error) {
+	m := c.run.m
+	if c.errs, err = folderErrors(ctx, m.d.API, c.folder); err != nil {
+		return false, err
+	}
+	reported := reportedFolders(c.errs)
+	for _, f := range folders {
 		if !slices.Contains(reported, f) {
 			continue
 		}
-		rep := m.clear.reports[p.ID][f]
+		rep := m.clear.reports[c.p.ID][f]
 		c.top = topOf(f, reported)
-		done, err := c.reported(ctx, f, rep)
-		if err != nil {
-			return err
+		if done, err := c.reported(ctx, f, rep); err != nil || !done {
+			return false, err
 		}
-		if !done {
-			r.more = true
-			return nil
-		}
-		m.passDone(p, f, rep)
+		m.passDone(c.p, f, rep)
 	}
-	return nil
+	return true, nil
 }
 
 // dueReports brings the reports of a pool up to date and returns the folders to
@@ -234,10 +252,6 @@ func (m *Manager) dueReports(p store.Pool, reported []string) []string {
 			rep = &report{seen: now, active: now, stays: map[string]bool{}}
 		}
 		reps[f] = rep
-		if rep.issue == "" && now.Sub(rep.active) > clearSilent {
-			rep.issue = fmt.Sprintf("%q was deleted on another device but stays here: Syncthing reports ignored files in it, and blackup finds none to move", f)
-			m.logStays(p, f, rep, errors.New("ignored files are reported in it, but none was found"))
-		}
 		switch {
 		case now.Sub(rep.seen) < clearSettle:
 			wait = true
@@ -272,6 +286,10 @@ func (m *Manager) passDone(p store.Pool, f string, rep *report) {
 	rep.wait = max(rep.wait, clearAgain)
 	if err == nil {
 		rep.next = now.Add(rep.wait)
+		if rep.issue == "" && now.Sub(rep.active) > clearSilent {
+			rep.issue = fmt.Sprintf("%q was deleted on another device but stays here: Syncthing reports ignored files in it, and blackup finds none to move", f)
+			m.logStays(p, f, rep, errors.New("ignored files are reported in it, but none was found"))
+		}
 		return
 	}
 	rep.next = now.Add(clearRetry)

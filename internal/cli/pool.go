@@ -232,7 +232,7 @@ func (a *App) removeCmd() *cobra.Command {
 				return err
 			}
 			return a.out(map[string]bool{"ok": true}, func(w io.Writer) {
-				fmt.Fprintf(w, "Removed %s from pool %q. Old invite codes no longer work; get a new one with: blackup pool invite %s\n", args[1], args[0], args[0])
+				fmt.Fprintf(w, "Removed %s from pool %q. Old invite codes no longer work; get a new one with: blackup pool invite %s\n", escapeControl(args[1]), args[0], escapeControl(args[0]))
 			})
 		}}
 	c.Flags().BoolVar(&yes, "yes", false, yesHelp)

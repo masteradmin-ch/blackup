@@ -37,14 +37,16 @@ func keepAside(p store.Pool) time.Duration {
 // strictClock is a clock that wrong times of the device do not push ahead: it goes
 // on from its own last result, by the time since the device was started, which
 // also counts sleep. So that it does not stay behind for good after a start with a
-// wrong time, it takes a time that has been ahead by the same amount for a day.
+// wrong time, or where the time since the start misses some (a machine paused by
+// its host), it goes forward after a day of being behind the clock of the device,
+// by what that was ahead at every look of this day.
 type strictClock struct {
 	started bool
 	last    time.Time     // the last result
 	at      time.Duration // when that was
 	ahead   bool          // the clock of the device has been ahead
 	since   time.Duration // at every look since then
-	by      time.Duration // by about this much
+	by      time.Duration // by at least this much
 }
 
 const (
@@ -65,10 +67,13 @@ func (c *strictClock) now(wall time.Time, boot time.Duration) time.Time {
 		c.ahead, limit = false, wall
 	case by < clockSlack:
 		c.ahead = false
-	case !c.ahead || (by-c.by).Abs() > clockSlack: // it jumped just now
+	case !c.ahead:
 		c.ahead, c.since, c.by = true, boot, by
-	case boot-c.since >= believeAfter:
-		c.ahead, limit = false, wall
+	default:
+		c.by = min(c.by, by)
+		if boot-c.since >= believeAfter { // what is left counts from the next look
+			c.ahead, limit = false, limit.Add(c.by)
+		}
 	}
 	c.last, c.at = limit, boot
 	return limit
