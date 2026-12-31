@@ -3,7 +3,9 @@ package versions
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -574,11 +576,22 @@ func TestExtractInPlaceKeepsWhatJustCame(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error // of the move without replacing, where there is none
-	}{{"renameat2", nil}, {"without it", fsmove.ErrUnsupported}} {
+	}{{"unnamed", nil}, {"renameat2", nil}, {"without it", fsmove.ErrUnsupported}} {
 		t.Run(tc.name, func(t *testing.T) {
-			orig := noReplace
-			t.Cleanup(func() { noReplace = orig })
+			orig, origName := noReplace, nameFile
+			t.Cleanup(func() { noReplace, nameFile = orig, origName })
 			pool := t.TempDir()
+			if tc.name == "unnamed" {
+				needUnnamed(t, pool)
+			} else {
+				withoutUnnamed(t)
+			}
+			nameFile = func(f *os.File, r *os.Root, to string) error {
+				if to == "a.txt" {
+					os.WriteFile(filepath.Join(pool, "a.txt"), []byte("just came"), 0o644)
+				}
+				return origName(f, r, to)
+			}
 			noReplace = func(r *os.Root, from, to string) error {
 				if to == "a.txt" {
 					os.WriteFile(filepath.Join(pool, "a.txt"), []byte("just came"), 0o644)
@@ -600,9 +613,10 @@ func TestExtractInPlaceKeepsWhatJustCame(t *testing.T) {
 			}
 		})
 	}
-	orig := noReplace
-	t.Cleanup(func() { noReplace = orig })
+	orig, origName := noReplace, nameFile
+	t.Cleanup(func() { noReplace, nameFile = orig, origName })
 	noReplace = func(*os.Root, string, string) error { return fs.ErrExist } // gone again at each look
+	nameFile = func(*os.File, *os.Root, string) error { return fs.ErrExist }
 	pool := t.TempDir()
 	sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
 	if err != nil || sum.Files != 0 || len(sum.Skipped) != 1 || len(listTree(t, pool)) != 0 {
@@ -982,5 +996,267 @@ func TestExtractSameLink(t *testing.T) {
 	sum, err = Extract(mkTar(t, es[:1], false), t.TempDir(), ExtractOptions{Now: reviewNow})
 	if err != nil || sum.Unchanged != 0 || len(sum.Skipped) != 1 {
 		t.Errorf("%+v %v", sum, err)
+	}
+}
+
+// needUnnamed skips the test where files without a name are not supported.
+func needUnnamed(t *testing.T, dir string) {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	f, err := fsmove.Unnamed(root, ".", 0o600)
+	if err != nil {
+		if os.Getenv("BLACKUP_TEST_NEED_TMPFILE") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
+	f.Close()
+}
+
+// withoutUnnamed is a file system without them.
+func withoutUnnamed(t *testing.T) {
+	t.Helper()
+	orig := unnamed
+	t.Cleanup(func() { unnamed = orig })
+	unnamed = func(*os.Root, string, os.FileMode) (*os.File, error) { return nil, fsmove.ErrNoUnnamed }
+}
+
+// tmpNames are the files that have one of Syncthing's names for temporary files.
+func tmpNames(t *testing.T, dir string) (out []string) {
+	t.Helper()
+	for _, rel := range listTree(t, dir) {
+		if syncname.IsTemp(path.Base(rel)) {
+			out = append(out, filepath.Join(dir, rel))
+		}
+	}
+	return out
+}
+
+// deletingFolder does to the folder what Syncthing does while it wants to delete
+// it: files with its temporary names go, and then the folder, if it is empty.
+func deletingFolder(t *testing.T, dir string) {
+	t.Helper()
+	for _, p := range tmpNames(t, dir) {
+		if err := os.Remove(p); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, rel := range slices.Backward(listTree(t, dir)) {
+		if p := filepath.Join(dir, rel); isDir(p) {
+			_ = os.Remove(p)
+		}
+	}
+	_ = os.Remove(dir)
+}
+
+func isDir(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.IsDir()
+}
+
+// atRead calls f once the reader is asked for what is after the first n bytes.
+type atRead struct {
+	r io.Reader
+	n int
+	f func()
+}
+
+func (a *atRead) Read(p []byte) (int, error) {
+	if a.n <= 0 && a.f != nil {
+		a.f()
+		a.f = nil
+	}
+	if a.f != nil && len(p) > a.n {
+		p = p[:a.n]
+	}
+	n, err := a.r.Read(p)
+	a.n -= n
+	return n, err
+}
+
+// Restored right after it was deleted on another device: Syncthing still wants to
+// delete the folder, and does so while a file is being written.
+func TestExtractWhileSyncthingDeletesTheFolder(t *testing.T) {
+	es := []entry{{name: "House/a.txt", body: "new a", typ: tar.TypeReg}, {name: "House/b.txt", body: "new b", typ: tar.TypeReg},
+		{name: "House/sub/c.txt", body: "new c", typ: tar.TypeReg}, {name: "House/l", link: "a.txt", typ: tar.TypeSymlink}}
+	for name, there := range map[string]string{"with an ignored file": "House/build", "empty": ""} {
+		for i, at := range []int{block + 2, 3*block + 2, 5*block + 2} { // in a.txt, b.txt, c.txt; mkTar has a header and a block for each
+			t.Run(fmt.Sprintf("%s, file %d", name, i+1), func(t *testing.T) {
+				pool := t.TempDir()
+				needUnnamed(t, pool)
+				os.Mkdir(filepath.Join(pool, "House"), 0o755)
+				if there != "" {
+					os.WriteFile(filepath.Join(pool, there), []byte("own"), 0o644)
+				}
+				ran := false
+				r := &atRead{mkTar(t, es, false), at, func() { ran = true; deletingFolder(t, filepath.Join(pool, "House")) }}
+				sum, err := Extract(r, pool, inPlace(reviewNow))
+				if err != nil || !ran || sum.Files != 3 || sum.Links != 1 || len(sum.Skipped) != 0 {
+					t.Fatalf("%+v %v", sum, err)
+				}
+				for _, e := range es[:3] {
+					if got := readFile(t, filepath.Join(pool, e.name)); got != e.body {
+						t.Errorf("%s: %q", e.name, got)
+					}
+				}
+				if left := tmpNames(t, pool); len(left) != 0 {
+					t.Errorf("left behind: %v", left)
+				}
+			})
+		}
+	}
+}
+
+// Without files that have no name, a temporary one is used as before: what
+// Syncthing deletes is named, and the files after it are restored.
+func TestExtractWhileSyncthingDeletesTheFolderWithoutUnnamed(t *testing.T) {
+	withoutUnnamed(t)
+	pool := t.TempDir()
+	os.Mkdir(filepath.Join(pool, "House"), 0o755)
+	r := &atRead{mkTar(t, []entry{{name: "House/a.txt", body: "a", typ: tar.TypeReg}, {name: "House/b.txt", body: "b", typ: tar.TypeReg}}, false),
+		block, func() { deletingFolder(t, filepath.Join(pool, "House")) }}
+	sum, err := Extract(r, pool, inPlace(reviewNow))
+	if err != nil || sum.Files != 1 || len(sum.Skipped) != 1 || !strings.HasPrefix(sum.Skipped[0], "House/a.txt: ") {
+		t.Fatalf("%+v %v", sum, err)
+	}
+	if got := strings.Join(listTree(t, pool), ","); got != "House,House/b.txt" {
+		t.Fatalf("%s", got)
+	}
+}
+
+// A file system that makes files without a name, but gives them none: a server in
+// between or a security module can give any reason.
+func TestExtractInPlaceCannotName(t *testing.T) {
+	orig := nameFile
+	t.Cleanup(func() { nameFile = orig })
+	for _, errno := range []syscall.Errno{syscall.EINVAL, syscall.ENOENT, syscall.EIO, syscall.EACCES, syscall.EPERM} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			nameFile = func(*os.File, *os.Root, string) error { return &fs.PathError{Op: "name", Path: "x", Err: errno} }
+			pool := t.TempDir()
+			needUnnamed(t, pool)
+			os.WriteFile(filepath.Join(pool, "a.txt"), []byte("current"), 0o644)
+			sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}, {name: "sub/b.txt", body: "b", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+			if err != nil || sum.Files != 2 || sum.Replaced != 1 || len(sum.Skipped) != 0 {
+				t.Fatalf("%+v %v", sum, err)
+			}
+			for rel, want := range map[string]string{"a.txt": "new", "sub/b.txt": "b", ".stversions/a~20261009-140000.txt": "current"} {
+				if got := readFile(t, filepath.Join(pool, rel)); got != want {
+					t.Errorf("%s: %q", rel, got)
+				}
+			}
+			fi, err := os.Stat(filepath.Join(pool, "sub/b.txt"))
+			if err != nil || fi.Mode().Perm() != 0o644 || !fi.ModTime().Equal(time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)) {
+				t.Errorf("%v %v", fi, err)
+			}
+			if left := tmpNames(t, pool); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+// A full disk: the name alone is no reason to write the file once more, and
+// writing it once more ends the restore like writing any other file.
+func TestExtractInPlaceCannotNameFull(t *testing.T) {
+	origName, origCopy := nameFile, copyContent
+	t.Cleanup(func() { nameFile, copyContent = origName, origCopy })
+	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT} {
+		for _, inCopy := range []bool{false, true} {
+			copies := 0
+			nameFile = func(*os.File, *os.Root, string) error {
+				if inCopy {
+					return syscall.EINVAL
+				}
+				return errno
+			}
+			copyContent = func(w io.Writer, r io.Reader) (int64, error) {
+				if _, again := r.(*os.File); again {
+					copies++
+					return 0, errno
+				}
+				return origCopy(w, r)
+			}
+			pool := t.TempDir()
+			needUnnamed(t, pool)
+			sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+			if inCopy && (copies != 1 || !errors.Is(err, errno) || !strings.Contains(err.Error(), "the restore broke off in a.txt")) {
+				t.Errorf("%v in the copy: %d copies, %v", errno, copies, err)
+			}
+			if !inCopy && (copies != 0 || err != nil || len(sum.SkippedEntries) != 1 || sum.SkippedEntries[0].Code != model.CodeDiskFull) {
+				t.Errorf("%v at the name: %d copies, %+v %v", errno, copies, sum, err)
+			}
+			if got := listTree(t, pool); sum.Files != 0 || len(got) != 0 {
+				t.Errorf("%v: %+v, left behind: %v", errno, sum, got)
+			}
+		}
+	}
+}
+
+// The folder goes right before the file is made in it.
+func TestExtractFolderGoesBeforeTheFile(t *testing.T) {
+	pool := t.TempDir()
+	needUnnamed(t, pool)
+	orig := unnamed
+	t.Cleanup(func() { unnamed = orig })
+	calls := 0
+	unnamed = func(r *os.Root, dir string, mode os.FileMode) (*os.File, error) {
+		if calls++; calls == 1 {
+			os.RemoveAll(filepath.Join(pool, "House"))
+		}
+		return orig(r, dir, mode)
+	}
+	sum, err := Extract(mkTar(t, []entry{{name: "House/sub/a.txt", body: "a", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+	if err != nil || sum.Files != 1 || len(sum.Skipped) != 0 || calls != 2 || readFile(t, filepath.Join(pool, "House/sub/a.txt")) != "a" {
+		t.Fatalf("%+v %v, %d calls", sum, err, calls)
+	}
+}
+
+// Until it is complete, a file has no name: a crash leaves nothing. Then it has
+// its permissions and time, also in place of another one.
+func TestExtractInPlaceUnnamed(t *testing.T) {
+	pool := t.TempDir()
+	needUnnamed(t, pool)
+	os.WriteFile(filepath.Join(pool, "a.txt"), []byte("current"), 0o600)
+	before := strings.Join(listTree(t, pool), ",")
+	seen := ""
+	r := &atRead{mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}}, false), block + 1, func() { seen = strings.Join(listTree(t, pool), ",") }}
+	sum, err := Extract(r, pool, inPlace(reviewNow))
+	if err != nil || sum.Files != 1 || sum.Replaced != 1 || seen != before {
+		t.Fatalf("%+v %v, seen %q", sum, err, seen)
+	}
+	fi, err := os.Stat(filepath.Join(pool, "a.txt"))
+	if err != nil || fi.Mode().Perm() != 0o644 || !fi.ModTime().Equal(time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)) || readFile(t, filepath.Join(pool, "a.txt")) != "new" {
+		t.Errorf("%v %v", fi, err)
+	}
+	if left := tmpNames(t, pool); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+// The folder went and a link has its name now: nothing is written through it.
+func TestExtractFolderBecomesLink(t *testing.T) {
+	pool, other := t.TempDir(), t.TempDir()
+	needUnnamed(t, pool)
+	os.Mkdir(filepath.Join(pool, "House"), 0o755)
+	os.Mkdir(filepath.Join(pool, "Other"), 0o755)
+	for _, target := range []string{other, "Other"} {
+		os.RemoveAll(filepath.Join(pool, "House"))
+		os.Mkdir(filepath.Join(pool, "House"), 0o755)
+		r := &atRead{mkTar(t, []entry{{name: "House/a.txt", body: "a", typ: tar.TypeReg}, {name: "House/b.txt", body: "b", typ: tar.TypeReg}}, false), 3 * block, // while b.txt is written
+			func() {
+				os.RemoveAll(filepath.Join(pool, "House"))
+				os.Symlink(target, filepath.Join(pool, "House"))
+			}}
+		sum, err := Extract(r, pool, inPlace(reviewNow))
+		if err != nil || sum.Files != 1 || len(sum.Skipped) != 1 || !strings.HasPrefix(sum.Skipped[0], "House/b.txt: ") {
+			t.Fatalf("%+v %v", sum, err)
+		}
+	}
+	if got := append(listTree(t, other), listTree(t, filepath.Join(pool, "Other"))...); len(got) != 0 {
+		t.Fatalf("written through a link: %v", got)
 	}
 }

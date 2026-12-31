@@ -29,6 +29,8 @@ jobs:
           shellcheck --version
       - run: make lint
       - run: make test
+        env:
+          BLACKUP_TEST_NEED_TMPFILE: "1"
   integration:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

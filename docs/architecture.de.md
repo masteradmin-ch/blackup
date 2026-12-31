@@ -838,9 +838,16 @@ an (Alarm `backup:<pool-id>:status`), die anderen laufen weiter.
   Symlinks, keine Symlinks aus dem Ziel heraus oder nach
   `.stversions`/`.stfolder`, keine Gerätedateien/Hardlinks/Sparse-Einträge,
   ein abgebrochener Strom (ohne tar-Endemarke) ist ein Fehler. An Ort und
-  Stelle wird nie etwas gelöscht: Die neue Datei wird vollständig unter
-  `.syncthing.<name>.<random>.tmp` angelegt, die alte per Hardlink nach
-  `.stversions` gesichert, dann atomar umbenannt.
+  Stelle wird nie etwas gelöscht: Die neue Datei wird vollständig ohne
+  Namen (`O_TMPFILE`) in ihrem Ordner geschrieben und bekommt ihn dann in einem
+  Schritt, der nichts ersetzt. Syncthing löscht aus einem Ordner, der auf einem
+  anderen Gerät gelöscht wurde, alles mit seinen temporären Namen; dort wäre ein
+  solcher Name also nicht sicher. Ein Ordner, der inzwischen verschwindet, wird
+  wieder angelegt. Ist schon eine Datei da, bekommt die neue für einen Moment den
+  Namen `.syncthing.<name>.<random>.tmp`, die alte wird per Hardlink nach
+  `.stversions` gesichert, dann wird die neue atomar darüber umbenannt. Auf einem
+  Dateisystem ohne `O_TMPFILE` wird die neue Datei von Anfang an unter diesem
+  Namen geschrieben.
 - **Ziel ausserhalb aller Pools:** Eine Wiederherstellung ohne `--in-place` oder
   `--beside` verweigert jedes Ziel im Ordner eines Pools, dieses oder eines
   anderen (auch über Symlinks geschrieben, oder wenn der Ordner nicht da ist).

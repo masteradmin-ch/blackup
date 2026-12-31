@@ -105,7 +105,11 @@ On Fedora `WebKitWebDriver` comes from `webkitgtk6.0`; it drives the app's
 
 **Unit tests** need no Syncthing: `pool` depends only on the Syncthing
 interface, so reconciler, join guard and use cases run against a fake;
-`internal/borg` has an in-memory `borgfake` with real prune semantics.
+`internal/borg` has an in-memory `borgfake` with real prune semantics. Tests of the
+restore in place need files without a name (`O_TMPFILE`) and are skipped where
+the temp folder has none, as on the overlay of a container; then set `TMPDIR` to a
+folder on ext4, btrfs or tmpfs. With `BLACKUP_TEST_NEED_TMPFILE=1`, as in CI, they fail
+instead of being skipped.
 
 **Integration tests** (`test/integration/`) start complete nodes, each with its
 own `BLACKUP_HOME` in temp folders. Every connection runs through a

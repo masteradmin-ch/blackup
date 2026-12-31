@@ -107,7 +107,11 @@ Auf Fedora kommt `WebKitWebDriver` aus `webkitgtk6.0`; es steuert die
 **Unit-Tests** brauchen kein Syncthing: `pool` hängt nur vom
 Syncthing-Interface ab, darum laufen Reconciler, Beitrittswächter und
 Anwendungsfälle gegen einen Fake; `internal/borg` hat ein `borgfake` im
-Speicher mit echter Prune-Semantik.
+Speicher mit echter Prune-Semantik. Tests der Wiederherstellung an Ort und Stelle
+brauchen Dateien ohne Namen (`O_TMPFILE`) und werden übersprungen, wo der
+Temp-Ordner keine kann, etwa auf dem Overlay eines Containers; setze `TMPDIR` dann
+auf einen Ordner auf ext4, btrfs oder tmpfs. Mit `BLACKUP_TEST_NEED_TMPFILE=1`,
+wie in der CI, schlagen sie fehl, statt übersprungen zu werden.
 
 **Integrationstests** (`test/integration/`) starten vollständige Knoten, jeden
 mit eigenem `BLACKUP_HOME` in Temp-Ordnern. Jede Verbindung läuft über einen
