@@ -707,8 +707,8 @@ devices.
   same target) is not written again and counted as "already the same". So a
   file that was damaged without a change of size or time is not repaired by
   `--in-place`; restore it with `--to`.
-- New files are first created completely under a temp name and then renamed
-  atomically; the current state never disappears beforehand.
+- New files are first written completely and then get their name in one step; the
+  current state never disappears beforehand.
 - Files that do not exist in the restored state are **not** deleted, also
   newer ones. An existing folder stays; only files in it are replaced. The
   result is therefore not an exact image of that time.

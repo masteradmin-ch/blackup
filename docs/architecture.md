@@ -788,8 +788,14 @@ keep running.
   symlinks, no symlinks out of the target or into `.stversions`/`.stfolder`,
   no device files/hardlinks/sparse entries, an aborted stream (without the
   tar end marker) is an error. In place, nothing is ever deleted: the new
-  file is created completely under `.syncthing.<name>.<random>.tmp`, the old
-  one is saved to `.stversions` by hardlink, then renamed atomically.
+  file is written completely without a name (`O_TMPFILE`) in its folder and then
+  gets it in one step that replaces nothing. Syncthing deletes everything with its
+  temporary names from a folder that was deleted on another device, so such a name
+  would not be safe there; a folder that goes meanwhile is made again. If a file
+  is there, the new one gets the name `.syncthing.<name>.<random>.tmp` for a
+  moment, the old one is saved to `.stversions` by hardlink, then the new one is
+  renamed over it atomically. On a file system without `O_TMPFILE` the new file is
+  written under that name from the start.
 - **Target outside of all pools:** a restore without `--in-place` or `--beside`
   refuses any target inside the folder of a pool, this one or another (also
   written through symlinks, or where the folder is not there).

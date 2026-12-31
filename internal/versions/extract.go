@@ -46,13 +46,15 @@ const (
 )
 
 // Test seams: the atomic no-replace move and the hard link that keep the old
-// version, the rename that puts the new content in place, and the change of a
-// file's time.
+// version, the rename that puts the new content in place, the change of a file's
+// time, and the file that has no name until it is complete.
 var (
 	noReplace  = fsmove.NoReplace
 	hardLink   = (*os.Root).Link
 	renameInto = (*os.Root).Rename
 	chtimes    = (*os.Root).Chtimes
+	unnamed    = fsmove.Unnamed
+	nameFile   = fsmove.Name
 )
 
 // Extract unpacks a tar stream below dest without ever writing outside it
@@ -61,10 +63,10 @@ var (
 // Syncthing's own files (.stversions, .stfolder, .stignore, temp files) are
 // never touched. Only is applied to that real path.
 //
-// In place, the new content is written completely first; then the current
-// file gets a second name in .stversions (Syncthing's version scheme) and the
-// new content is renamed over it, so the pool never lacks the file and
-// nothing is deleted. A file or link that is the same version already (see
+// In place, the new content is written completely first, where it can be to a
+// file without a name (see fresh); then the current file gets a second name in
+// .stversions (Syncthing's version scheme) and the new content is renamed over
+// it, so the pool never lacks the file and nothing is deleted. A file or link that is the same version already (see
 // item.isAt) is not written. Entries that cannot be restored safely are skipped
 // and named in the summary.
 //
@@ -220,6 +222,11 @@ func (x *extractor) entry(tr *tar.Reader, h *tar.Header) error {
 		}
 		return nil
 	}
+	if dir := path.Dir(rel); x.opt.InPlace && x.realDirs[dir] {
+		if _, err := x.root.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			x.forget(dir) // Syncthing has deleted it since
+		}
+	}
 	if why, err := x.parents(path.Dir(rel)); err != nil {
 		return x.failed(h.Name, err)
 	} else if why != fine {
@@ -286,32 +293,61 @@ func (x *extractor) dir(h *tar.Header, rel string) error {
 	return nil
 }
 
-// file writes the entry completely under a temporary name, then installs it.
+// fresh is a file or link that has not got its place yet.
+//
+// In place, it has no name until then. Syncthing may be about to delete the
+// folder, if that was deleted on another device: it then deletes all files with
+// its temporary names, also ours. Only where the file system has no files without
+// a name, and for a copy beside, a file is written under such a name.
+type fresh struct {
+	tmp  string   // the temporary name, if it has one
+	file *os.File // without a name, if tmp is empty
+	link string   // the target of a link that is still to be made, if both are empty
+}
+
+// file writes the entry completely, then installs it.
 func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 	rel := it.path
 	if _, why, err := x.occupied(rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
-	tmp := tmpName(rel)
-	f, err := x.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fs.FileMode(h.Mode&0o777)|0o600)
+	var n fresh
+	mode := fs.FileMode(h.Mode&0o777) | 0o600
+	f, err := (*os.File)(nil), fsmove.ErrNoUnnamed
+	if x.opt.InPlace {
+		f, err = unnamed(x.root, path.Dir(rel), mode)
+	}
+	if err == nil {
+		n.file = f
+	} else {
+		n.tmp = tmpName(rel)
+		if f, err = x.root.OpenFile(n.tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode); err != nil {
+			return x.failed(h.Name, err)
+		}
+	}
+	defer f.Close()
+	written, err := io.Copy(f, tr)
+	if err == nil {
+		err = f.Sync()
+	}
+	if n.file == nil {
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+	}
 	if err != nil {
-		return x.failed(h.Name, err)
-	}
-	written, cerr := io.Copy(f, tr)
-	if cerr == nil {
-		cerr = f.Sync()
-	}
-	if err := f.Close(); cerr == nil {
-		cerr = err
-	}
-	if cerr != nil {
-		_ = x.root.Remove(tmp)
-		return fmt.Errorf("the restore broke off in %s: %w", rel, cerr)
+		x.discard(n)
+		return fmt.Errorf("the restore broke off in %s: %w", rel, err)
 	}
 	// The content is what counts, but in a copy it is said if the time is wrong.
-	terr := chtimes(x.root, tmp, h.ModTime, h.ModTime)
-	if why, err := x.install(tmp, rel); err != nil || why != fine {
+	var terr error
+	if n.file != nil {
+		_ = fsmove.SetTime(n.file, h.ModTime)
+	} else {
+		terr = chtimes(x.root, n.tmp, h.ModTime, h.ModTime)
+	}
+	if why, err := x.install(n, rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
@@ -327,25 +363,96 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 	return nil
 }
 
-// symlink creates the (already checked) link under a temporary name, then
-// installs it.
+// symlink installs the (already checked) link. In place it is made there, else
+// under a temporary name first.
 func (x *extractor) symlink(h *tar.Header, it item) error {
 	rel := it.path
 	if _, why, err := x.occupied(rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
-	tmp := tmpName(rel)
-	if err := x.root.Symlink(h.Linkname, tmp); err != nil {
-		return x.failed(h.Name, err)
+	n := fresh{link: h.Linkname}
+	if !x.opt.InPlace {
+		n.tmp = tmpName(rel)
+		if err := x.root.Symlink(n.link, n.tmp); err != nil {
+			return x.failed(h.Name, err)
+		}
 	}
-	if why, err := x.install(tmp, rel); err != nil || why != fine {
+	if why, err := x.install(n, rel); err != nil || why != fine {
 		x.skipIf(h.Name, why)
 		return err
 	}
 	x.wrote(it)
 	x.sum.Links++
 	return nil
+}
+
+// put gives n the name rel; free is false if something else has it. What has no
+// name yet does not show that the folder is still the one it was: so it is entered
+// once more, through real folders only.
+func (x *extractor) put(n fresh, rel string) (free bool, err error) {
+	if n.tmp != "" {
+		return renameIfFree(x.root, n.tmp, rel)
+	}
+	dir, _, err := realdir.Open(x.root, path.Dir(rel), realdir.Fail, 0)
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	if n.file != nil {
+		err = nameFile(n.file, dir, path.Base(rel))
+	} else {
+		err = dir.Symlink(n.link, path.Base(rel))
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// copyOut writes n.file once more, under a temporary name, for a file system that
+// makes files without a name but gives them none later.
+func (x *extractor) copyOut(n *fresh, rel string) error {
+	fi, err := n.file.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err := n.file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	tmp := tmpName(rel)
+	f, err := x.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, n.file)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = x.root.Remove(tmp)
+		return err
+	}
+	_ = chtimes(x.root, tmp, fi.ModTime(), fi.ModTime())
+	n.tmp = tmp
+	return nil
+}
+
+// discard removes what has a temporary name; the rest goes by itself.
+func (x *extractor) discard(n fresh) {
+	if n.tmp != "" {
+		_ = x.root.Remove(n.tmp)
+	}
+}
+
+// forget makes parents look at dir again, and make it again if it is gone.
+func (x *extractor) forget(dir string) {
+	for ; dir != "."; dir = path.Dir(dir) {
+		delete(x.realDirs, dir)
+	}
 }
 
 func (x *extractor) skipIf(name string, why reason) {
@@ -375,37 +482,57 @@ func (x *extractor) occupied(rel string) (bool, reason, error) {
 	return true, fine, nil
 }
 
-// install puts the complete tmp in place of rel. A current rel is first kept
-// in .stversions, and never replaced unseen; on any failure it stays and tmp
+// install puts the complete n in place of rel. A current rel is first kept
+// in .stversions, and never replaced unseen; on any failure it stays and n
 // is removed.
-func (x *extractor) install(tmp, rel string) (reason, error) {
-	// One more look if something came to be there in between.
+func (x *extractor) install(n fresh, rel string) (reason, error) {
+	// Another look if something came to be there in between, or the folder went.
 	for try := 0; ; try++ {
 		exists, why, err := x.occupied(rel)
 		if err != nil || why != fine {
-			_ = x.root.Remove(tmp)
+			x.discard(n)
 			return why, err
 		}
 		if x.opt.copy != nil && looksKept(rel) {
-			x.late = append(x.late, lateFile{tmp: tmp, rel: rel})
+			x.late = append(x.late, lateFile{tmp: n.tmp, rel: rel})
 			x.seen[rel] = true
 			return fine, nil
 		}
-		if exists {
-			return x.replace(tmp, rel), nil
+		if exists && n.tmp != "" {
+			return x.replace(n.tmp, rel), nil
 		}
-		free, err := renameIfFree(x.root, tmp, rel)
-		if err == nil && free {
+		to := rel
+		if exists { // only what has a name can replace something
+			to = tmpName(rel)
+		}
+		free, err := x.put(n, to)
+		switch {
+		case err == nil && free && exists:
+			return x.replace(to, rel), nil
+		case err == nil && free:
 			x.seen[rel] = true
 			if x.opt.created != nil {
 				x.opt.created(rel, false)
 			}
 			return fine, nil
-		}
-		if err == nil && try < maxInstall {
+		case n.tmp == "" && errors.Is(err, fsmove.ErrNoUnnamed):
+			if err = x.copyOut(&n, rel); err == nil {
+				continue
+			}
+		case n.tmp == "" && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, realdir.ErrNoFolder)) && try < maxInstall:
+			// Syncthing has deleted the folder, which was empty without n. Now there
+			// may be something else.
+			x.forget(path.Dir(rel))
+			if why, err = x.parents(path.Dir(rel)); why != fine {
+				return why, nil
+			}
+			if err == nil || errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+		case err == nil && try < maxInstall:
 			continue
 		}
-		_ = x.root.Remove(tmp)
+		x.discard(n)
 		if err == nil {
 			return reason{text: "something else is made there again and again"}, nil
 		}
@@ -550,9 +677,10 @@ func renameIfFree(root *os.Root, rel, kept string) (bool, error) {
 	return true, root.Rename(rel, kept)
 }
 
-// tmpName is where an entry is written before it is renamed into place. It
-// uses Syncthing's own temp pattern (.syncthing.*.tmp), so during an in-place
-// restore Syncthing never syncs it and borg leaves it out (borg.Excludes).
+// tmpName is where an entry is written before it is renamed into place, unless it
+// has no name until then (see fresh). It uses Syncthing's own temp pattern
+// (.syncthing.*.tmp), so during an in-place restore Syncthing never syncs it and
+// borg leaves it out (borg.Excludes).
 // The base is cut so the name stays below NAME_MAX.
 func tmpName(rel string) string {
 	base := path.Base(rel)
