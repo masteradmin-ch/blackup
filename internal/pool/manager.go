@@ -106,6 +106,11 @@ type Manager struct {
 	syncthingSince time.Time
 	// deviceStats is Syncthing's last answer, shown while paused.
 	deviceStats map[string]syncthing.DeviceStat
+	// clearable: the pools whose way may be cleared after this Tick;
+	// asideIssues: pool ID -> what could not be moved aside (see clearWay).
+	clearable   []store.Pool // nil: not known
+	asideIssues map[string][]string
+	clear       clearing
 }
 
 func NewManager(d Deps) *Manager {
@@ -141,6 +146,8 @@ func NewManager(d Deps) *Manager {
 		lastChange:    map[string]time.Time{},
 		contentWait:   map[string]*contentWait{},
 		started:       d.Now(),
+		asideIssues:   map[string][]string{},
+		clear:         newClearing(d),
 	}
 }
 
@@ -697,6 +704,7 @@ func (m *Manager) summarize(ctx context.Context, p store.Pool, st ledger.PoolSta
 	if issues := m.issues[p.ID]; len(issues) > 0 {
 		s.Error = joinErrors(issues...) // includes the ledger error when that is the cause
 	}
+	s.Error = joinErrors(append([]string{s.Error}, m.asideIssues[p.ID]...)...)
 	for id := range st.Members {
 		if id != m.d.Self && conns[id].Connected {
 			s.Online++

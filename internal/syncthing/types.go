@@ -81,10 +81,18 @@ type FolderStatus struct {
 	// NeedTotalItems also counts needed deletes and directories, which
 	// NeedFiles and NeedBytes miss.
 	NeedTotalItems int `json:"needTotalItems"`
+	// PullErrors counts what FolderErrors lists.
+	PullErrors int `json:"pullErrors"`
 	// What this device has, without what it ignores.
 	LocalFiles       int `json:"localFiles"`
 	LocalDirectories int `json:"localDirectories"`
 	LocalSymlinks    int `json:"localSymlinks"`
+}
+
+// FolderError is what Syncthing could not do with one path of a folder.
+type FolderError struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
 }
 
 // Completion is /rest/db/completion for one folder and device.

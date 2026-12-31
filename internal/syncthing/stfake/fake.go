@@ -24,16 +24,20 @@ type Fake struct {
 	PendingDev  map[string]syncthing.PendingDevice
 	PendingFld  map[string]syncthing.PendingFolder
 	StatusM     map[string]syncthing.FolderStatus
-	CompletionM map[string]syncthing.Completion  // key folder + "/" + device
-	NeedM       map[string]syncthing.NeedPage    // key folder
-	RemoteNeedM map[string][]syncthing.NeedFile  // key folder + "/" + device
-	LocalFileM  map[string]syncthing.FileInfo    // key folder + "/" + file
-	TreeM       map[string][]syncthing.TreeEntry // key folder
+	CompletionM map[string]syncthing.Completion    // key folder + "/" + device
+	NeedM       map[string]syncthing.NeedPage      // key folder
+	RemoteNeedM map[string][]syncthing.NeedFile    // key folder + "/" + device
+	LocalFileM  map[string]syncthing.FileInfo      // key folder + "/" + file
+	TreeM       map[string][]syncthing.TreeEntry   // key folder
+	ErrorsM     map[string][]syncthing.FolderError // key folder
 	Conns       map[string]syncthing.Connection
 	Stats       map[string]syncthing.DeviceStat
 	Options     map[string]any
 	Scans       []string
-	Calls       []string
+	SubScans    []string // folder + "/" + sub
+	// OnScanSub, if set, runs in every ScanSub and may change the maps.
+	OnScanSub func(folder, sub string)
+	Calls     []string
 	// Fail makes the named method (e.g. "PutFolder") return the error once.
 	Fail map[string]error
 }
@@ -54,6 +58,7 @@ func New(myID string) *Fake {
 		RemoteNeedM: map[string][]syncthing.NeedFile{},
 		LocalFileM:  map[string]syncthing.FileInfo{},
 		TreeM:       map[string][]syncthing.TreeEntry{},
+		ErrorsM:     map[string][]syncthing.FolderError{},
 		Conns:       map[string]syncthing.Connection{},
 		Stats:       map[string]syncthing.DeviceStat{},
 		Options:     map[string]any{},
@@ -320,7 +325,23 @@ func (f *Fake) FolderStatus(_ context.Context, folder string) (syncthing.FolderS
 	if _, ok := f.FoldersM[folder]; !ok {
 		return syncthing.FolderStatus{}, noSuchFolder(folder)
 	}
-	return f.StatusM[folder], nil
+	fs := f.StatusM[folder]
+	fs.PullErrors = len(f.ErrorsM[folder])
+	return fs, nil
+}
+
+// FolderErrors returns ErrorsM[folder]. Like real Syncthing, an unknown folder
+// is an error.
+func (f *Fake) FolderErrors(_ context.Context, folder string) ([]syncthing.FolderError, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("FolderErrors"); err != nil {
+		return nil, err
+	}
+	if _, ok := f.FoldersM[folder]; !ok {
+		return nil, noSuchFolder(folder)
+	}
+	return slices.Clone(f.ErrorsM[folder]), nil
 }
 
 func (f *Fake) Completion(_ context.Context, folder, device string) (syncthing.Completion, error) {
@@ -432,5 +453,18 @@ func (f *Fake) Scan(_ context.Context, folder string) error {
 		return err
 	}
 	f.Scans = append(f.Scans, folder)
+	return nil
+}
+
+func (f *Fake) ScanSub(_ context.Context, folder, sub string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("ScanSub"); err != nil {
+		return err
+	}
+	f.SubScans = append(f.SubScans, folder+"/"+sub)
+	if f.OnScanSub != nil {
+		f.OnScanSub(folder, sub)
+	}
 	return nil
 }

@@ -35,15 +35,25 @@ const leaveSettle = 5 * time.Second
 // Syncthing may also be stopped in the middle of a cycle; that is no failure,
 // the first one after the pause does the rest.
 func (m *Manager) Tick(ctx context.Context) error {
+	pools, err := m.tickLocked(ctx)
+	m.clearWay(ctx, pools) // takes a while, others need m.mu meanwhile
+	return err
+}
+
+// tickLocked is the part of Tick that holds m.mu. It returns the pools for
+// clearWay.
+func (m *Manager) tickLocked(ctx context.Context) ([]store.Pool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.clearable = nil
 	if m.ready() != nil {
-		return nil
+		return nil, nil
 	}
-	if err := m.tick(ctx); !syncthing.IsNotReady(err) {
-		return err
+	err := m.tick(ctx)
+	if syncthing.IsNotReady(err) {
+		return nil, nil
 	}
-	return nil
+	return m.clearable, err
 }
 
 func (m *Manager) tick(ctx context.Context) error {
@@ -62,6 +72,12 @@ func (m *Manager) tick(ctx context.Context) error {
 	if m.guardStep(ctx, views, pendingDev, pendingFld) {
 		if views, hold, err = m.views(ctx, pendingFld); err != nil {
 			return err
+		}
+	}
+	m.clearable = []store.Pool{}
+	for _, v := range views {
+		if v.Local.Status == store.StatusMember && !v.Paused {
+			m.clearable = append(m.clearable, v.Local)
 		}
 	}
 	m.announceAddresses(ctx, views)
