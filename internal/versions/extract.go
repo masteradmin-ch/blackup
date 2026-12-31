@@ -47,14 +47,17 @@ const (
 
 // Test seams: the atomic no-replace move and the hard link that keep the old
 // version, the rename that puts the new content in place, the change of a file's
-// time, and the file that has no name until it is complete.
+// time, the file that has no name until it is complete, the writing of all to the
+// disk after such files, and the writing of content.
 var (
-	noReplace  = fsmove.NoReplace
-	hardLink   = (*os.Root).Link
-	renameInto = (*os.Root).Rename
-	chtimes    = (*os.Root).Chtimes
-	unnamed    = fsmove.Unnamed
-	nameFile   = fsmove.Name
+	noReplace   = fsmove.NoReplace
+	hardLink    = (*os.Root).Link
+	renameInto  = (*os.Root).Rename
+	chtimes     = (*os.Root).Chtimes
+	unnamed     = fsmove.Unnamed
+	nameFile    = fsmove.Name
+	syncAll     = fsmove.SyncAll
+	copyContent = io.Copy
 )
 
 // Extract unpacks a tar stream below dest without ever writing outside it
@@ -66,9 +69,9 @@ var (
 // In place, the new content is written completely first, where it can be to a
 // file without a name (see fresh); then the current file gets a second name in
 // .stversions (Syncthing's version scheme) and the new content is renamed over
-// it, so the pool never lacks the file and nothing is deleted. A file or link that is the same version already (see
-// item.isAt) is not written. Entries that cannot be restored safely are skipped
-// and named in the summary.
+// it, so the pool never lacks the file and nothing is deleted. A file or link that
+// is the same version already (see item.isAt) is not written. Entries that cannot
+// be restored safely are skipped and named in the summary.
 //
 // A broken stream is an error, and so is a stream without tar's
 // end-of-archive marker or with a sparse entry (blackup never writes one). A producer that fails after a complete archive
@@ -82,6 +85,11 @@ func Extract(r io.Reader, dest string, opt ExtractOptions) (model.RestoreSummary
 	defer root.Close()
 	x := newExtractor(root, dest, opt)
 	err = x.run(r)
+	if x.named { // also what was restored before an error is to last
+		if serr := syncAll(root); err == nil && serr != nil {
+			err = fmt.Errorf("the restore broke off in %s: %w", dest, serr)
+		}
+	}
 	return *x.sum, err
 }
 
@@ -171,6 +179,8 @@ type extractor struct {
 	sum  *model.RestoreSummary
 	// seen are the entries restored so far (to name duplicates).
 	seen map[string]bool
+	// named is set once a file without a name got one (see fsmove.SyncAll).
+	named bool
 
 	// Only for a copy beside (opt.copy): made are the folders created, dirs
 	// those counted in the summary, late the files that get their name at the
@@ -312,22 +322,24 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 		x.skipIf(h.Name, why)
 		return err
 	}
-	var n fresh
 	mode := fs.FileMode(h.Mode&0o777) | 0o600
-	f, err := (*os.File)(nil), fsmove.ErrNoUnnamed
-	if x.opt.InPlace {
-		f, err = unnamed(x.root, path.Dir(rel), mode)
-	}
-	if err == nil {
-		n.file = f
-	} else {
-		n.tmp = tmpName(rel)
-		if f, err = x.root.OpenFile(n.tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode); err != nil {
-			return x.failed(h.Name, err)
+	f, n, err := x.create(rel, mode)
+	if x.opt.InPlace && errors.Is(err, fs.ErrNotExist) { // the folder has just gone
+		x.forget(path.Dir(rel))
+		why, perr := x.parents(path.Dir(rel))
+		if why != fine {
+			x.skip(h.Name, why)
+			return nil
+		}
+		if err = perr; err == nil {
+			f, n, err = x.create(rel, mode)
 		}
 	}
+	if err != nil {
+		return x.failed(h.Name, err)
+	}
 	defer f.Close()
-	written, err := io.Copy(f, tr)
+	written, err := copyContent(f, tr)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -361,6 +373,18 @@ func (x *extractor) file(tr *tar.Reader, h *tar.Header, it item) error {
 	}
 	x.sum.Bytes += written
 	return nil
+}
+
+// create makes the file that the content of rel is written to.
+func (x *extractor) create(rel string, mode fs.FileMode) (*os.File, fresh, error) {
+	if x.opt.InPlace {
+		if f, err := unnamed(x.root, path.Dir(rel), mode); err == nil {
+			return f, fresh{file: f}, nil
+		}
+	}
+	tmp := tmpName(rel)
+	f, err := x.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	return f, fresh{tmp: tmp}, err
 }
 
 // symlink installs the (already checked) link. In place it is made there, else
@@ -401,6 +425,7 @@ func (x *extractor) put(n fresh, rel string) (free bool, err error) {
 	defer dir.Close()
 	if n.file != nil {
 		err = nameFile(n.file, dir, path.Base(rel))
+		x.named = x.named || err == nil
 	} else {
 		err = dir.Symlink(n.link, path.Base(rel))
 	}
@@ -410,8 +435,8 @@ func (x *extractor) put(n fresh, rel string) (free bool, err error) {
 	return err == nil, err
 }
 
-// copyOut writes n.file once more, under a temporary name, for a file system that
-// makes files without a name but gives them none later.
+// copyOut writes n.file once more, under a temporary name, where a file without a
+// name can be made but gets none later, for whatever reason.
 func (x *extractor) copyOut(n *fresh, rel string) error {
 	fi, err := n.file.Stat()
 	if err != nil {
@@ -425,7 +450,7 @@ func (x *extractor) copyOut(n *fresh, rel string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, n.file)
+	_, err = copyContent(f, n.file)
 	if err == nil {
 		err = f.Sync()
 	}
@@ -515,10 +540,6 @@ func (x *extractor) install(n fresh, rel string) (reason, error) {
 				x.opt.created(rel, false)
 			}
 			return fine, nil
-		case n.tmp == "" && errors.Is(err, fsmove.ErrNoUnnamed):
-			if err = x.copyOut(&n, rel); err == nil {
-				continue
-			}
 		case n.tmp == "" && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, realdir.ErrNoFolder)) && try < maxInstall:
 			// Syncthing has deleted the folder, which was empty without n. Now there
 			// may be something else.
@@ -531,6 +552,15 @@ func (x *extractor) install(n fresh, rel string) (reason, error) {
 			}
 		case err == nil && try < maxInstall:
 			continue
+		}
+		// Never where a link may be in the way.
+		if err != nil && n.file != nil && n.tmp == "" && !isFull(err) && !errors.Is(err, realdir.ErrNoFolder) {
+			if err = x.copyOut(&n, rel); err == nil {
+				continue
+			}
+			if isFull(err) {
+				return fine, fmt.Errorf("the restore broke off in %s: %w", rel, err)
+			}
 		}
 		x.discard(n)
 		if err == nil {

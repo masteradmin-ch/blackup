@@ -11,8 +11,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// linkat is a test seam.
-var linkat = unix.Linkat
+// syncfs is a test seam.
+var syncfs = unix.Syncfs
 
 // procPath leads to the open file itself, whatever its name is.
 func procPath(f *os.File) string { return "/proc/self/fd/" + strconv.Itoa(int(f.Fd())) }
@@ -43,12 +43,22 @@ func name(f *os.File, root *os.Root, dst string) error {
 		return err
 	}
 	defer d.Close()
-	err = linkat(unix.AT_FDCWD, procPath(f), int(d.Fd()), path.Base(dst), unix.AT_SYMLINK_FOLLOW)
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, unix.EPERM) || errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOSYS):
-		return fmt.Errorf("name %s: %w (%w)", dst, ErrNoUnnamed, err)
+	err = unix.Linkat(unix.AT_FDCWD, procPath(f), int(d.Fd()), path.Base(dst), unix.AT_SYMLINK_FOLLOW)
+	if err != nil {
+		return &fs.PathError{Op: "name", Path: dst, Err: err}
 	}
-	return &fs.PathError{Op: "name", Path: dst, Err: err}
+	return nil
+}
+
+func syncAll(root *os.Root) error {
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	err = syncfs(int(d.Fd()))
+	if err == nil || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
+		return nil
+	}
+	return &fs.PathError{Op: "syncfs", Path: root.Name(), Err: err}
 }

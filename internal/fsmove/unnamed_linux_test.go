@@ -14,7 +14,7 @@ import (
 func newUnnamed(t *testing.T, root *os.Root, dir, content string) *os.File {
 	t.Helper()
 	f, err := Unnamed(root, dir, 0o640)
-	if errors.Is(err, unix.EOPNOTSUPP) {
+	if errors.Is(err, unix.EOPNOTSUPP) && os.Getenv("BLACKUP_TEST_NEED_TMPFILE") == "" {
 		t.Skip(err)
 	}
 	if err != nil {
@@ -82,14 +82,16 @@ func TestUnnamedStaysInside(t *testing.T) {
 	}
 }
 
-// What the caller can write in another way after.
-func TestNameNotSupported(t *testing.T) {
-	t.Cleanup(func() { linkat = unix.Linkat })
+// Where the kernel cannot do it, that is no error.
+func TestSyncAll(t *testing.T) {
+	t.Cleanup(func() { syncfs = unix.Syncfs })
 	root, _ := newRoot(t)
-	f := newUnnamed(t, root, ".", "x")
-	for errno, unsupported := range map[unix.Errno]bool{unix.EPERM: true, unix.EXDEV: true, unix.EOPNOTSUPP: true, unix.ENOSYS: true, unix.ENOSPC: false, unix.ENOENT: false} {
-		linkat = func(int, string, int, string, int) error { return errno }
-		if err := Name(f, root, "x"); !errors.Is(err, errno) || errors.Is(err, ErrNoUnnamed) != unsupported {
+	if err := SyncAll(root); err != nil {
+		t.Fatal(err)
+	}
+	for errno, isError := range map[unix.Errno]bool{unix.EIO: true, unix.ENOSPC: true, unix.ENOSYS: false, unix.EINVAL: false} {
+		syncfs = func(int) error { return errno }
+		if err := SyncAll(root); errors.Is(err, errno) != isError || (err != nil) != isError {
 			t.Errorf("%v: %v", errno, err)
 		}
 	}

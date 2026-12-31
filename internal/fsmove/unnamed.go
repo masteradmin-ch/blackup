@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// ErrNoUnnamed means that a file without a name cannot be made or cannot get one
-// here; the caller falls back to a file with a temporary name.
+// ErrNoUnnamed means that a file without a name cannot be made here; the caller
+// falls back to a file with a temporary name. Name can fail for other reasons.
 var ErrNoUnnamed = errors.New("files without a name are not supported here")
 
 // Unnamed makes a file in the folder dir below root that has no name yet, so that
@@ -29,3 +29,8 @@ func Name(f *os.File, root *os.Root, dst string) error {
 
 // SetTime sets the changed time of a file from Unnamed.
 func SetTime(f *os.File, t time.Time) error { return os.Chtimes(procPath(f), t, t) }
+
+// SyncAll writes everything on the file system of root to the disk, where the
+// kernel can. Some file systems (older btrfs) do not keep a file
+// from Unnamed through a crash that was synced only before it got its name.
+func SyncAll(root *os.Root) error { return syncAll(root) }

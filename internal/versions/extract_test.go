@@ -3,6 +3,7 @@ package versions
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -1008,6 +1009,9 @@ func needUnnamed(t *testing.T, dir string) {
 	defer root.Close()
 	f, err := fsmove.Unnamed(root, ".", 0o600)
 	if err != nil {
+		if os.Getenv("BLACKUP_TEST_NEED_TMPFILE") != "" {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	f.Close()
@@ -1124,29 +1128,120 @@ func TestExtractWhileSyncthingDeletesTheFolderWithoutUnnamed(t *testing.T) {
 	}
 }
 
-// A file system that makes files without a name, but gives them none.
+// A file system that makes files without a name, but gives them none: a server in
+// between or a security module can give any reason.
 func TestExtractInPlaceCannotName(t *testing.T) {
 	orig := nameFile
 	t.Cleanup(func() { nameFile = orig })
-	nameFile = func(*os.File, *os.Root, string) error { return fsmove.ErrNoUnnamed }
-	pool := t.TempDir()
-	needUnnamed(t, pool)
-	os.WriteFile(filepath.Join(pool, "a.txt"), []byte("current"), 0o644)
-	sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}, {name: "b.txt", body: "b", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
-	if err != nil || sum.Files != 2 || sum.Replaced != 1 || len(sum.Skipped) != 0 {
-		t.Fatalf("%+v %v", sum, err)
+	for _, errno := range []syscall.Errno{syscall.EINVAL, syscall.ENOENT, syscall.EIO, syscall.EACCES, syscall.EPERM} {
+		t.Run(errno.Error(), func(t *testing.T) {
+			nameFile = func(*os.File, *os.Root, string) error { return &fs.PathError{Op: "name", Path: "x", Err: errno} }
+			pool := t.TempDir()
+			needUnnamed(t, pool)
+			os.WriteFile(filepath.Join(pool, "a.txt"), []byte("current"), 0o644)
+			sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}, {name: "sub/b.txt", body: "b", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+			if err != nil || sum.Files != 2 || sum.Replaced != 1 || len(sum.Skipped) != 0 {
+				t.Fatalf("%+v %v", sum, err)
+			}
+			for rel, want := range map[string]string{"a.txt": "new", "sub/b.txt": "b", ".stversions/a~20261009-140000.txt": "current"} {
+				if got := readFile(t, filepath.Join(pool, rel)); got != want {
+					t.Errorf("%s: %q", rel, got)
+				}
+			}
+			fi, err := os.Stat(filepath.Join(pool, "sub/b.txt"))
+			if err != nil || fi.Mode().Perm() != 0o644 || !fi.ModTime().Equal(time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)) {
+				t.Errorf("%v %v", fi, err)
+			}
+			if left := tmpNames(t, pool); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
 	}
-	for rel, want := range map[string]string{"a.txt": "new", "b.txt": "b", ".stversions/a~20261009-140000.txt": "current"} {
-		if got := readFile(t, filepath.Join(pool, rel)); got != want {
-			t.Errorf("%s: %q", rel, got)
+}
+
+// A full disk: the name alone is no reason to write the file once more, and
+// writing it once more ends the restore like writing any other file.
+func TestExtractInPlaceCannotNameFull(t *testing.T) {
+	origName, origCopy := nameFile, copyContent
+	t.Cleanup(func() { nameFile, copyContent = origName, origCopy })
+	for _, errno := range []syscall.Errno{syscall.ENOSPC, syscall.EDQUOT} {
+		for _, inCopy := range []bool{false, true} {
+			copies := 0
+			nameFile = func(*os.File, *os.Root, string) error {
+				if inCopy {
+					return syscall.EINVAL
+				}
+				return errno
+			}
+			copyContent = func(w io.Writer, r io.Reader) (int64, error) {
+				if _, again := r.(*os.File); again {
+					copies++
+					return 0, errno
+				}
+				return origCopy(w, r)
+			}
+			pool := t.TempDir()
+			needUnnamed(t, pool)
+			sum, err := Extract(mkTar(t, []entry{{name: "a.txt", body: "new", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+			if inCopy && (copies != 1 || !errors.Is(err, errno) || !strings.Contains(err.Error(), "the restore broke off in a.txt")) {
+				t.Errorf("%v in the copy: %d copies, %v", errno, copies, err)
+			}
+			if !inCopy && (copies != 0 || err != nil || len(sum.SkippedEntries) != 1 || sum.SkippedEntries[0].Code != model.CodeDiskFull) {
+				t.Errorf("%v at the name: %d copies, %+v %v", errno, copies, sum, err)
+			}
+			if got := listTree(t, pool); sum.Files != 0 || len(got) != 0 {
+				t.Errorf("%v: %+v, left behind: %v", errno, sum, got)
+			}
 		}
 	}
-	fi, err := os.Stat(filepath.Join(pool, "b.txt"))
-	if err != nil || fi.Mode().Perm() != 0o644 || !fi.ModTime().Equal(time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)) {
-		t.Errorf("%v %v", fi, err)
+}
+
+// The folder goes right before the file is made in it.
+func TestExtractFolderGoesBeforeTheFile(t *testing.T) {
+	pool := t.TempDir()
+	needUnnamed(t, pool)
+	orig := unnamed
+	t.Cleanup(func() { unnamed = orig })
+	calls := 0
+	unnamed = func(r *os.Root, dir string, mode os.FileMode) (*os.File, error) {
+		if calls++; calls == 1 {
+			os.RemoveAll(filepath.Join(pool, "House"))
+		}
+		return orig(r, dir, mode)
 	}
-	if left := tmpNames(t, pool); len(left) != 0 {
-		t.Errorf("left behind: %v", left)
+	sum, err := Extract(mkTar(t, []entry{{name: "House/sub/a.txt", body: "a", typ: tar.TypeReg}}, false), pool, inPlace(reviewNow))
+	if err != nil || sum.Files != 1 || len(sum.Skipped) != 0 || calls != 2 || readFile(t, filepath.Join(pool, "House/sub/a.txt")) != "a" {
+		t.Fatalf("%+v %v, %d calls", sum, err, calls)
+	}
+}
+
+// Some file systems do not keep a file through a crash that was synced before it
+// had a name, so all is synced once at the end.
+func TestExtractInPlaceSyncsAtTheEnd(t *testing.T) {
+	orig := syncAll
+	t.Cleanup(func() { syncAll = orig })
+	calls, answer := 0, error(nil)
+	syncAll = func(*os.Root) error { calls++; return answer }
+	es := []entry{{name: "a", body: "1", typ: tar.TypeReg}, {name: ".stfolder/x", body: "2", typ: tar.TypeReg}, {name: "b", body: "3", typ: tar.TypeReg}}
+	run := func(opt ExtractOptions, truncate bool) (model.RestoreSummary, error) {
+		t.Helper()
+		calls = 0
+		dir := t.TempDir()
+		needUnnamed(t, dir)
+		return Extract(mkTar(t, es, truncate), dir, opt)
+	}
+	if sum, err := run(inPlace(reviewNow), false); err != nil || sum.Files != 2 || len(sum.Skipped) != 1 || calls != 1 {
+		t.Errorf("%+v %v, %d calls", sum, err, calls)
+	}
+	if _, err := run(inPlace(reviewNow), true); err == nil || calls != 1 {
+		t.Errorf("broken off: %v, %d calls", err, calls)
+	}
+	if _, err := run(ExtractOptions{Now: reviewNow}, false); err != nil || calls != 0 {
+		t.Errorf("to a new folder: %v, %d calls", err, calls)
+	}
+	answer = syscall.EIO
+	if sum, err := run(inPlace(reviewNow), false); !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "the restore broke off") || sum.Files != 2 {
+		t.Errorf("%+v %v", sum, err)
 	}
 }
 
