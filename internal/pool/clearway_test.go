@@ -380,7 +380,45 @@ func TestClearWayScanNotComplete(t *testing.T) {
 				t.Errorf("issue = %q", got)
 			}
 		})
+		// What Syncthing could not sync there does not concern the scan.
+		t.Run("not synced: "+at, func(t *testing.T) {
+			c := newClearEnv(t, "build")
+			c.write(t, "Work/House/build/x")
+			c.report("Work/House")
+			c.fake.ErrorsM[c.folder()] = append(c.fake.ErrorsM[c.folder()],
+				syncthing.FolderError{Path: at, Error: "syncing: delete dir: directory has been deleted on a remote device but contains changed files, scheduling scan"})
+			tick(t, c.env)
+			c.pass(t)
+			c.want(t, inSet(c.clock.Now(), "Work/House/build/x"))
+			if got := c.error(t); got != "" {
+				t.Errorf("issue = %q", got)
+			}
+		})
 	}
+}
+
+// An exception that comes during the scan counts: nothing is moved whole by the old
+// list, and the next tick goes by the new one.
+func TestClearWayListChangesDuringTheScan(t *testing.T) {
+	c := newClearEnv(t, "build")
+	c.write(t, "House/build/own.txt", "House/build/keep.txt")
+	c.report("House")
+	tick(t, c.env)
+	c.fake.OnScanSub = func(_, sub string) {
+		if sub == "House" {
+			c.fake.IgnoresM[c.folder()] = []string{"!/House/build/keep.txt", "build"}
+		}
+	}
+	kicks := c.kicks.Load()
+	c.clock.Advance(time.Minute)
+	c.m.clearWay(context.Background(), c.store.Pools())
+	c.want(t, "House/build/own.txt", "House/build/keep.txt")
+	if c.kicks.Load() == kicks {
+		t.Error("no next tick asked for")
+	}
+	c.know("House/build/keep.txt")
+	c.m.clearWay(context.Background(), c.store.Pools())
+	c.want(t, "House/build/keep.txt", inSet(c.clock.Now(), "House/build/own.txt"))
 }
 
 func TestClearWaySets(t *testing.T) {

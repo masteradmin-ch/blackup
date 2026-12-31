@@ -148,7 +148,8 @@ func TestOldClientNewHub(t *testing.T) {
 }
 
 // v0.8.0 runs for a while on the data of this version, on the hub and on the
-// client. Afterwards the catalogue catches up with what it did.
+// client. It knows the catalogue and goes on with it, so nothing is left to catch
+// up with afterwards; for that see TestGetCatchesUp in internal/backup.
 func TestDowngradeAndReturn(t *testing.T) {
 	needBorg(t)
 	prev := prevProgram(t)

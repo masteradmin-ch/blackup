@@ -250,48 +250,79 @@ func TestIgnoredNextToThrowaway(t *testing.T) {
 	assertKept(t, dirA, dirB, kept, "other.txt")
 }
 
-// While B is paused nothing happens there. After that it catches up.
+// waitReport waits until Syncthing on n reports the folder House. The daemon moves
+// files at least 5 s after it has seen that.
+func waitReport(t *testing.T, n *Node) {
+	t.Helper()
+	problems := folderProblems(t, n)
+	Eventually(t, time.Minute, "the report on "+n.Name, func() (bool, string) {
+		p := problems()
+		return len(p) == 1 && strings.HasPrefix(p[0], "House: ") && strings.Contains(p[0], "contains ignored files"), fmt.Sprint(p)
+	})
+}
+
+// B is paused before it learns of the deletion.
 func TestIgnoredWhilePaused(t *testing.T) {
 	c, dirA, dirB := ownFilesPool(t, "build")
-	A, B := c.Node(0), c.Node(1)
 	shareFiles(t, dirA, dirB, "House/plan.txt", "other.txt")
 	kept := ownFiles(t, dirB, "House/build/photo.jpg")
-	before := Tree(t, dirB)
-	pauseNode(t, B)
+	pauseNode(t, c.Node(1))
 	remove(t, filepath.Join(dirA, "House"))
-	scanNow(t, A, "proj")
+	scanNow(t, c.Node(0), "proj")
+	quietThenCleared(t, c, dirA, dirB, kept)
+}
+
+// B is paused when Syncthing has reported the folder and nothing was moved yet.
+func TestIgnoredPausedAfterReport(t *testing.T) {
+	c, dirA, dirB := ownFilesPool(t, "build")
+	shareFiles(t, dirA, dirB, "House/plan.txt", "other.txt")
+	kept := ownFiles(t, dirB, "House/build/photo.jpg")
+	remove(t, filepath.Join(dirA, "House"))
+	waitReport(t, c.Node(1))
+	pauseNode(t, c.Node(1))
+	assertAbsent(t, dirB, "House/plan.txt")
+	quietThenCleared(t, c, dirA, dirB, kept)
+}
+
+// quietThenCleared checks that nothing happens on B while it is paused, and that it
+// catches up after that.
+func quietThenCleared(t *testing.T, c *Cluster, dirA, dirB string, kept map[string]string) {
+	t.Helper()
+	before := Tree(t, dirB)
 	holdsFor(t, 20*time.Second, "the pause", func() (bool, string) {
 		if s := setsIn(t, dirB); len(s) != 0 {
 			return false, fmt.Sprintf("sets %q", s)
 		}
 		return equalTrees(before, Tree(t, dirB))
 	})
-	resumeNode(t, B)
+	resumeNode(t, c.Node(1))
 	waitCleared(t, c, noFolder(dirB, "House"))
 	assertKept(t, dirA, dirB, kept, "other.txt")
 }
 
-// writeOften writes a new file every 50 ms, each to the next of the folders in
-// dir, which it makes again if they are gone. stop returns the hashes of those
-// that were completely written.
+// writeOften writes a new file now and every 50 ms, each to the next of the folders
+// in dir, which it makes again if they are gone. It returns when the first one is
+// written. stop returns the hashes of those that were completely written.
 func writeOften(t *testing.T, dir string, folders ...string) (stop func() map[string]string) {
 	t.Helper()
-	end, done, written := make(chan struct{}), make(chan struct{}), map[string]string{}
+	first, end, done, written := make(chan struct{}), make(chan struct{}), make(chan struct{}), map[string]string{}
 	go func() {
 		defer close(done)
 		tick := time.NewTicker(50 * time.Millisecond)
 		defer tick.Stop()
 		for i := 0; ; i++ {
-			select {
-			case <-end:
-				return
-			case <-tick.C:
-			}
 			rel := filepath.Join(folders[i%len(folders)], fmt.Sprintf("n%05d.dat", i))
 			p, content := filepath.Join(dir, rel), strings.Repeat(rel+"\n", 50)
 			// It fails if the folder goes in between. Then there is no such file.
 			if os.MkdirAll(filepath.Dir(p), 0o755) == nil && os.WriteFile(p, []byte(content), 0o644) == nil {
-				written[rel] = sha256Hex(content)
+				if written[rel] = sha256Hex(content); len(written) == 1 {
+					close(first)
+				}
+			}
+			select {
+			case <-end:
+				return
+			case <-tick.C:
 			}
 		}
 	}()
@@ -305,6 +336,11 @@ func writeOften(t *testing.T, dir string, folders ...string) (stop func() map[st
 		return written
 	}
 	t.Cleanup(func() { stop() })
+	select {
+	case <-first:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("cannot write into %q in %s", folders, dir)
+	}
 	return stop
 }
 
@@ -351,9 +387,10 @@ func TestIgnoredWrittenMeanwhile(t *testing.T) {
 	maps.Copy(files, stop())
 	waitCleared(t, c, func() (bool, string) { return equalTrees(Tree(t, dirA), Tree(t, dirB, "House/build")) })
 	inPool, inSets := assertNothingLost(t, dirB, files)
-	t.Logf("%d files in the pool, %d in %d sets", inPool, inSets, len(setsIn(t, dirB)))
-	if len(files) < 100 || inSets == 0 {
-		t.Errorf("%d files, %d of them in sets: this shows nothing", len(files), inSets)
+	sets := len(setsIn(t, dirB))
+	t.Logf("%d files in the pool, %d in %d sets", inPool, inSets, sets)
+	if len(files) < 100 || sets < 2 { // the second one is for what came after the first move
+		t.Errorf("%d files, %d sets: this shows nothing", len(files), sets)
 	}
 }
 
@@ -371,10 +408,9 @@ func TestIgnoredSharedWrittenMeanwhile(t *testing.T) {
 	remove(t, filepath.Join(dirA, "House"))
 	waitSet(t, dirB)
 	stop := writeOften(t, dirB, "House", "House/build", "House/new")
-	time.Sleep(200 * time.Millisecond)
 	left, _ := filepath.Glob(filepath.Join(dirB, "House", "*.own"))
 	time.Sleep(5 * time.Second)
-	maps.Copy(files, stop())
+	written := stop()
 	if len(left) == 0 {
 		t.Error("the folder was cleared before the program wrote a file, so this shows nothing")
 	}
@@ -383,8 +419,26 @@ func TestIgnoredSharedWrittenMeanwhile(t *testing.T) {
 		maps.DeleteFunc(shared, func(rel, _ string) bool { return strings.HasSuffix(rel, ".own") })
 		return equalTrees(Tree(t, dirA), shared)
 	})
+	there, sets := []map[string]string{Tree(t, dirA), Tree(t, dirB)}, setsIn(t, dirB)
+	shared := 0
+	for rel, sum := range written {
+		if filepath.Dir(rel) == "House/build" {
+			continue
+		}
+		shared++
+		if there[0][rel] != sum || there[1][rel] != sum {
+			t.Errorf("%s is not on both devices as it was written", rel)
+		}
+		for _, s := range sets {
+			assertAbsent(t, s, rel)
+		}
+	}
+	if shared < 50 {
+		t.Errorf("only %d shared files: this shows nothing", shared)
+	}
+	maps.Copy(files, written)
 	inPool, inSets := assertNothingLost(t, dirB, files)
-	t.Logf("%d files were left when it began; now %d files in the pool, %d in %d sets", len(left), inPool, inSets, len(setsIn(t, dirB)))
+	t.Logf("%d files were left when it began; now %d files in the pool, %d in %d sets", len(left), inPool, inSets, len(sets))
 }
 
 // watchKept looks all the time whether rel is in the pool folder dir or, after
@@ -431,8 +485,43 @@ func TestIgnoredWithException(t *testing.T) {
 	}
 }
 
-// The same, but B changes the shared file after A deleted the folder, while the
-// two are not connected. The later one of the two wins, so the file comes back.
+// A file that the exception covers is new in the ignored folder that is in the way.
+// A is away, so that Syncthing goes on reporting the folder. As this file is shared,
+// the folder does not go: what is in it stays, too. A gets it back later.
+func TestIgnoredNewFileOfException(t *testing.T) {
+	const file, content = "House/build/sub/important", "new on B"
+	c, dirA, dirB := ownFilesPool(t, "!important", "build")
+	B := c.Node(1)
+	shareFiles(t, dirA, dirB, "House/plan.txt", "other.txt")
+	ownFiles(t, dirB, "House/build/photo.jpg", "House/build/sub/b.jpg")
+	remove(t, filepath.Join(dirA, "House"))
+	waitReport(t, B)
+	c.Link(0, 1).Cut()
+	WriteFile(t, filepath.Join(dirB, file), content)
+	before := Tree(t, dirB)
+	stays := func() (bool, string) {
+		if s := setsIn(t, dirB); len(s) > 0 {
+			return false, fmt.Sprintf("files were moved aside: %q", s)
+		}
+		return equalTrees(before, Tree(t, dirB))
+	}
+	holdsFor(t, 45*time.Second, "the folder with the shared file", stays) // the first two looks of the daemon
+	waitReport(t, B)
+
+	c.Link(0, 1).Restore()
+	waitCleared(t, c, func() (bool, string) {
+		if ok, why := stays(); !ok {
+			t.Fatal(why)
+		}
+		got := readStr(filepath.Join(dirA, file))
+		return got == content, "A: " + got
+	})
+	assertConflicts(t, c.Nodes, "proj", 0)
+}
+
+// The list has the exception, and B changes the shared file after A deleted the
+// folder, while the two are not connected. The later one of the two wins, so the
+// file comes back.
 func TestIgnoredWithChangedException(t *testing.T) {
 	const file, changed = "House/build/important", "changed by B"
 	c, dirA, dirB := ownFilesPool(t, "!important", "build")
@@ -452,12 +541,9 @@ func TestIgnoredWithChangedException(t *testing.T) {
 		a, b := readStr(filepath.Join(dirA, file)), readStr(filepath.Join(dirB, file))
 		return a == changed && b == changed, a + ", " + b
 	})
-	inPool, inSets := assertNothingLost(t, dirB, own)
-	t.Logf("%d of B's files in the pool, %d in sets", inPool, inSets)
-	for _, s := range setsIn(t, dirB) {
-		if _, shared := Tree(t, s)[file]; shared {
-			t.Errorf("the shared file is in %s", s)
-		}
+	assertNothingLost(t, dirB, own)
+	if s := setsIn(t, dirB); len(s) != 0 {
+		t.Errorf("files were moved aside though the folder is back: %q", s)
 	}
 	assertConflicts(t, c.Nodes, "proj", 0)
 }
@@ -483,6 +569,60 @@ func TestIgnoredConflictCopyOfException(t *testing.T) {
 		t.Errorf("copies of the change in sets: %q", copies)
 	}
 	assertNothingLost(t, dirB, own)
+}
+
+// B gets the folder back from earlier versions at about the time when the ignored
+// files in it are moved aside, 5 to 8 s after the report. What was restored is
+// shared again, and none of it goes into a set.
+func TestIgnoredRestoreWhileCleared(t *testing.T) {
+	for _, delay := range []time.Duration{4, 5, 6, 7} {
+		delay *= time.Second
+		t.Run(delay.String(), func(t *testing.T) { restoreWhileCleared(t, delay) })
+	}
+}
+
+func restoreWhileCleared(t *testing.T, delay time.Duration) {
+	c, dirA, dirB := ownFilesPool(t, "build")
+	var rels []string
+	for i := range 150 {
+		rel := fmt.Sprintf("House/f%03d.dat", i)
+		randomFile(t, filepath.Join(dirA, rel), 2<<20)
+		rels = append(rels, rel)
+	}
+	WriteFile(t, filepath.Join(dirA, "other.txt"), "other")
+	want := Tree(t, dirA)
+	WaitConverged(t, 2*time.Minute, nil, dirA, dirB)
+	own := ownFiles(t, dirB, "House/build/photo.jpg", "House/build/sub/b.jpg")
+
+	remove(t, filepath.Join(dirA, "House"))
+	waitReport(t, c.Node(1))
+	time.Sleep(delay)
+	now, began := time.Now(), len(setsIn(t, dirB))
+	sum := runJob(t, c.Node(1), model.RestoreRequest{Pool: "proj", Paths: rels, At: &now, InPlace: true})
+	t.Logf("restored in %v; sets before %d, after %d", time.Since(now).Round(time.Millisecond), began, len(setsIn(t, dirB)))
+	if sum.Files != len(rels) || len(sum.Skipped) != 0 {
+		t.Fatalf("restored %d files, skipped %q", sum.Files, sum.Skipped)
+	}
+
+	inSets := func() (out []string) {
+		for _, s := range setsIn(t, dirB) {
+			m, _ := filepath.Glob(filepath.Join(s, "House", "f*"))
+			out = append(out, m...)
+		}
+		return out
+	}
+	waitCleared(t, c, func() (bool, string) {
+		if in := inSets(); len(in) > 0 {
+			t.Fatalf("%d of the restored files were moved aside, such as %s", len(in), in[0])
+		}
+		if ok, why := equalTrees(want, Tree(t, dirA)); !ok {
+			return false, "A: " + why
+		}
+		ok, why := equalTrees(want, Tree(t, dirB, "House/build"))
+		return ok, "B: " + why
+	})
+	inPool, inSet := assertNothingLost(t, dirB, own)
+	t.Logf("%d of B's own files in the pool, %d in sets", inPool, inSet)
 }
 
 // Syncthing's cleanup of .stversions deletes what looks like an old version and
@@ -641,11 +781,7 @@ func TestIgnoredOnOlderDevice(t *testing.T) {
 	shareFiles(t, dirA, dirB, "House/plan.txt", "other.txt")
 	kept := ownFiles(t, dirB, "House/build/photo.jpg")
 	remove(t, filepath.Join(dirA, "House"))
-	problems := folderProblems(t, B)
-	Eventually(t, time.Minute, "the report on B", func() (bool, string) {
-		p := problems()
-		return len(p) == 1 && strings.HasPrefix(p[0], "House: ") && strings.Contains(p[0], "contains ignored files"), fmt.Sprint(p)
-	})
+	waitReport(t, B)
 	holdsFor(t, 10*time.Second, "B's file in its place", func() (bool, string) {
 		return equalTrees(kept, Tree(t, dirB, "other.txt"))
 	})
