@@ -39,14 +39,14 @@ integration:
 
 # The previous release must start on data this version wrote, and work together
 # with it as hub and as client (required before a release): PREV_VERSION and PREV_SHA256 are its tag and checksum.
-PREV_VERSION := v0.7.0
-PREV_SHA256  := 2b3209482170684434e16f7dbe855536b1b965986dd90854f307ee6f49cd9297
+PREV_VERSION := v0.8.0
+PREV_SHA256  := 0e504fcb8853835501b980b2f7b414261b0426dbadd16afb1364a233c9d17574
 integration-prev:
 	mkdir -p bin
 	curl -fsSL --proto '=https' --proto-redir '=https' -o bin/blackup-prev https://github.com/masteradmin-ch/blackup/releases/download/$(PREV_VERSION)/blackup-linux-amd64
 	echo "$(PREV_SHA256)  bin/blackup-prev" | sha256sum -c --quiet
 	chmod 755 bin/blackup-prev
-	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 20m -run '^(TestPreviousReleaseReadsOurData|TestPauseRollback|TestNewClientOldHub|TestOldClientNewHub|TestDowngradeAndReturn)$$' ./test/integration
+	BLACKUP_PREV_BIN=$(CURDIR)/bin/blackup-prev go test -tags integration -race -count=1 -timeout 20m -run '^(TestPreviousReleaseReadsOurData|TestPauseRollback|TestNewClientOldHub|TestOldClientNewHub|TestDowngradeAndReturn|TestIgnoredFromOlderDevice|TestIgnoredOnOlderDevice)$$' ./test/integration
 
 # GUI (Phase 4). npm ci only when the lock file changed.
 gui/node_modules/.package-lock.json: gui/package-lock.json

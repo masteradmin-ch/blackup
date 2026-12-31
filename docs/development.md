@@ -126,6 +126,7 @@ and throttle, without root privileges.
 | `update_test.go` | `blackup update`: installing and restarting, going back when the new daemon exits, stays silent or changed the configuration |
 | `join_status_test.go` | a new member does not count as in sync before the list of files is here; an empty pool |
 | `conflict_resolve_test.go` | which device a conflict names, keeping the version in use, taking the other one, a file that changes meanwhile, kept copies survive the cleanup |
+| `ignored_test.go` | ignored files in a folder that is deleted, renamed or moved on another device: moved aside, also while a program writes, after a pause, with an exception in the list; Syncthing's cleanup leaves them alone; together with the release before (`make integration-prev`) |
 | `prev_test.go` (`make integration-prev`) | together with the release before: new client and old hub, old client and new hub, going back and returning |
 | `watch_test.go` | **W1–W2**: the watch stream pushes changes, ends on shutdown and gets a new `boot` |
 | `remotesettings_test.go` | **R1–R2**: remote backup settings denied, allowed within limits |

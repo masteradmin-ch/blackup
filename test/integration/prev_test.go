@@ -14,9 +14,9 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
-// This version together with the release before it, v0.7.0, which knows no
-// explorer: as its hub, as its client, and on the same data. They run with
-// `make integration-prev`.
+// This version together with the release before it, v0.8.0: as its hub, as its
+// client, and on the same data; for ignored files see ignored_test.go. They run
+// with `make integration-prev`.
 
 func prevProgram(t *testing.T) string {
 	t.Helper()
@@ -75,8 +75,11 @@ func TestNewClientOldHub(t *testing.T) {
 	attachHub(t, A, H)
 
 	v := states(t, A, "p", true)
-	if v.List.Problem != model.ListHubOld || v.List.Origin != model.OriginNone || !v.List.Reachable || len(v.States) != 0 {
+	if v.List.Problem != "" || v.List.Origin != model.OriginHub || v.List.Incomplete || !v.List.Reachable || len(v.States) != 2 {
 		t.Fatalf("%+v", v)
+	}
+	if e := rows(browse(t, A, model.BrowseRequest{Pool: "p", At: v.States[1].ID}))["a.txt"]; e.Size != 2 {
+		t.Errorf("a.txt at the first backup: %+v", e)
 	}
 	out, err := A.CLI("pool", "browse", "p")
 	if err != nil || !strings.Contains(out, "a.txt") {
@@ -89,16 +92,15 @@ func TestNewClientOldHub(t *testing.T) {
 		t.Errorf("%+v holds %q", sum, got)
 	}
 	WaitConverged(t, time.Minute, nil, dirA, dirH)
-	// and so does asking for a single path, as before
+	// and so does asking for a single path
 	assertHubVersions(t, A)
-	// without a list the preview says why it cannot tell
 	bk, ok := backupVersion(versionsOf(t, A, "p", "a.txt"), 2)
 	if !ok {
 		t.Fatal("no backup version")
 	}
 	req := model.RestoreRequest{Pool: "p", Paths: []string{"a.txt"}, Version: bk.ID, InPlace: true}
-	if _, err := apiOf(A).RestorePreview(apiCtx(t), req); model.CodeOf(err) != model.CodeHubUnsupported {
-		t.Errorf("preview: %v", err)
+	if pre, err := apiOf(A).RestorePreview(apiCtx(t), req); err != nil || pre.Changed != 1 || !pre.Reachable {
+		t.Errorf("preview: %+v %v", pre, err)
 	}
 	runJob(t, A, req)
 	WaitConverged(t, time.Minute, nil, dirA, dirH)
@@ -140,12 +142,12 @@ func TestOldClientNewHub(t *testing.T) {
 	assertFiles(t, map[string]string{"a.txt": "v1"}, dirA, dirH)
 	// today's program does not ask the older daemon for what it does not know
 	A.bin = ""
-	if code, msg := cliCode(A, "pool", "browse", "p"); code == 0 || !strings.Contains(msg, "daemon is older") {
+	if code, msg := cliCode(A, "pool", "create", "q", "--path", A.Dir("q"), "--software"); code == 0 || !strings.Contains(msg, "daemon is older") {
 		t.Errorf("%d %s", code, msg)
 	}
 }
 
-// v0.7.0 runs for a while on the data of this version, on the hub and on the
+// v0.8.0 runs for a while on the data of this version, on the hub and on the
 // client. Afterwards the catalogue catches up with what it did.
 func TestDowngradeAndReturn(t *testing.T) {
 	needBorg(t)

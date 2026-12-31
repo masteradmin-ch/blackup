@@ -128,6 +128,7 @@ flattern und drosseln kann, ohne root-Rechte.
 | `update_test.go` | `blackup update`: installieren und neu starten, zurückgehen, wenn der neue Daemon endet, stumm bleibt oder die Konfiguration geändert hat |
 | `join_status_test.go` | ein neues Mitglied gilt nicht als synchron, bevor die Dateiliste da ist; ein leerer Pool |
 | `conflict_resolve_test.go` | welches Gerät ein Konflikt nennt, die geltende Version behalten, die andere nehmen, eine Datei ändert sich inzwischen, behaltene Kopien überstehen das Aufräumen |
+| `ignored_test.go` | ignorierte Dateien in einem Ordner, der auf einem anderen Gerät gelöscht, umbenannt oder verschoben wird: beiseitegelegt, auch während ein Programm schreibt, nach einer Pause, mit einer Ausnahme in der Liste; Syncthings Aufräumen lässt sie in Ruhe; zusammen mit dem Release davor (`make integration-prev`) |
 | `prev_test.go` (`make integration-prev`) | zusammen mit dem Release davor: neuer Client und alter Hub, alter Client und neuer Hub, zurückgehen und wiederkommen |
 | `watch_test.go` | **W1–W2**: der Watch-Stream schickt Änderungen, endet beim Herunterfahren und bekommt ein neues `boot` |
 | `remotesettings_test.go` | **R1–R2**: Remote-Einstellungen für die Sicherung abgelehnt bzw. innerhalb der Grenzen erlaubt |
