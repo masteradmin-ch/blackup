@@ -501,9 +501,11 @@ type pausedHub struct{ *hub }
 
 func (p pausedHub) NotifyStatus(context.Context) (model.NotifyStatusView, error) {
 	return model.NotifyStatusView{Alarms: []model.AlarmView{
-		{ID: "aaaa0010", Key: "pause:device", Title: "Syncing on vps has been paused for over 24 hours", Text: "Resume it in blackup or with 'blackup resume'."},
+		{ID: "aaaa0010", Key: "pause:device", Title: "Syncing on vps has been paused for over 24 hours", Text: "Resume it in blackup or with 'blackup resume'.",
+			Code: model.AlarmPausedLong, Args: map[string]string{"device": "vps"}},
 		{ID: "aaaa0011", Key: "pause:other", Title: "not listed"},
-		{ID: "aaaa0012", Key: "pause:syncthing", Title: "Syncing on vps has not started again after a pause", Text: "See 'blackup status'."},
+		{ID: "aaaa0012", Key: "pause:syncthing", Title: "Syncing on vps has not started again after a pause", Text: "See 'blackup status'.",
+			Code: model.AlarmPauseStuck, Args: map[string]string{"device": "vps"}},
 	}}, nil
 }
 
@@ -524,6 +526,11 @@ func TestServerShowsThePausedHub(t *testing.T) {
 	}
 	if a := st.Alarms[0]; a.ID != "aaaa0010" || a.Title != "Syncing on vps has been paused for over 24 hours" || a.Text != "Resume it on the hub with 'blackup resume'." {
 		t.Fatalf("%+v", a)
+	}
+	// the window goes by the code and on_hub, and has the same words: alarm.….textHub in gui/src/lib/i18n
+	if a, b := st.Alarms[0], st.Alarms[1]; a.Code != model.AlarmPausedLong || b.Code != model.AlarmPauseStuck || a.Args["device"] != "vps" ||
+		b.Text != "Syncthing does not run on the hub, so nothing is synced through it. See 'blackup status' on the hub." {
+		t.Fatalf("%+v %+v", a, b)
 	}
 }
 

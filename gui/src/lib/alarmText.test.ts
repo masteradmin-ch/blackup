@@ -49,6 +49,11 @@ describe('alarmTitle', () => {
     expect(inBoth(() => alarmTitle(coded(code)))).toEqual(TITLES[code]);
   });
 
+  it.each(Object.keys(AlarmCodes) as AlarmCode[])('%s of the hub: the same words, but for the disk those of the hub', (code) => {
+    const words = code === 'disk-low' ? ['Low disk space on the hub', 'Wenig Speicherplatz auf dem Hub'] : TITLES[code];
+    expect(inBoth(() => alarmTitle(coded(code, {}, { on_hub: true })))).toEqual(words);
+  });
+
   it('without the name of the device', () => {
     const titles = (code: string) => [{ device: '' }, undefined].flatMap((args) => inBoth(() => alarmTitle({ ...coded(code), args })));
     expect(titles('disk-low')).toEqual(['Low disk space', 'Wenig Speicherplatz', 'Low disk space', 'Wenig Speicherplatz']);
@@ -114,10 +119,24 @@ describe('alarmText', () => {
     ]);
   });
 
+  // the hub words them for its clients (visible in internal/remote/server.go): "here" would be the own device
+  it('of a pause of the hub names the hub', () => {
+    const hub = { on_hub: true };
+    expect(inBoth(() => alarmText(coded('paused-long', {}, { key: 'pause:device', since, ...hub })))).toEqual([
+      `Paused since ${enDate(since)}. Resume it on the hub with 'blackup resume'.`,
+      expect.stringMatching(/^Pausiert seit .*\. Setze die Synchronisation auf dem Hub mit «blackup resume» fort\.$/),
+    ]);
+    expect(inBoth(() => alarmText(coded('pause-stuck', {}, { key: 'pause:syncthing', ...hub })))).toEqual([
+      "Syncthing does not run on the hub, so nothing is synced through it. See 'blackup status' on the hub.",
+      'Syncthing läuft auf dem Hub nicht, deshalb wird über ihn nichts synchronisiert. Mehr zeigt «blackup status» auf dem Hub.',
+    ]);
+  });
+
   it('of other codes stays the daemon\'s: it is the detail', () => {
     setLanguage('de', '');
     for (const code of Object.keys(AlarmCodes).filter((c) => !['ignored-kept', 'paused-long', 'pause-stuck'].includes(c))) {
       expect(alarmText(coded(code)), code).toBe('daemon text');
+      expect(alarmText(coded(code, {}, { on_hub: true })), code).toBe('daemon text');
     }
   });
 });
@@ -154,6 +173,17 @@ describe('files that were kept', () => {
     expect(texts({}, { on_hub: true })).toEqual([
       expect.stringMatching(/ They are kept on the hub until January 7\.$/), expect.stringMatching(/ Sie bleiben auf dem Hub bis zum 7\. Januar\.$/),
     ]);
+  });
+
+  it('says nothing about where they are once the hint is over: they may be there or not', () => {
+    const over = { resolved: '2027-01-03T00:00:00Z' };
+    const what = [
+      '"House" was deleted or renamed on another device. Files that are not synced were in it.',
+      '«House» wurde auf einem anderen Gerät gelöscht oder umbenannt. Darin lagen Dateien, die nicht synchronisiert werden.',
+    ];
+    expect(texts({}, over)).toEqual(what);
+    expect(texts({}, { ...over, on_hub: true })).toEqual(what);
+    expect(alarmFolder(coded('ignored-kept', {}, over))).toBe('');
   });
 
   it('the date has its year only if it is far away', () => {

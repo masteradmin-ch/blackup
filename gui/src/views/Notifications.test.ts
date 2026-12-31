@@ -705,6 +705,43 @@ describe('Messages: files that were kept', () => {
     expect(button()).toBeNull();
   });
 
+  it('under "Earlier" neither the path nor the button is left', async () => {
+    const old = kept({ resolved: '2027-01-03T00:00:00Z' });
+    setIpc(makeFakeIpc({ 'GET /v1/notify/status': () => status({ alarms: [] }), 'GET /v1/notify/history': () => [old] }));
+    render(Notifications, { props: { tab: 'earlier' } });
+    const row = await screen.findByRole('listitem');
+    expect(row).toHaveTextContent('Files that are not synced were in it.');
+    expect(row).not.toHaveTextContent(/are kept|\.stversions/);
+    expect(button()).toBeNull();
+  });
+
+  it('opens it once, however often it is clicked meanwhile, and keeps the focus', async () => {
+    const fake = withAlarms([kept(), kept({ id: 'k2', key: 'ignored:p2' }, { folder: `${folder}2` })]);
+    const asked: string[] = [];
+    let done = () => {};
+    fake.openKeptFolder = (path) => {
+      asked.push(path);
+      return new Promise((r) => { done = r; });
+    };
+    setIpc(fake);
+    render(Notifications);
+    const [one, two] = await screen.findAllByTestId('open-folder') as [HTMLElement, HTMLElement];
+    const first = one.closest('li')!.textContent!.includes(`${folder}2`) ? `${folder}2` : folder;
+    one.focus();
+    for (const b of [one, one, two]) await fireEvent.click(b);
+    expect(asked).toEqual([first]);
+    expect(one).toHaveAttribute('aria-busy', 'true');
+    expect(two).toHaveAttribute('aria-disabled', 'true');
+    expect(one).toHaveFocus();
+    done();
+    await settle();
+    expect(one).toHaveFocus();
+    await fireEvent.click(two);
+    expect(asked).toHaveLength(2);
+    done();
+    await settle();
+  });
+
   it('says at the message why the folder does not open', async () => {
     const fake = withAlarms([kept()]);
     setIpc(fake);

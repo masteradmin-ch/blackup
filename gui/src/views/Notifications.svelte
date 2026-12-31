@@ -116,7 +116,10 @@
 
   /** Why the folder with kept files did not open, at its message. */
   let openFailed = $state.raw<{ folder: string; text: string } | null>(null);
+  let opening = $state('');
   async function openFolder(folder: string) {
+    if (opening) return;
+    opening = folder;
     openFailed = null;
     try {
       await ipc.openKeptFolder(folder);
@@ -126,6 +129,8 @@
         folder, text: code === FOLDER_GONE ? t('notify.openFolder.gone') : code === FOLDER_REFUSED ? t('notify.openFolder.refused')
           : t('notify.openFolder.failed', { error: shownText(message) }),
       };
+    } finally {
+      opening = '';
     }
   }
 
@@ -191,7 +196,7 @@
   {@const folder = a.on_hub ? '' : alarmFolder(a)}
   <div class="acts">
     {#if to}<a class={['btn', { primary: isOpen(a) }]} href={href(to.path)} aria-describedby="{uid}-{rowId(a)}">{t(to.label)}</a>{/if}
-    {#if folder}<Button variant="secondary" onclick={() => void openFolder(folder)} describedby="{uid}-{rowId(a)}" testid="open-folder">{t('notify.openFolder')}</Button>{/if}
+    {#if folder}<Button variant="secondary" onclick={() => void openFolder(folder)} busy={opening === folder} disabled={!!opening} keepsFocus describedby="{uid}-{rowId(a)}" testid="open-folder">{t('notify.openFolder')}</Button>{/if}
     {#if a.acked}
       <span class="muted">{t('notify.acked')}</span>
     {:else if cannotAck(a)}

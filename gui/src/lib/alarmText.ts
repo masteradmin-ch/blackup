@@ -19,6 +19,8 @@ function ownTitle(a: AlarmView): string {
     case null:
       return '';
     case 'disk-low':
+      if (a.on_hub) return t('alarm.disk-low.hub'); // so the hub words it for its clients
+    // falls through
     case 'paused-long':
     case 'pause-stuck': // the device may have no name
       return device ? t(`alarm.${code}`, { device: shownName(device) }) : t(`alarm.${code}.noName`);
@@ -55,10 +57,10 @@ function keptSet(a: AlarmView): { folder: string; until: Date } | null {
 
 /**
  * The folder with the files that were kept, on the hub if the message is the hub's; '' for any other
- * message. It is exact, to be opened: it is shown with shownName. alarmText does not repeat it.
+ * message and once it is over. It is exact, to be opened: it is shown with shownName. alarmText does not repeat it.
  */
 export function alarmFolder(a: AlarmView): string {
-  return keptSet(a)?.folder ?? '';
+  return a.resolved ? '' : keptSet(a)?.folder ?? '';
 }
 
 function keptText(a: AlarmView, until: Date): string {
@@ -67,6 +69,7 @@ function keptText(a: AlarmView, until: Date): string {
   const what = !path ? t('alarm.ignored-kept.none')
     : more > 0 ? t('alarm.ignored-kept.more', { path, count: more })
     : t('alarm.ignored-kept.single', { path });
+  if (a.resolved) return what; // they may be gone by now, or still be there
   return `${what} ${t(a.on_hub ? 'alarm.ignored-kept.onHub' : 'alarm.ignored-kept.here', { when: longDay(until) })}`;
 }
 
@@ -79,7 +82,7 @@ export function alarmText(a: AlarmView): string {
   const kept = keptSet(a);
   if (kept) return keptText(a, kept.until);
   const code = codeOf(a);
-  const text = code === 'paused-long' || code === 'pause-stuck' ? t(`alarm.${code}.text`) : a.text;
+  const text = code === 'paused-long' || code === 'pause-stuck' ? t(a.on_hub ? `alarm.${code}.textHub` : `alarm.${code}.text`) : a.text;
   if (!a.since) return text;
   const when = formatDate(a.since);
   if (a.key.startsWith('stale:')) return t('notify.lastSeen', { when });
