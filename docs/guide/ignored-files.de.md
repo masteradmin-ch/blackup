@@ -69,11 +69,11 @@ Sie bleiben auf demselben Gerät, im versteckten Ordner `.stversions` des Pools.
 
 Die Zahl ist das Datum und die Uhrzeit in UTC, sie kann also einige Stunden von deiner Uhr abweichen. Danach kommt der alte Pfad. Passiert das später noch einmal, liegen mehrere solche Ordner nebeneinander. Der Hinweis nennt nur den neuesten. Betrifft es innerhalb von 24 Stunden wieder denselben Ordner, ändert sich der Hinweis, aber du bekommst keine neue Meldung.
 
-Sie bleiben so viele Tage, wie auf diesem Gerät im Reiter "Einstellungen" des Pools bei "Lokale Versionen behalten (Tage)" steht: 7, wenn du nichts geändert hast, und auch 7, wenn dort 0 steht. Dann löscht blackup sie endgültig. Unter "Frühere Versionen" stehen sie nicht, sie werden nicht synchronisiert und sind in keinem Backup.
+Sie bleiben so viele Tage, wie auf diesem Gerät im Reiter "Einstellungen" des Pools bei "Lokale Versionen behalten (Tage)" steht: 7, wenn du nichts geändert hast, und auch 7, wenn dort 0 steht. Dann löscht blackup sie endgültig. Unter "Frühere Versionen" stehen sie nicht, sie werden nicht synchronisiert und sind in keinem Backup. [Verlässt dieses Gerät den Pool](pool-devices.de.md#einen-pool-verlassen), bleiben die Dateien dauerhaft liegen und der Hinweis verschwindet: Hole sie dann zurück oder lösche sie selbst.
 
 ### Die Dateien zurückholen
 
-1. Klicke auf dem Gerät, das den Hinweis zeigt, auf "Ordner öffnen". Auf der Kommandozeile zeigt `blackup notify status` den Pfad. Suchst du den Ordner selbst: Er ist versteckt, und in vielen Dateimanagern macht Strg+H ihn sichtbar.
+1. Klicke auf dem Gerät, das den Hinweis zeigt, auf "Ordner öffnen". Auf der Kommandozeile zeigt `blackup notify status` den Pfad. Ist er sehr lang oder enthält er ungewöhnliche Zeichen, steht er dort nicht genau: `blackup notify status --json` zeigt ihn unverändert, hinter `"folder"`. Suchst du den Ordner selbst: Er ist versteckt, und in vielen Dateimanagern macht Strg+H ihn sichtbar.
 2. Kopiere, was du brauchst, dorthin, wo du es haben willst, zum Beispiel in den umbenannten Ordner.
 
 **Sagt der Hinweis, dass sie auf dem Hub aufbewahrt werden?** Dann sind die Dateien auf dem Hub und nicht auf deinem Gerät, und "Ordner öffnen" wird nicht angeboten. Hole sie vor dem Datum im Hinweis herüber, zum Beispiel mit `scp -r blackup@hub.example.org:'<Pfad aus dem Hinweis>' ~/gerettet`. Kannst du dich dort nicht anmelden, frag die Person, die den Hub betreut.

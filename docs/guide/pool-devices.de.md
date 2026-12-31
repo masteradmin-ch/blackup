@@ -42,7 +42,7 @@ Im Film wird in den Einstellungen eines Pools auf "Pool verlassen" geklickt. Das
 2. Klicke ganz unten auf "Pool verlassen".
 3. Lies die Frage und klicke auf "Verlassen".
 
-Der Ordner und seine Dateien bleiben hier, und auf den anderen Geräten wird nichts gelöscht. Ab jetzt ist der Ordner wieder ein gewöhnlicher. Brauchst du ihn nicht mehr, kannst du ihn löschen. Die anderen betrifft das nicht mehr. Vorher aber:
+Der Ordner und seine Dateien bleiben hier, und auf den anderen Geräten wird nichts gelöscht. Ab jetzt ist der Ordner wieder ein gewöhnlicher. Brauchst du ihn nicht mehr, kannst du ihn löschen. Die anderen betrifft das nicht mehr. Auch [beiseitegelegte ignorierte Dateien](ignored-files.de.md#wo-die-dateien-sind-und-wie-lange) bleiben, im versteckten Ordner `.stversions/.blackup-ignored`, aber der Hinweis darauf verschwindet und blackup löscht sie nicht mehr. Vorher aber:
 
 - Warte, bis das Fenster sagt "Dieses Gerät hat den Pool verlassen."
 - Vergewissere dich, dass ein anderes Gerät wirklich alles hat. **Schau das vor dem Verlassen nach:** In der Übersicht muss ein anderes Gerät in diesem Pool "Aktuell" sein. Sonst gibt es deine neuesten Änderungen nur hier.

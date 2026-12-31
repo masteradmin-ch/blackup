@@ -32,6 +32,11 @@ import (
 // What Syncthing may delete ("(?d)") it deletes in the same walk, before it
 // reports. So whatever is still there is in its way, also a folder with a
 // throwaway name: something in it matches an earlier line without "(?d)".
+//
+// Syncthing does not say what it ignores. It has no record of such a file, but
+// neither has it one of a file that was written after its scan walked by, for
+// example by a restore. So only what was there before a scan, and has no record
+// after it, counts as ignored. Anything newer waits for the next scan.
 
 // hasIgnoredText is in Syncthing's error for such a folder (2.1.3 and 2.2.0).
 const hasIgnoredText = "contains ignored files"
@@ -193,9 +198,8 @@ func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
 	tops := topmost(due)
 	for i, top := range tops {
 		in := slices.DeleteFunc(slices.Clone(due), func(f string) bool { return topOf(f, due) != top })
-		// Files that are new since the last scan become known.
 		start := time.Now()
-		if err := m.d.API.ScanSub(r.scans, folder, top); err != nil {
+		if err := c.scan(r.scans, top, in); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
 				// It must not hold up the others in every Tick. If there was hardly
 				// any time left for it, that was not its fault.
@@ -219,6 +223,81 @@ func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
 	return nil
 }
 
+// probe is something to scan that costs nothing: Syncthing leaves it out.
+const probe = ".stfolder"
+
+// scan makes Syncthing look through the folder top, so that it has a record of all
+// it does not ignore, and notes in c.before what was there when that began.
+func (c *poolClearing) scan(ctx context.Context, top string, folders []string) error {
+	c.before = map[string]fs.FileInfo{}
+	if c.exceptions {
+		folders = []string{top} // with all that is below
+	}
+	for _, f := range folders {
+		dir, _, err := realdir.Open(c.root, f, realdir.Fail, 0)
+		if err != nil {
+			continue // reported says so
+		}
+		err = c.note(ctx, dir, f)
+		dir.Close()
+		if err != nil {
+			return err
+		}
+	}
+	api := c.run.m.d.API
+	if err := api.ScanSub(ctx, c.folder, top); err != nil {
+		return err
+	}
+	// If its settings change, Syncthing starts the folder anew, and the scan then
+	// ends early without an error. But then it takes no other one either, until
+	// a new and complete one is done, after which it reports nothing at first.
+	return api.ScanSub(ctx, c.folder, probe)
+}
+
+// note adds what is in the folder at, which is dir in the pool, to c.before, with
+// exceptions also what is below. What cannot be read is left out and so stays.
+func (c *poolClearing) note(ctx context.Context, at *os.Root, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	list, _ := fs.ReadDir(at.FS(), ".")
+	for _, e := range list {
+		fi, err := at.Lstat(e.Name())
+		if err != nil {
+			continue
+		}
+		rel := path.Join(dir, e.Name())
+		c.before[rel] = fi
+		if !c.exceptions || !fi.IsDir() {
+			continue
+		}
+		if same, err := realdir.SameMount(at, e.Name(), c.root); err != nil || !same {
+			continue
+		}
+		sub, err := realdir.Enter(at, e.Name())
+		if err != nil {
+			continue
+		}
+		err = c.note(ctx, sub, rel)
+		sub.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wasThere reports whether the entry name of at, which is rel in the pool, is the
+// same one as before the scan.
+func (c *poolClearing) wasThere(at *os.Root, name, rel string) bool {
+	before, noted := c.before[rel]
+	if !noted {
+		return false
+	}
+	now, err := at.Lstat(name)
+	return err == nil && os.SameFile(before, now) && before.Mode().Type() == now.Mode().Type()
+}
+
 // clear clears those of the folders that Syncthing still reports after the scan.
 // done is false if the rest has to wait for the next Tick.
 func (c *poolClearing) clear(ctx context.Context, folders []string) (done bool, err error) {
@@ -232,6 +311,11 @@ func (c *poolClearing) clear(ctx context.Context, folders []string) (done bool, 
 			continue
 		}
 		rep := m.clear.reports[c.p.ID][f]
+		if err := c.scanError(f); err != nil {
+			rep.fail(err)
+			m.passDone(c.p, f, rep)
+			continue
+		}
 		c.top = topOf(f, reported)
 		if done, err := c.reported(ctx, f, rep); err != nil || !done {
 			return false, err
@@ -239,6 +323,20 @@ func (c *poolClearing) clear(ctx context.Context, folders []string) (done bool, 
 		m.passDone(c.p, f, rep)
 	}
 	return true, nil
+}
+
+// scanError is an error of Syncthing for the folder f, or one that it is in, other
+// than the report. It may not have looked into f then, and that it has no record of
+// something in it says nothing.
+func (c *poolClearing) scanError(f string) error {
+	for d := f; d != "."; d = path.Dir(d) {
+		for _, text := range c.errs[d] {
+			if !strings.Contains(text, hasIgnoredText) {
+				return fmt.Errorf("error from Syncthing for %q: %s", d, text)
+			}
+		}
+	}
+	return nil
 }
 
 // dueReports brings the reports of a pool up to date and returns the folders to
@@ -335,11 +433,12 @@ type poolClearing struct {
 	run        *clearRun
 	p          store.Pool
 	root       *os.Root
-	folder     string            // Syncthing's ID
-	errs       map[string]string // path -> Syncthing's error
-	exceptions bool              // in .stignore
-	set        string            // "" until the first move
-	top        string            // the topmost reported folder that the present one is in
+	folder     string                 // Syncthing's ID
+	errs       map[string][]string    // path -> Syncthing's errors
+	exceptions bool                   // in .stignore
+	before     map[string]fs.FileInfo // path -> what was there before the scan
+	set        string                 // "" until the first move
+	top        string                 // the topmost reported folder that the present one is in
 }
 
 // reported clears the reported folder f. done is false if the rest has to wait
@@ -386,7 +485,7 @@ func (c *poolClearing) entries(ctx context.Context, at *os.Root, dir string, rep
 	}
 	for _, e := range list {
 		rel := path.Join(dir, e.Name())
-		if rep.stays[rel] || syncname.IsTemp(e.Name()) || c.hasError(rel) {
+		if rep.stays[rel] || syncname.IsTemp(e.Name()) || c.hasError(rel) || !c.wasThere(at, e.Name(), rel) {
 			continue
 		}
 		info, known, ok, err := c.record(ctx, rel)
@@ -525,23 +624,22 @@ func freeSet(root *os.Root, now time.Time) string {
 	return aside.SetName(now)
 }
 
-func folderErrors(ctx context.Context, api syncthing.API, folder string) (map[string]string, error) {
+func folderErrors(ctx context.Context, api syncthing.API, folder string) (map[string][]string, error) {
 	list, err := api.FolderErrors(ctx, folder)
-	errs := make(map[string]string, len(list))
+	errs := make(map[string][]string, len(list))
 	for _, e := range list {
 		// A path can have an error from a scan and one from syncing.
-		if !strings.Contains(errs[e.Path], hasIgnoredText) {
-			errs[e.Path] = e.Error
-		}
+		errs[e.Path] = append(errs[e.Path], e.Error)
 	}
 	return errs, err
 }
 
 // reportedFolders are the folders, sorted, that ignored files keep.
-func reportedFolders(errs map[string]string) []string {
+func reportedFolders(errs map[string][]string) []string {
+	ignored := func(text string) bool { return strings.Contains(text, hasIgnoredText) }
 	var out []string
-	for p, text := range errs {
-		if strings.Contains(text, hasIgnoredText) && syncname.ValidRel(p) {
+	for p, texts := range errs {
+		if slices.ContainsFunc(texts, ignored) && syncname.ValidRel(p) {
 			out = append(out, p)
 		}
 	}

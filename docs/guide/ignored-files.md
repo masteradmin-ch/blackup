@@ -69,11 +69,11 @@ They stay on the same device, in the hidden folder `.stversions` of the pool. An
 
 The number is the date and the time in UTC, so it can differ from your clock by some hours. After it comes the old path. If this happens again later, there are several such folders side by side. The hint names only the newest. If the same folder is concerned again within 24 hours, the hint changes, but you get no new message.
 
-They stay for as many days as the pool's tab "Settings" on this device says at "Keep local versions for (days)": 7 unless you changed it, and also 7 if it says 0. Then blackup deletes them for good. They are not under "Earlier versions", they are not synced, and they are in no backup.
+They stay for as many days as the pool's tab "Settings" on this device says at "Keep local versions for (days)": 7 unless you changed it, and also 7 if it says 0. Then blackup deletes them for good. They are not under "Earlier versions", they are not synced, and they are in no backup. If this device [leaves the pool](pool-devices.md#leave-a-pool), the files stay where they are for good and the hint goes: then get them back or delete them yourself.
 
 ### Get the files back
 
-1. On the device that shows the hint, click "Open folder". On the command line, `blackup notify status` shows the path. If you look for the folder yourself: it is hidden, and in many file managers Ctrl+H shows it.
+1. On the device that shows the hint, click "Open folder". On the command line, `blackup notify status` shows the path. If the path is very long or has unusual characters, it is not exact there: `blackup notify status --json` shows it unchanged, after `"folder"`. If you look for the folder yourself: it is hidden, and in many file managers Ctrl+H shows it.
 2. Copy what you need to the place where you want it, for example into the renamed folder.
 
 **Does the hint say that they are kept on the hub?** Then the files are on the hub, not on your device, and "Open folder" is not offered. Copy them over before the date in the hint, for example with `scp -r blackup@hub.example.org:'<path from the hint>' ~/rescued`. Ask whoever looks after the hub if you cannot log in there.

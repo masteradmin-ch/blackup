@@ -372,10 +372,15 @@ jedes `Manager.Tick`, ausserhalb seiner Sperre):
 
 1. Ohne `(?d)` behält Syncthing den Ordner und meldet in `folder/errors`
    "contains ignored files". Die Meldung muss 5 s bestehen.
-2. Der Ordner wird gescannt, die Fehler werden neu gelesen, und jeder Eintrag
-   wird in Syncthings Datenbank nachgeschlagen. Verschoben wird nur, was
-   ignoriert oder dort unbekannt ist; eine geteilte Datei oder ein Eintrag mit
-   eigenem Fehler bleibt. Hat die Liste Ausnahmen (`!`), werden ignorierte Ordner
+2. Der Inhalt des Ordners wird aufgelistet, der Ordner gescannt, die Fehler werden
+   neu gelesen, und jeder Eintrag wird in Syncthings Datenbank nachgeschlagen.
+   Verschoben wird nur, was ignoriert oder dort unbekannt ist, und nur, wenn es mit
+   demselben Inode in der Liste stand: Auch eine Datei, die erst nach dem Scan
+   geschrieben wurde, zum Beispiel von einer Wiederherstellung, ist unbekannt. Sie
+   wartet auf den nächsten Scan. Eine geteilte Datei oder ein Eintrag mit eigenem
+   Fehler bleibt, ebenso alles in einem Ordner, den Syncthing nicht lesen konnte.
+   Ein zweiter Scan, von `.stfolder`, kostet nichts und zeigt, dass der erste nicht
+   abgebrochen wurde: Das tut Syncthing ohne Fehler, wenn es den Ordner neu startet. Hat die Liste Ausnahmen (`!`), werden ignorierte Ordner
    Datei für Datei geräumt.
 3. `internal/aside` verschiebt jeden Eintrag als Ganzes nach
    `.stversions/.blackup-ignored/<UTC-Zeit>/<alter Pfad>`: eine Umbenennung, die
@@ -404,7 +409,9 @@ neuen Satz.
 **Aufräumen.** Einmal pro Stunde werden Sätze gelöscht, die älter sind als die
 Versionsaufbewahrung des Pools, oder als 7 Tage, wo diese 0 ist: Niemand hat
 sich entschieden, diese Dateien zu löschen. Der älteste kommt zuerst dran, damit
-der, um den es im Hinweis geht, am längsten bleibt. Beim ersten Blick nach einem
+der, um den es im Hinweis geht, am längsten bleibt. Dateien, die wie Versionen
+aussehen, bleiben: Sie gehören zu einem Pool-Ordner namens `.blackup-ignored`, und
+Syncthing löscht sie. Beim ersten Blick nach einem
 Start wird nichts gelöscht.
 
 **Die Uhr-Regel** (`strictClock`). Springt die Uhr eines Geräts vor, sähe jeder

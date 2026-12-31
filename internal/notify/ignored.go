@@ -17,9 +17,13 @@ import (
 
 const ignoredPrefix = "ignored:"
 
-// maxShownPath caps a path in a hint (bytes). It comes from another device, and a
-// line of a mail holds 998 bytes: two paths and the words around them.
-const maxShownPath = 300
+// A line of a mail holds 998 bytes. That caps the text of a hint, in which the first
+// path comes from another device. The place of the files gets all the room that is
+// left, because people copy it.
+const (
+	maxShownPath = 300
+	maxHint      = 980 // IgnoredOnHub makes it a little longer
+)
 
 // clockSlack is how far ahead of now a set may be dated without being taken for
 // one that was made while the clock was wrong.
@@ -31,18 +35,19 @@ const (
 )
 
 // plainPath is a path for a text: anybody in the pool may have chosen it, so
-// control, format and line separating characters become "?", and a long one is cut.
-func plainPath(p string) string {
+// control, format and line separating characters become "?", and one with more than
+// limit bytes is cut.
+func plainPath(p string, limit int) string {
 	p = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return '?'
 		}
 		return r
 	}, p)
-	if len(p) <= maxShownPath {
+	if len(p) <= limit {
 		return p
 	}
-	end := maxShownPath - len("…")
+	end := limit - len("…")
 	for !utf8.RuneStart(p[end]) {
 		end--
 	}
@@ -71,7 +76,7 @@ func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.Al
 	for id, s := range newestSets(sets, now) {
 		path, more := "", s.More
 		if len(s.Paths) > 0 {
-			path, more = plainPath(s.Paths[0]), more+len(s.Paths)-1
+			path, more = plainPath(s.Paths[0], maxShownPath), more+len(s.Paths)-1
 		}
 		what, in := "Something was", "it"
 		if path != "" {
@@ -80,11 +85,12 @@ func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.Al
 				what, in = fmt.Sprintf(`"%s" and %d more were`, path, more), "them"
 			}
 		}
+		text := fmt.Sprintf("%s deleted or renamed on another device. Files that are not synced were in %s. %s%s: ",
+			what, in, keptHere, s.Until.Local().Format("2006-01-02"))
 		out[ignoredPrefix+id] = model.AlarmCondition{Severity: model.SeverityHint, PoolID: id,
 			Title: "Files of " + s.Pool + " that are not synced were kept",
-			Text: fmt.Sprintf("%s deleted or renamed on another device. Files that are not synced were in %s. %s%s: %s.",
-				what, in, keptHere, s.Until.Local().Format("2006-01-02"), plainPath(s.Folder)),
-			Code: model.AlarmIgnoredKept,
+			Text:  text + plainPath(s.Folder, maxHint-len(text)-1) + ".",
+			Code:  model.AlarmIgnoredKept,
 			// folder stays exact, because the window opens it
 			Args: map[string]string{"pool": s.Pool, "path": path, "more": strconv.Itoa(more), "until": s.Until.UTC().Format(time.RFC3339), "folder": s.Folder}}
 	}

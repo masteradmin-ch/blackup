@@ -1,6 +1,7 @@
 package pool
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncthing"
+	"github.com/masteradmin-ch/blackup/internal/versions"
 )
 
 const ignoredText = "syncing: delete dir: directory has been deleted on a remote device but contains ignored files (see ignore documentation for (?d) prefix)"
@@ -75,6 +77,12 @@ func (c *clearEnv) know(rels ...string) {
 	for _, r := range rels {
 		c.fake.LocalFileM[c.folder()+"/"+r] = syncthing.FileInfo{Name: r, Size: 1}
 	}
+}
+
+// scans are the folders that were scanned, without the look at whether Syncthing
+// came to the end of it.
+func (c *clearEnv) scans() []string {
+	return slices.DeleteFunc(slices.Clone(c.fake.SubScans), func(s string) bool { return strings.HasSuffix(s, "/.stfolder") })
 }
 
 // pass is a tick after a while that is long enough for the next step, but not
@@ -153,7 +161,7 @@ func TestClearWay(t *testing.T) {
 		at := c.clock.Now()
 		c.want(t, inSet(at, "House/build/own.txt"), inSet(at, "House/my notes.log"), inSet(at, "House/sub/build/deep.txt"),
 			"House/plan.txt", "Other/build/x")
-		if got := c.fake.SubScans; !slices.Equal(got, []string{c.folder() + "/House"}) {
+		if got := c.scans(); !slices.Equal(got, []string{c.folder() + "/House"}) {
 			t.Errorf("scanned %q, want the topmost folder once", got)
 		}
 		until := at.Add(time.Duration(DefaultKeepVersionsS) * time.Second)
@@ -261,6 +269,118 @@ func TestClearWay(t *testing.T) {
 			}
 		}
 	})
+}
+
+// What is written after Syncthing walked through the folder is unknown to it, but
+// not because it is ignored. It stays until a scan has seen it.
+func TestClearWayWrittenDuringTheScan(t *testing.T) {
+	for name, ignores := range map[string][]string{"whole": {"build", "*.log"}, "file by file": {"!/keep", "build", "*.log"}} {
+		t.Run(name, func(t *testing.T) {
+			c := newClearEnv(t, ignores...)
+			c.write(t, "House/build/own.txt", "House/a.log", "House/sub/build/x")
+			c.report("House", "House/sub")
+			tick(t, c.env)
+			late := []string{"House/plan.txt", "House/garden/tree.txt", "House/garden/deep/er.txt", "House/sub/new.txt"}
+			c.fake.OnScanSub = func(_, sub string) {
+				if sub != "House" {
+					return
+				}
+				c.write(t, late...)
+				// the same name, but another file
+				noErr(t, os.WriteFile(filepath.Join(c.dir, "tmp"), []byte("content of House/a.log"), 0o644))
+				noErr(t, os.Rename(filepath.Join(c.dir, "tmp"), filepath.Join(c.dir, "House/a.log")))
+			}
+			c.pass(t)
+			first := c.clock.Now()
+			c.want(t, append(slices.Clone(late), "House/a.log", inSet(first, "House/build/own.txt"), inSet(first, "House/sub/build/x"))...)
+			// The next scan knows them.
+			c.fake.OnScanSub = func(string, string) { c.know(append(late, "House/garden", "House/garden/deep")...) }
+			c.pass(t)
+			c.want(t, append(slices.Clone(late), inSet(first, "House/a.log"), inSet(first, "House/build/own.txt"), inSet(first, "House/sub/build/x"))...)
+			if c.error(t) != "" {
+				t.Errorf("issue %q", c.error(t))
+			}
+		})
+	}
+	// below an ignored folder that is entered
+	t.Run("exception", func(t *testing.T) {
+		c := newClearEnv(t, "!/House/build/keep*", "build")
+		c.write(t, "House/build/own.txt", "House/build/deep/x")
+		c.report("House")
+		tick(t, c.env)
+		late := []string{"House/build/keep.txt", "House/build/deep/late", "House/build/keepers/y"}
+		c.fake.OnScanSub = func(_, sub string) {
+			if sub == "House" {
+				c.write(t, late...)
+			}
+		}
+		c.pass(t)
+		at := c.clock.Now()
+		c.want(t, append(late, inSet(at, "House/build/own.txt"), inSet(at, "House/build/deep/x"))...)
+	})
+}
+
+// A restore into the folder while it is cleared: nothing of it may land in the set.
+func TestClearWayRestoreDuringTheScan(t *testing.T) {
+	c := newClearEnv(t, "build")
+	c.write(t, "House/build/own.txt")
+	c.report("House")
+	tick(t, c.env)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	var restored []string
+	for i := range 20 {
+		rel := fmt.Sprintf("House/%d/%d.txt", i%4, i)
+		restored = append(restored, rel)
+		body := "content of " + rel
+		noErr(t, tw.WriteHeader(&tar.Header{Name: rel, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body)), ModTime: time.Unix(1e9, 0)}))
+		_, err := tw.Write([]byte(body))
+		noErr(t, err)
+	}
+	noErr(t, tw.Close())
+	c.fake.OnScanSub = func(_, sub string) {
+		if sub != "House" {
+			return
+		}
+		sum, err := versions.Extract(&buf, c.dir, versions.ExtractOptions{InPlace: true})
+		if err != nil || len(sum.Skipped) != 0 {
+			t.Errorf("%+v %v", sum, err)
+		}
+	}
+	c.pass(t)
+	c.want(t, append(restored, inSet(c.clock.Now(), "House/build/own.txt"))...)
+}
+
+// Syncthing may cut a scan short without an error when it starts the folder anew.
+// Then it takes no other scan either. A folder it could not read says nothing.
+func TestClearWayScanNotComplete(t *testing.T) {
+	t.Run("cut short", func(t *testing.T) {
+		c := newClearEnv(t, "build")
+		c.write(t, "House/build/x", "House/not known yet")
+		c.report("House")
+		tick(t, c.env)
+		c.fake.OnScanSub = func(_, sub string) {
+			if sub == "House" {
+				c.fake.Fail["ScanSub"] = errors.New("context canceled")
+			}
+		}
+		c.pass(t)
+		c.want(t, "House/build/x", "House/not known yet")
+	})
+	for _, at := range []string{"Work", "Work/House"} {
+		t.Run("error for "+at, func(t *testing.T) {
+			c := newClearEnv(t, "build")
+			c.write(t, "Work/House/build/x")
+			c.report("Work/House")
+			c.fake.ErrorsM[c.folder()] = append(c.fake.ErrorsM[c.folder()], syncthing.FolderError{Path: at, Error: "scan: permission denied"})
+			tick(t, c.env)
+			c.pass(t)
+			c.want(t, "Work/House/build/x")
+			if got := c.error(t); !strings.Contains(got, "permission denied") {
+				t.Errorf("issue = %q", got)
+			}
+		})
+	}
 }
 
 func TestClearWaySets(t *testing.T) {
@@ -955,8 +1075,8 @@ func TestClearWaySlowScansTakeTurns(t *testing.T) {
 	for _, f := range folders {
 		want = append(want, c.folder()+"/"+f)
 	}
-	if !slices.Equal(c.fake.SubScans, want) {
-		t.Errorf("scanned %q, want %q", c.fake.SubScans, want)
+	if got := c.scans(); !slices.Equal(got, want) {
+		t.Errorf("scanned %q, want %q", got, want)
 	}
 }
 

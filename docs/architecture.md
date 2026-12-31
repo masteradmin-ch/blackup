@@ -346,9 +346,14 @@ without `(?d)`, and saving a list keeps the stored form of the lines it still ha
 
 1. Without `(?d)` Syncthing keeps the folder and reports "contains ignored
    files" in `folder/errors`. The report must stand for 5 s.
-2. The folder is scanned, the errors are read again, and each entry is looked up
-   in Syncthing's database. Only what is ignored, or unknown there, is moved; a
-   shared file or an entry with an error of its own stays. If the list has
+2. What is in the folder is listed, the folder is scanned, the errors are read
+   again, and each entry is looked up in Syncthing's database. Only what is
+   ignored, or unknown there, is moved, and only if it was in the list with the same
+   inode: a file written after the scan walked by, for example by a restore, is
+   unknown, too. It waits for the next scan. A shared file or an entry with an error
+   of its own stays, and so does all in a folder that Syncthing could not read. A
+   second scan, of `.stfolder`, costs nothing and shows that the first one was not
+   cut short: Syncthing does that without an error when it starts the folder anew. If the list has
    exceptions (`!`), ignored folders are cleared file by file.
 3. `internal/aside` moves each entry as a whole to
    `.stversions/.blackup-ignored/<UTC time>/<old path>`: one rename that replaces
@@ -373,7 +378,9 @@ makes a new set every few minutes.
 
 **Sweep.** Once an hour sets are deleted that are older than the pool's version
 retention, or than 7 days where that is 0: nobody chose to delete these files.
-The oldest goes first, so that the one the hint is about stays longest. The first
+The oldest goes first, so that the one the hint is about stays longest. Files that
+look like versions stay: they belong to a pool folder called `.blackup-ignored`,
+and Syncthing deletes them. The first
 look after a start deletes nothing.
 
 **The clock rule** (`strictClock`). A device's clock that jumps ahead would make

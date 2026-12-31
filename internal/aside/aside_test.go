@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -725,5 +726,38 @@ func TestFinishSet(t *testing.T) {
 	failingMove(t, func(string, string) error { return syscall.EIO })
 	if err := FinishSet(root, set); !errors.Is(err, syscall.EIO) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A folder of the pool can have the name of Dir and of a set. Its versions are in
+// the same place, and Syncthing deletes them when it is time.
+func TestSweepLeavesVersions(t *testing.T) {
+	dir, root := newPool(t)
+	in := Dir + "/20260101-000000/"
+	versions := []string{in + "a~20261231-115229.txt", in + "d/b~20261231-115229"}
+	write(t, dir, append([]string{in + "own.txt", in + "d/a~20261231-115229.txt.kept", in + "e/x"}, versions...)...)
+	write(t, dir, Dir+"/20260102-000000/x")
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	removed, err := Sweep(root, now, time.Hour, always)
+	if err != nil || !reflect.DeepEqual(removed, []string{"20260102-000000"}) {
+		t.Fatalf("%q %v", removed, err)
+	}
+	var left []string
+	for p := range tree(t, dir) {
+		if fi, err := os.Lstat(filepath.Join(dir, p)); err == nil && !fi.IsDir() {
+			left = append(left, p)
+		}
+	}
+	slices.Sort(left)
+	if !slices.Equal(left, versions) {
+		t.Fatalf("left %q, want %q", left, versions)
+	}
+	for _, p := range versions { // as Syncthing does
+		if err := os.Remove(filepath.Join(dir, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed, err := Sweep(root, now, time.Hour, always); err != nil || len(removed) != 1 {
+		t.Fatalf("%q %v", removed, err)
 	}
 }

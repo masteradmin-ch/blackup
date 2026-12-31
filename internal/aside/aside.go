@@ -77,6 +77,9 @@ func setTime(name string) (time.Time, bool) {
 // mounted, neither can Sweep the set. Looking for one would take many times as
 // long as all the rest.
 //
+// If the device goes down between the renaming and the move, files with the suffix
+// stay in the pool folder. The next try moves them like that; the content is safe.
+//
 // The error is ErrStays if nothing was changed. Any other error says what is left
 // to do: files got the suffix and could not be given their name back, or the
 // folder was moved, but not all files in it that need the suffix have it.
@@ -285,6 +288,10 @@ func Sets(root *os.Root) ([]Set, error) {
 // very large. What is left of a set is deleted the next time. The oldest set goes
 // first, so that the newest one, which the user is told about, stays until last.
 //
+// A file that looks like a version is left to Syncthing, and its set stays until it
+// is gone: a folder of the pool can have the name of Dir and of a set, and then its
+// versions are here. What Move brought here has the suffix.
+//
 // The caller must not simply pass time.Now: now must be a time that a clock which
 // jumps ahead does not push ahead, too. Otherwise sets are deleted early, and
 // nothing here can tell.
@@ -312,7 +319,7 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration, goOn func() bool) (
 		if !goOn() {
 			break
 		}
-		rerr := removeFolder(dir, s.Name, dir, goOn)
+		left, rerr := sweeper{dir, goOn}.remove(dir, s.Name, s.Name)
 		if errors.Is(rerr, errStopped) {
 			break
 		}
@@ -320,7 +327,9 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration, goOn func() bool) (
 			err = errors.Join(err, fmt.Errorf("deleting the set %s: %w", s.Name, rerr))
 			continue
 		}
-		removed = append(removed, s.Name)
+		if !left {
+			removed = append(removed, s.Name)
+		}
 	}
 	return removed, err
 }
@@ -331,58 +340,71 @@ var errStopped = errors.New("stopped")
 // askEvery is after how many entries of a folder goOn is asked again.
 const askEvery = 1000
 
-// removeFolder deletes the folder name in at with all that is in it. It goes on
-// after an error, but not after errStopped, follows no link and enters nothing that
-// is mounted below top. What is gone already is fine: Syncthing removes empty
-// folders here, too.
-func removeFolder(at *os.Root, name string, top *os.Root, goOn func() bool) error {
-	err := clearFolder(at, name, top, goOn)
-	if err == nil {
+// sweeper deletes sets.
+type sweeper struct {
+	dir  *os.Root // Dir
+	goOn func() bool
+}
+
+// remove deletes the folder name in at, which is rel in Dir, with all that is in it.
+// It goes on after an error, but not after errStopped, follows no link and enters
+// nothing that is mounted below Dir. What is gone already is fine: Syncthing removes
+// empty folders here, too. left reports whether something stays that is not ours.
+func (s sweeper) remove(at *os.Root, name, rel string) (left bool, err error) {
+	left, err = s.clear(at, name, rel)
+	if err == nil && !left {
 		err = at.Remove(name)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return false, nil
 	}
-	return err
+	return left, err
 }
 
-// clearFolder deletes what is in the folder. Its error matches fs.ErrNotExist
-// only if the folder itself is gone.
-func clearFolder(at *os.Root, name string, top *os.Root, goOn func() bool) error {
+// clear deletes what is in the folder. Its error matches fs.ErrNotExist only if the
+// folder itself is gone.
+func (s sweeper) clear(at *os.Root, name, rel string) (left bool, err error) {
 	fi, err := at.Lstat(name)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Folders without write permission were moved like that. at is a folder of
 	// the set, so that a link put here just now leads to nothing outside of it.
 	if fi.IsDir() && fi.Mode().Perm()&0o700 != 0o700 {
-		if err := notMounted(at, name, top); err != nil {
-			return err
+		if err := notMounted(at, name, s.dir); err != nil {
+			return false, err
 		}
 		if err := at.Chmod(name, 0o700); err != nil {
-			return err
+			return false, err
 		}
 	}
-	folder, entries, err := readFolder(at, name, top)
+	folder, entries, err := readFolder(at, name, s.dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer folder.Close()
 	for i, e := range entries {
-		if i%askEvery == 0 && !goOn() {
-			return errStopped
+		if i%askEvery == 0 && !s.goOn() {
+			return left, errStopped
 		}
-		var rerr error
+		p := path.Join(rel, e.Name())
 		if e.IsDir() {
-			if rerr = removeFolder(folder, e.Name(), top, goOn); errors.Is(rerr, errStopped) {
-				return errStopped
+			below, rerr := s.remove(folder, e.Name(), p)
+			if errors.Is(rerr, errStopped) {
+				return left, errStopped
 			}
-		} else if rerr = folder.Remove(e.Name()); errors.Is(rerr, fs.ErrNotExist) {
-			rerr = nil
+			left, err = left || below, errors.Join(err, rerr)
+			continue
 		}
-		err = errors.Join(err, rerr)
+		if versionTag.MatchString(p) { // what was moved aside has the suffix
+			left = true
+			continue
+		}
+		if rerr := folder.Remove(e.Name()); !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
 	}
-	return err
+	return left, err
 }
 
 // readFolder opens and lists the folder name in at, which must be on the same

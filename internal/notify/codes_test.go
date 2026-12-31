@@ -308,6 +308,13 @@ func TestIgnoredConditions(t *testing.T) {
 	if c.Args["folder"] != evil.Folder { // it is opened, so it stays exact
 		t.Fatalf("%q", c.Args["folder"])
 	}
+	// A path that has room is shown whole: people copy it from the terminal.
+	long := e.set("20261009-120000", "House")
+	long.Folder = "/home/u/" + strings.Repeat("long folder/", 50) + "20261009-120000"
+	c = IgnoredConditions([]model.AsideSet{long}, long.At)["ignored:p1"]
+	if text := IgnoredOnHub(c.Text); !strings.Contains(text, ": "+long.Folder+".") || len(text) >= 998 {
+		t.Fatalf("%d bytes: %q", len(text), text)
+	}
 	if c := got["ignored:p2"]; !strings.HasPrefix(c.Text, "Something was deleted") || c.Args["path"] != "" || c.Args["more"] != "0" {
 		t.Fatalf("no names known: %+v", c)
 	}
