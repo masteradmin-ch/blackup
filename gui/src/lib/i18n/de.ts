@@ -742,10 +742,10 @@ export const de: Record<Key, string> = {
   // nach dem Code einer Meldung
   'alarm.disk-low': 'Wenig Speicherplatz auf {device}',
   'alarm.disk-low.noName': 'Wenig Speicherplatz',
-  'alarm.device-stale': '{device} wurde länger als {duration} nicht gesehen',
+  'alarm.device-stale': '{device} hat sich schon länger als {duration} nicht gemeldet',
   'alarm.paused-long': 'Die Synchronisation auf {device} ist seit über 24 Stunden pausiert',
   'alarm.paused-long.noName': 'Die Synchronisation ist seit über 24 Stunden pausiert',
-  'alarm.paused-long.text': 'Setze in blackup fort oder mit «blackup resume».',
+  'alarm.paused-long.text': 'Setze die Synchronisation in blackup oder mit «blackup resume» fort.',
   'alarm.pause-stuck': 'Die Synchronisation auf {device} ist nach einer Pause nicht wieder angelaufen',
   'alarm.pause-stuck.noName': 'Die Synchronisation ist nach einer Pause nicht wieder angelaufen',
   'alarm.pause-stuck.text': 'Syncthing läuft nicht, deshalb wird nichts synchronisiert. Mehr zeigt «blackup status».',

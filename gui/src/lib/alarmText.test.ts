@@ -28,7 +28,7 @@ const TITLES: Record<AlarmCode, [string, string]> = {
   'backup-failing': ['Backup of docs is failing', 'Das Backup von docs schlägt fehl'],
   'backup-status-file': ['Backup of docs is stopped: its status file cannot be read or written', 'Das Backup von docs steht still: Seine Statusdatei kann nicht gelesen oder geschrieben werden'],
   'backup-suspicious': ['Backup of docs needs a look', 'Beim Backup von docs bitte nachsehen'],
-  'device-stale': ['laptop has not been seen for over 14 days', 'laptop wurde länger als 14 Tage nicht gesehen'],
+  'device-stale': ['laptop has not been seen for over 14 days', 'laptop hat sich schon länger als 14 Tage nicht gemeldet'],
   'disk-low': ['Low disk space on laptop', 'Wenig Speicherplatz auf laptop'],
   'ignored-kept': ['Files of docs that are not synced were kept', 'Nicht synchronisierte Dateien von docs wurden aufbewahrt'],
   'notify-config': ['Notifications are off: the notification settings file is invalid', 'Meldungen werden nicht verschickt: Die Datei mit ihren Einstellungen ist ungültig'],
@@ -58,8 +58,8 @@ describe('alarmTitle', () => {
 
   it('says the limit in words', () => {
     const of = (duration: string) => inBoth(() => alarmTitle(coded('device-stale', { duration })));
-    expect(of('86400')).toEqual(['laptop has not been seen for over 1 day', 'laptop wurde länger als 1 Tag nicht gesehen']);
-    expect(of('3600')[1]).toBe('laptop wurde länger als 1 Stunde nicht gesehen');
+    expect(of('86400')).toEqual(['laptop has not been seen for over 1 day', 'laptop hat sich schon länger als 1 Tag nicht gemeldet']);
+    expect(of('3600')[1]).toBe('laptop hat sich schon länger als 1 Stunde nicht gemeldet');
   });
 
   it('is the daemon\'s without a code, with one of a newer daemon, and if something is missing', () => {
@@ -106,7 +106,7 @@ describe('alarmText', () => {
   it('of a pause is translated too', () => {
     expect(inBoth(() => alarmText(coded('paused-long', {}, { key: 'pause:device', since })))).toEqual([
       `Paused since ${enDate(since)}. Resume it in blackup or with 'blackup resume'.`,
-      expect.stringMatching(/^Pausiert seit .*\. Setze in blackup fort oder mit «blackup resume»\.$/),
+      expect.stringMatching(/^Pausiert seit .*\. Setze die Synchronisation in blackup oder mit «blackup resume» fort\.$/),
     ]);
     expect(inBoth(() => alarmText(coded('pause-stuck', {}, { key: 'pause:syncthing' })))).toEqual([
       "Syncthing does not run, so nothing is synced. See 'blackup status'.",

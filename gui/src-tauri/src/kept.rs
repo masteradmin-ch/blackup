@@ -6,6 +6,8 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use crate::daemon;
 use crate::forward::{internal, ApiErr};
@@ -13,6 +15,9 @@ use crate::platform::clean;
 
 /// Where the daemon puts the sets, below the folder of the pool.
 const PARENTS: [&str; 2] = [".stversions", ".blackup-ignored"];
+
+/// xdg-open ends with an error at once if there is no file manager.
+const FAILS_WITHIN: Duration = Duration::from_millis(1500);
 
 fn refused() -> ApiErr {
     ApiErr::new("refused", "this is not a folder with files that were kept")
@@ -73,32 +78,43 @@ fn opener(program: &Path, folder: &Path, parent: &[(OsString, OsString)]) -> Com
     cmd
 }
 
-/// Starts the command and returns its process ID without waiting for its end:
-/// some desktops keep xdg-open running as long as the file manager.
+/// Starts the command and returns its process ID. An error that it ends with
+/// within FAILS_WITHIN is returned; its end is not waited for any longer: some
+/// desktops keep xdg-open running as long as the file manager.
 fn start(mut cmd: Command) -> Result<u32, ApiErr> {
     let program = Path::new(cmd.get_program()).display().to_string();
     let mut child = cmd
         .spawn()
         .map_err(|e| internal(format!("cannot start {program}: {e}")))?;
     let pid = child.id();
+    let (ended, end) = mpsc::channel();
     // reap it whenever it ends, so it never stays a zombie of the GUI
-    std::thread::spawn(move || match child.wait() {
-        Ok(st) if !st.success() => eprintln!("blackup-gui: {program} ended with {st}"),
-        _ => {}
+    std::thread::spawn(move || {
+        if let Ok(st) = child.wait() {
+            let _ = ended.send(st); // nobody listens after FAILS_WITHIN
+        }
     });
-    Ok(pid)
+    match end.recv_timeout(FAILS_WITHIN) {
+        Ok(st) if !st.success() => Err(internal(format!("{program} ended with {st}"))),
+        _ => Ok(pid),
+    }
 }
 
-/// Opens the folder `path` in the file manager and does not wait for it.
-#[tauri::command(async)] // off the main thread: the folder may be on a slow disk
-pub fn open_kept_folder(path: String) -> Result<(), ApiErr> {
-    let folder = checked(&path)?;
-    start(opener(
-        Path::new("xdg-open"),
-        &folder,
-        &daemon::parent_env(),
-    ))
-    .map(|_| ())
+/// Opens the folder `path` in the file manager.
+#[tauri::command]
+pub async fn open_kept_folder(path: String) -> Result<(), ApiErr> {
+    // on a thread for this: the folder may be on a slow disk, and start waits
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = checked(&path)?;
+        start(opener(
+            Path::new("xdg-open"),
+            &folder,
+            &daemon::parent_env(),
+        ))
+        .map(|_| ())
+    })
+    .await
+    .map_err(internal)?
 }
 
 #[cfg(test)]
@@ -107,7 +123,7 @@ mod tests {
     use crate::test_support::write_executable;
     use std::fs;
     use std::os::unix::fs::symlink;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     const SET: &str = ".stversions/.blackup-ignored/20261231-120000";
 
@@ -262,16 +278,38 @@ mod tests {
     fn it_is_not_waited_for_and_leaves_no_zombie() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("open");
-        write_executable(&bin, "#!/bin/sh\nsleep 1\n");
+        write_executable(&bin, "#!/bin/sh\nsleep 4\n");
         let before = Instant::now();
         let pid = start(opener(&bin, dir.path(), &daemon::parent_env())).unwrap();
-        assert!(before.elapsed() < Duration::from_millis(900));
+        assert!(before.elapsed() < Duration::from_millis(3500));
         let proc = PathBuf::from(format!("/proc/{pid}"));
         assert!(proc.exists());
         while proc.exists() {
             assert!(before.elapsed() < Duration::from_secs(20), "still there");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// xdg-open says so within some milliseconds if there is no file manager.
+    #[test]
+    fn a_program_that_fails_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("open");
+        write_executable(&bin, "#!/bin/sh\nsleep 0.1\nexit 3\n");
+        let e = start(opener(&bin, dir.path(), &daemon::parent_env())).unwrap_err();
+        assert_eq!(e.code, None); // the window then shows the words
+        assert!(e.message.contains(&bin.display().to_string()), "{e}");
+        assert!(e.message.ends_with("exit status: 3"), "{e}");
+    }
+
+    #[test]
+    fn a_program_that_ends_well_has_opened_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("open");
+        write_executable(&bin, "#!/bin/sh\nexit 0\n");
+        let before = Instant::now();
+        start(opener(&bin, dir.path(), &daemon::parent_env())).unwrap();
+        assert!(before.elapsed() < Duration::from_millis(1400)); // not the whole time
     }
 
     #[test]

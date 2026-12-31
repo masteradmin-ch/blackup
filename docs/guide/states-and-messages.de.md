@@ -82,24 +82,24 @@ Ist die Ursache weg, verschwindet die Meldung von selbst. Das kann bis zu etwa e
 
 ## Meldungen
 
-Das sind die Titel der Meldungen, im Fenster unter "Meldungen", per E-Mail und auf dem Handy. Das Fenster zeigt sie in seiner Sprache, per E-Mail und auf dem Handy sind sie immer englisch. "Documents" und "home-server" stehen für deine Namen.
+Das sind die Titel der Meldungen, im Fenster unter "Meldungen", per E-Mail und auf dem Handy. Das Fenster zeigt sie in seiner Sprache, per E-Mail und auf dem Handy sind sie immer englisch. Die Zeilen ohne Titel in der ersten Spalte stehen nicht im Fenster. "Documents" und "home-server" stehen für deine Namen.
 
-| Titel | Was tun |
-|---|---|
-| "Backup of Documents is failing" | Seit 6 Stunden klappt es nicht. Siehe oben bei "Schlägt fehl". |
-| "Backup of Documents has a configuration error" | Siehe oben bei "Fehler in der Konfiguration". |
-| "Backup of Documents needs a look" | Siehe oben bei "Bitte nachsehen". |
-| "Backup of Documents is stopped: its status file cannot be read or written" | Meist ist die Platte des Hubs voll oder eine Datei beschädigt. Den Grund zeigt `blackup backup status` auf dem Hub. |
-| "Backups are off: the backup settings file is invalid" | Die Einstellungen auf dem Hub sind beschädigt. Schau ins Log des Hubs. |
-| "Low disk space on home-server" | Schaff dort Platz. |
-| "Syncing on laptop has been paused for over 24 hours" | Setze fort, oder lass es, wenn du es so wolltest. |
-| "Syncing on laptop has not started again after a pause" | [blackup startet nicht](does-not-start.de.md#nach-einer-pause) |
-| "laptop has not been seen for over 3 days" | Ein Hinweis: Schalte es ab und zu ein, oder entferne es aus dem Pool. |
-| "Files of Documents that are not synced were kept" | Ein Hinweis: Ein Ordner wurde auf einem anderen Gerät gelöscht oder umbenannt, und darin lagen ignorierte Dateien. Der Text sagt, wo sie jetzt sind und bis wann. Brauchst du sie, [hol sie zurück](ignored-files.de.md#die-dateien-zurückholen). |
-| "Backup settings of Documents changed" | Ein Hinweis: Ein anderes Gerät hat sie geändert. Warst du es nicht, schau nach, welches Gerät es war. |
-| "Notifications are off: the notification settings file is invalid" | Richte die Wege neu ein: [Lass dir melden, wenn etwas nicht stimmt](alerts.de.md) |
-| "The alarm log cannot be used", "The alarm log could not be read; earlier alarms are not shown" | Prüfe Speicherplatz und Rechte von `~/.local/state/blackup/notify`. |
-| "Resolved: …" | Es ist vorbei. |
-| "Reminder: …" | Es ist immer noch so, und niemand hat es quittiert. |
+| Im Fenster | Per E-Mail und auf dem Handy | Was tun |
+|---|---|---|
+| "Das Backup von Documents schlägt fehl" | "Backup of Documents is failing" | Seit 6 Stunden klappt es nicht. Siehe oben bei "Schlägt fehl". |
+| "Das Backup von Documents hat einen Fehler in der Konfiguration" | "Backup of Documents has a configuration error" | Siehe oben bei "Fehler in der Konfiguration". |
+| "Beim Backup von Documents bitte nachsehen" | "Backup of Documents needs a look" | Siehe oben bei "Bitte nachsehen". |
+| "Das Backup von Documents steht still: Seine Statusdatei kann nicht gelesen oder geschrieben werden" | "Backup of Documents is stopped: its status file cannot be read or written" | Meist ist die Platte des Hubs voll oder eine Datei beschädigt. Den Grund zeigt `blackup backup status` auf dem Hub. |
+| "Backups sind aus: Die Datei mit den Backup-Einstellungen ist ungültig" | "Backups are off: the backup settings file is invalid" | Die Einstellungen auf dem Hub sind beschädigt. Schau ins Log des Hubs. |
+| "Wenig Speicherplatz auf home-server" | "Low disk space on home-server" | Schaff dort Platz. |
+| "Die Synchronisation auf laptop ist seit über 24 Stunden pausiert" | "Syncing on laptop has been paused for over 24 hours" | Setze fort, oder lass es, wenn du es so wolltest. |
+| "Die Synchronisation auf laptop ist nach einer Pause nicht wieder angelaufen" | "Syncing on laptop has not started again after a pause" | [blackup startet nicht](does-not-start.de.md#nach-einer-pause) |
+| "laptop hat sich schon länger als 3 Tage nicht gemeldet" | "laptop has not been seen for over 3 days" | Ein Hinweis: Schalte es ab und zu ein, oder entferne es aus dem Pool. |
+| "Nicht synchronisierte Dateien von Documents wurden aufbewahrt" | "Files of Documents that are not synced were kept" | Ein Hinweis: Ein Ordner wurde auf einem anderen Gerät gelöscht oder umbenannt, und darin lagen ignorierte Dateien. Der Text sagt, wo sie jetzt sind und bis wann. Brauchst du sie, [hol sie zurück](ignored-files.de.md#die-dateien-zurückholen). |
+| | "Backup settings of Documents changed" | Ein Hinweis: Ein anderes Gerät hat sie geändert. Warst du es nicht, schau nach, welches Gerät es war. |
+| "Meldungen werden nicht verschickt: Die Datei mit ihren Einstellungen ist ungültig" | "Notifications are off: the notification settings file is invalid" | Richte die Wege neu ein: [Lass dir melden, wenn etwas nicht stimmt](alerts.de.md) |
+| "Das Protokoll der Meldungen kann nicht benutzt werden", "Das Protokoll der Meldungen war nicht lesbar; frühere Meldungen fehlen" | "The alarm log cannot be used", "The alarm log could not be read; earlier alarms are not shown" | Prüfe Speicherplatz und Rechte von `~/.local/state/blackup/notify`. |
+| | "Resolved: …" | Es ist vorbei. |
+| | "Reminder: …" | Es ist immer noch so, und niemand hat es quittiert. |
 
 "Alarme" brauchen dich. "Hinweise" sind gut zu wissen.

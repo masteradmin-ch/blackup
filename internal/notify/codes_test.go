@@ -352,6 +352,11 @@ func TestTargetCodes(t *testing.T) {
 		t.Fatalf("%v, want %v", st.TargetCodes, want)
 	}
 	cfg := DefaultConfig()
+	// the window takes the server from before " (", see targetText in gui/src/lib/alarmText.ts
+	cfg.Ntfy.URL = "https://ntfy.example.org"
+	if got, want := targets(cfg)["ntfy"], "https://ntfy.example.org (no topic yet)"; got != want {
+		t.Fatalf("%q, want %q", got, want)
+	}
 	cfg.Ntfy.TopicFile, cfg.Mail.Host, cfg.Kuma.PushURLFile = "/t", "mail.example.org", "/p"
 	if got := targetCodes(cfg); len(got) != 0 {
 		t.Fatalf("all set up: %v", got)
