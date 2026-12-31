@@ -109,7 +109,7 @@
 {:else if detail.error?.kind === 'not_found'}
   <p>{t('detail.notFound')} <a href={href('/')}>{t('common.back')}</a></p>
 {:else}
-  <section class="page" data-testid="pool-detail">
+  <section class="page" data-testid="pool-detail" aria-busy={!headKnown}>
     <header>
       <div class="what">
         <h1 class="ellipsis" title={title}><bdi>{title}</bdi></h1>

@@ -824,6 +824,7 @@ export const de: Record<Key, string> = {
   'update.check': 'Jetzt prüfen',
   'update.daily': 'Einmal am Tag nach einer neuen Version suchen',
   'update.privacy': 'Fragt GitHub nach dem neuesten Release. Über dieses Gerät wird nichts gesendet.',
+  'update.byHand': 'Dieses blackup ist zu alt, um sich selbst zu aktualisieren. Führe diese zwei Zeilen in einem Terminal aus. Sie installieren die neueste Version; deine Pools und Einstellungen bleiben.',
   'update.unknown': 'blackup läuft nicht oder ist zu alt, um nach Updates zu suchen.',
   'notify.update.body': 'Zum Installieren blackup öffnen.',
   'notify.update.managed': 'In blackup steht, wie sie installiert wird.',

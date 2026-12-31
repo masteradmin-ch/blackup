@@ -150,7 +150,8 @@ describe('Device', () => {
       ['none, and none announced', [], both(true), []], // "announced" says that the pool has the same as this device
       ['one', [addr], both(true), ['announced in projects', 'announced in photos']],
       ['one that no pool has yet', [addr], both(false), ['not yet announced in projects', 'not yet announced in photos']],
-      ['none, but a pool still has the old one', [], [{ pool: 'projects', announced: false }], ['not yet announced in projects']],
+      // a pool still has an old address, or its log cannot be read: the answer is the same for both
+      ['none, and a pool that has not the same', [], [{ pool: 'projects', announced: false }], []],
     ])('%s', async (_, addresses, pools, want) => {
       setup({ 'GET /v1/device/addresses': () => ({ addresses, pools }) });
       render(Device);

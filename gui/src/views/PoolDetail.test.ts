@@ -86,10 +86,12 @@ describe('PoolDetail: head and tabs', () => {
     await settle();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Loading…');
     expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByTestId('pool-detail')).toHaveAttribute('aria-busy', 'true');
     answer([detail({ error: 'folder path missing' })]);
     await settle();
     expect(screen.getByText('Folder error: folder path missing')).toBeInTheDocument();
     expect(tabs()).toHaveLength(5);
+    expect(screen.getByTestId('pool-detail')).toHaveAttribute('aria-busy', 'false');
   });
 
   it('the tabs are there too when the pool cannot be loaded, and stay while it is tried again', async () => {

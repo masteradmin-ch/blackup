@@ -40,6 +40,22 @@
   // only now is it sure that there is nothing to show, and not just not yet
   const noUpdates = $derived(link() === 'down' || link() === 'tooOld' || (up && connection.apiLevel !== null && connection.apiLevel < UPDATE_API_LEVEL));
 
+  // below that level there is no update from the window or with "blackup update", only the installation of the guide
+  const byHand = $derived(noUpdates && up);
+  const INSTALL = 'curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/main/scripts/install.sh\nbash install.sh';
+  let copied = $state(false);
+  let copyError = $state.raw<ApiError | null>(null);
+  async function copy() {
+    copied = false;
+    copyError = null;
+    try {
+      await ipc.writeClipboard(INSTALL);
+      copied = true;
+    } catch (e) {
+      copyError = toApiError(e);
+    }
+  }
+
   let updateError = $state<ApiError | null>(null);
   let asking = $state(false);
 
@@ -88,6 +104,16 @@
       <p class="muted">{t('update.privacy')}</p>
       <ErrorText error={updateError} reveal />
     </div>
+  {:else if !updates.error && byHand}
+    <div class="part" data-testid="update-by-hand">
+      <p>{t('update.byHand')}</p>
+      <pre class="mono">{INSTALL}</pre>
+      <div class="row">
+        <Button variant="secondary" onclick={() => void copy()}>{t('notify.copy')}</Button>
+        {#if copied}<p role="status">{t('hub.copied')}</p>{/if}
+      </div>
+      <ErrorText error={copyError} reveal />
+    </div>
   {:else if !updates.error && noUpdates}
     <p class="muted">{t('update.unknown')}</p>
   {:else if !updates.error && up}
@@ -112,6 +138,7 @@
 <style>
   .state { flex: 1 1 260px; }
   h3 { margin: 0; font-size: 15px; }
+  pre { margin: 0; white-space: pre-wrap; font-size: 13px; }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 20px; margin: 0; }
   dt { color: var(--mut); }
   dd { margin: 0; }

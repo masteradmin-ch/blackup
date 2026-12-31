@@ -7,18 +7,19 @@ import { byId, go, setLook, setSize, shot, shotOfFailure } from '../page';
 
 const [A] = readRun();
 
-/** What the answers with the pool are held back for, and what is written into them. */
-interface Held { hold: boolean; error: string }
+/** Whether the answers with the pool, or with its conflicts, are held back, and an error that is written into the pool. */
+interface Held { hold: boolean; search: boolean; error: string }
 declare global { interface Window { __held?: Held; __places?: string[]; __watching?: boolean } }
 
 /** The calls of the window to its shell go through fetch. */
 const holdPools = (): Promise<void> => browser.execute(() => {
   if (window.__held) return;
-  const held: Held = (window.__held = { hold: false, error: '' });
+  const held: Held = (window.__held = { hold: false, search: false, error: '' });
   const ask = window.fetch;
   window.fetch = async (...a: Parameters<typeof fetch>) => {
     const what = String(a[1]?.body ?? '');
     const pools = /"path":"\/v1\/pools(\/[^/"]+)?"/.test(what) && what.includes('"GET"');
+    if (/"path":"\/v1\/pools\/[^/"]+\/conflicts"/.test(what)) while (held.search) await new Promise((r) => setTimeout(r, 20));
     if (!pools) return ask(...a);
     while (held.hold) await new Promise((r) => setTimeout(r, 20));
     const answer = await ask(...a);
@@ -64,6 +65,17 @@ const widthOf = (selector: string): Promise<{ has: number; needs: number }> =>
   browser.execute((sel) => { const e = document.querySelector(sel)!; return { has: e.clientWidth, needs: e.scrollWidth }; }, selector);
 
 describe('the layout', () => {
+  /** A pool with two conflicts. */
+  const POOL = 'e2e7';
+  const names = ['Offer for the new bathroom.txt', `${'x'.repeat(196)}.txt`];
+  const copyOf = (name: string) => name.replace(/\.txt$/, '.sync-conflict-20261104-120001-ABCDEFG.txt');
+
+  before(() => {
+    const dir = join(A.data, POOL);
+    mkdirSync(dir, { recursive: true });
+    cli(A, 'pool', 'create', POOL, '--path', dir);
+    for (const n of names) for (const f of [n, copyOf(n)]) writeFileSync(join(dir, f), f);
+  });
   afterEach(async function () {
     await shotOfFailure(this.currentTest);
   });
@@ -109,7 +121,7 @@ describe('the layout', () => {
     }
 
     afterEach(async () => {
-      await setHeld({ hold: false, error: '' });
+      await setHeld({ hold: false, search: false, error: '' });
       cli(A, 'resume');
     });
 
@@ -121,6 +133,23 @@ describe('the layout', () => {
       await watchTabs();
       await $(`//nav//ul//a[contains(., "${name}")]`).click();
       await byId('pool-state').waitForDisplayed();
+      await still();
+    });
+
+    it('one with conflicts, whose list takes a search', async () => {
+      await go(`#/pool/${POOL}`);
+      await expect(byId('pool-conflicts')).toHaveText('Conflicts (2)');
+      await go('#/');
+      // blackup counts them at most once a minute
+      await browser.waitUntil(async () => (await byId('problems').isExisting()) && (await byId('problems').getText()).includes(POOL), { timeout: 90_000, timeoutMsg: 'the overview does not know the conflicts' });
+      await holdPools();
+      await setHeld({ search: true });
+      await watchTabs();
+      await $(`//nav//ul//a[contains(., "${POOL}")]`).click();
+      await byId('pool-state').waitForDisplayed();
+      await browser.pause(700);
+      await setHeld({ search: false });
+      await expect(byId('pool-conflicts')).toHaveText('Conflicts (2)');
       await still();
     });
 
@@ -140,13 +169,6 @@ describe('the layout', () => {
   });
 
   it('the question about a conflict breaks between words, and a very long name still breaks', async () => {
-    const POOL = 'e2e7';
-    const dir = join(A.data, POOL);
-    const names = ['Offer for the new bathroom.txt', `${'x'.repeat(196)}.txt`];
-    const copyOf = (name: string) => name.replace(/\.txt$/, '.sync-conflict-20261104-120001-ABCDEFG.txt');
-    mkdirSync(dir, { recursive: true });
-    cli(A, 'pool', 'create', POOL, '--path', dir);
-    for (const n of names) for (const f of [n, copyOf(n)]) writeFileSync(join(dir, f), f);
     for (const width of [800, 1280]) {
       await setSize(width, 800);
       for (const language of ['en', 'de'] as const) {

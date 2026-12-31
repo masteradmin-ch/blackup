@@ -823,6 +823,7 @@ export const en = {
   'update.check': 'Check now',
   'update.daily': 'Look for a new version once a day',
   'update.privacy': 'Asks GitHub for the latest release. Nothing about this device is sent.',
+  'update.byHand': 'This blackup is too old to update itself. Run these two lines in a terminal. They install the latest version; your pools and settings stay.',
   'update.unknown': 'blackup is not running or too old to look for updates.',
   'notify.update.body': 'Open blackup to install it.',
   'notify.update.managed': 'Open blackup to see how to install it.',

@@ -1,9 +1,10 @@
-import { beforeEach, describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import Updates from './Updates.svelte';
 import { setIpc } from '../lib/ipc';
 import { makeFakeIpc, settle } from '../test/fakeIpc';
-import { t } from '../lib/i18n/index.svelte';
+import { setLanguage, t } from '../lib/i18n/index.svelte';
 import { connection } from '../lib/stores/connection.svelte';
 import { _resetTopicsForTests } from '../lib/stores/topics.svelte';
 import { _resetUpdateForTests } from '../lib/stores/update.svelte';
@@ -63,6 +64,59 @@ describe('Updates', () => {
     render(Updates);
     await settle();
     expect(screen.queryByText(t('update.unknown'))).toBeNull();
+  });
+
+  describe('a blackup that cannot update itself', () => {
+    const LINES = 'curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/main/scripts/install.sh\nbash install.sh';
+    afterEach(() => setLanguage('en', ''));
+
+    it.each([1, 3])('API level %s: says how to update it, with the lines of the guide to copy', async (level) => {
+      connection.apiLevel = level;
+      const fake = setup();
+      render(Updates);
+      await settle();
+      expect(screen.getByTestId('update-by-hand')).toHaveTextContent('This blackup is too old to update itself. Run these two lines in a terminal. They install the latest version; your pools and settings stay.');
+      expect(screen.getByTestId('update-by-hand').querySelector('pre')!.textContent).toBe(LINES);
+      expect(screen.queryByText(t('update.unknown'))).toBeNull();
+      await fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+      expect(await screen.findByText('Copied.')).toBeInTheDocument();
+      expect(fake.clipboard).toBe(LINES);
+    });
+
+    it('in German', async () => {
+      setLanguage('de', '');
+      connection.apiLevel = 1;
+      setup();
+      render(Updates);
+      await settle();
+      expect(screen.getByTestId('update-by-hand')).toHaveTextContent('Dieses blackup ist zu alt, um sich selbst zu aktualisieren. Führe diese zwei Zeilen in einem Terminal aus.');
+      expect(screen.getByRole('button', { name: 'Kopieren' })).toBeInTheDocument();
+    });
+
+    it('says so when the lines cannot be copied', async () => {
+      connection.apiLevel = 1;
+      const fake = setup();
+      fake.writeClipboard.mockRejectedValue({ kind: 'internal', message: 'no clipboard', code: null });
+      render(Updates);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
+      expect(await screen.findByText('no clipboard')).toBeInTheDocument();
+      expect(screen.queryByText('Copied.')).toBeNull();
+    });
+
+    it.each([['not running', 'down', 1], ['new enough', 'up', 4]] as const)('not when blackup is %s', async (_, state, level) => {
+      connection.state = state;
+      connection.apiLevel = level;
+      setup();
+      render(Updates);
+      await settle();
+      expect(screen.queryByTestId('update-by-hand')).toBeNull();
+    });
+
+    it('the lines are those of the guide', () => {
+      for (const name of ['install.md', 'install.de.md']) {
+        expect(readFileSync(`../docs/guide/${name}`, 'utf8'), name).toContain(`\n${LINES}\n`);
+      }
+    });
   });
 
   it('shows an API level of 1 for a blackup without api_level', async () => {
