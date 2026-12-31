@@ -6,7 +6,7 @@ You need this when some files in a pool should not go to the other devices, or w
 
 Each pool has an ignore list. What matches it stays where it is: it is neither sent nor received. The list applies to **all devices** of the pool. If you change it on one, the others take it over.
 
-> **Careful: ignored files exist only on their own device.** If you delete, rename or move a folder on one device, the other devices keep the ignored files inside it for 7 days and then delete them. [What this means for you](#when-you-delete-a-folder-with-ignored-files-in-it)
+> **Careful: ignored files exist only on their own device.** If you delete, rename or move a folder on one device, the other devices keep the ignored files inside it for a while, normally 7 days, and then delete them. [What this means for you](#when-you-delete-a-folder-with-ignored-files-in-it)
 
 [Film: Leave files out of a pool](https://blackup.app/films/en/ignore.mp4)
 
@@ -76,11 +76,13 @@ They stay for as many days as the pool's tab "Settings" on this device says at "
 1. On the device that shows the hint, click "Open folder". On the command line, `blackup notify status` shows the path. If you look for the folder yourself: it is hidden, and in many file managers Ctrl+H shows it.
 2. Copy what you need to the place where you want it, for example into the renamed folder.
 
-Does a name end in `.kept`? blackup adds this to names that look like an earlier version, such as `a~20261231-115229.txt`. Otherwise Syncthing would delete the file there. Remove the ending when you copy the file back.
+**Does the hint say that they are kept on the hub?** Then the files are on the hub, not on your device, and "Open folder" is not offered. Copy them over before the date in the hint, for example with `scp -r blackup@hub.example.org:'<path from the hint>' ~/rescued`. Ask whoever looks after the hub if you cannot log in there.
+
+Does a name end in `.kept`? blackup adds this to names that look like an earlier version, such as `a~20261231-115229.txt`. Otherwise Syncthing would delete the file there. Remove every `.kept` at the end when you copy the file back.
 
 ### What is still deleted for good
 
-- **What is in `node_modules` and under the other names in the table above.** blackup put these lines on the list, and it takes their contents for throwaway files. A line that you have typed yourself is different: its files are always moved aside. So if you keep something of your own under such a name, delete the line, save the list, type the line again and save once more.
+- **What is in `node_modules` and under the other names in the table above.** blackup put these lines on the list, and it takes their contents for throwaway files. A line with one of these names that you typed in yourself may be treated the same way. So if you keep something of your own under such a name, delete the line, save the list, type the line again and save once more. Do both right after each other: in between these files are synced, and what reaches the other devices stays there.
 - **Ignored files on a device with version 0.8.0 or older.** Each device protects only its own files. [Update](updates.md) all of them.
 - **Ignored files on the device where you delete the folder yourself.** There blackup keeps nothing. At most they are in the trash of your file manager.
 

@@ -47,7 +47,7 @@ Nicht in einen Pool gehören:
 - **Ordner, in denen ein Programm seine eigenen Daten hält**, etwa das Profil eines Browsers. Läuft das Programm auf zwei Geräten, ändern beide dieselben Dateien.
 - **Ein Ordner, den schon ein anderer Dienst synchronisiert**, etwa Nextcloud, Dropbox oder dein eigenes Syncthing. Die beiden würden gegeneinander arbeiten.
 
-Einige Namen sind von Anfang an ausgenommen, zum Beispiel `node_modules` und `.cache`, die Programme füllen und neu füllen können. Die ganze Liste, und wie du sie änderst: [Dateien, die nicht synchronisiert werden](ignored-files.de.md).
+Einige Namen sind von Anfang an ausgenommen, zum Beispiel `node_modules` und `.cache`. Was darin liegt, können Programme jederzeit neu anlegen. Die ganze Liste, und wie du sie änderst: [Dateien, die nicht synchronisiert werden](ignored-files.de.md).
 
 ## Was schiefgehen kann
 

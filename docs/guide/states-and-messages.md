@@ -52,7 +52,7 @@ The menu of the tray icon shows the same words.
 
 ### A deleted folder stays
 
-If a folder is deleted, renamed or moved on another device, blackup moves the [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) in it aside on this one. If that does not work, the folder and the files stay where they are, and the pool shows one of these messages. Everything else in the pool goes on syncing.
+If a folder is deleted, renamed or moved on another device, blackup moves the [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) in it aside on this one. If something goes wrong, the pool shows one of these messages. Everything else in the pool goes on syncing.
 
 | Message | What it means | What to do |
 |---|---|---|

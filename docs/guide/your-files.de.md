@@ -13,7 +13,7 @@ Alle Geräte in einem Pool sollen dieselben Dateien haben. Was du auf einem Ger�
 | eine Datei anlegen | die Datei erscheint | (es gibt keinen) |
 | eine Datei ändern | die Datei wird ersetzt | auf dem Desktop, 7 Tage |
 | eine Datei löschen | die Datei wird gelöscht | auf dem Desktop, 7 Tage |
-| eine Datei oder einen Ordner umbenennen oder verschieben | dort passiert dasselbe | der Inhalt bleibt derselbe; [ignorierte Dateien](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst) im Ordner werden auf dem Desktop beiseitegelegt, 7 Tage |
+| eine Datei oder einen Ordner umbenennen oder verschieben | dort passiert dasselbe | der Inhalt bleibt derselbe; [ignorierte Dateien](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst) im Ordner werden auf dem Desktop eine Zeit lang beiseitegelegt, normalerweise 7 Tage |
 
 Schau auf die letzte Spalte. **Was du auf deinem eigenen Gerät änderst oder löschst, bewahrt dieses Gerät nicht auf.** Die anderen Geräte tun es, denn für sie kommt die Änderung von aussen. Such eine gelöschte Datei also auf einem anderen Gerät oder auf dem Hub.
 
@@ -43,7 +43,7 @@ Texte führt blackup nicht zusammen. Schreiben zwei Personen gleichzeitig im sel
 - **Du löschst Dateien auf einem Gerät, um dort Platz zu schaffen.** Dann sind sie auf allen Geräten gelöscht. Soll ein Gerät die Dateien nicht mehr haben, [verlasse dort zuerst den Pool](pool-devices.de.md#einen-pool-verlassen).
 - **Du löschst eine Datei, und eine Woche lang merkt es niemand.** Dann ist sie auf allen Geräten weg. Nur ein Hub mit Backups hat sie noch.
 - **Eine Datei wird mehrmals überschrieben, während das andere Gerät aus ist.** Das andere Gerät erhält nur den letzten Inhalt. Was dazwischen war, sieht es nie.
-- **Eine ignorierte Datei liegt in einem Ordner, den du auf einem anderen Gerät löschst, umbenennst oder verschiebst.** Dann legt das Gerät, auf dem sie liegt, sie beiseite und löscht sie nach 7 Tagen. Der Hinweis unter "Meldungen" ist leicht zu übersehen, und die Datei ist in keinem Backup. Geräte mit Version 0.8.0 oder älter löschen sie sofort. Siehe [Dateien, die nicht synchronisiert werden](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst).
+- **Eine ignorierte Datei liegt in einem Ordner, den du auf einem anderen Gerät löschst, umbenennst oder verschiebst.** Dann legt das Gerät, auf dem sie liegt, sie beiseite, bewahrt sie eine Zeit lang auf, normalerweise 7 Tage, und löscht sie dann. Der Hinweis unter "Meldungen" ist leicht zu übersehen, und die Datei ist in keinem Backup. Geräte mit Version 0.8.0 oder älter löschen sie sofort. Siehe [Dateien, die nicht synchronisiert werden](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst).
 - **Die Anzahl Tage steht auf 0.** Dann sind ersetzte und gelöschte Dateien sofort weg. Nur beiseitegelegte ignorierte Dateien bleiben trotzdem 7 Tage.
 - **Alle Geräte stehen am selben Ort.** Ein Brand oder ein Diebstahl trifft sie alle.
 

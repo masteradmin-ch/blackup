@@ -47,7 +47,7 @@ These do not belong in a pool:
 - **Folders in which a program keeps its own data**, such as the profile of a browser. If the program runs on two devices, both change the same files.
 - **A folder that another service already syncs**, such as Nextcloud, Dropbox or your own Syncthing. The two would work against each other.
 
-Some names are left out from the start, for example `node_modules` and `.cache`, which programs fill and can fill again. The whole list, and how to change it: [Files that are not synced](ignored-files.md).
+Some names are left out from the start, for example `node_modules` and `.cache`. Programs can make again what is in them at any time. The whole list, and how to change it: [Files that are not synced](ignored-files.md).
 
 ## What can go wrong
 

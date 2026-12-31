@@ -6,7 +6,7 @@ Das brauchst du, wenn einige Dateien in einem Pool nicht auf die anderen Geräte
 
 Jeder Pool hat eine Ignorierliste. Was darauf passt, bleibt, wo es ist: Es wird weder gesendet noch empfangen. Die Liste gilt für **alle Geräte** des Pools. Änderst du sie auf einem, übernehmen die anderen sie.
 
-> **Vorsicht: Ignorierte Dateien gibt es nur auf ihrem eigenen Gerät.** Wenn du auf einem Gerät einen Ordner löschst, umbenennst oder verschiebst, bewahren die anderen Geräte die ignorierten Dateien darin 7 Tage lang auf und löschen sie dann. [Was das für dich heisst](#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst)
+> **Vorsicht: Ignorierte Dateien gibt es nur auf ihrem eigenen Gerät.** Wenn du auf einem Gerät einen Ordner löschst, umbenennst oder verschiebst, bewahren die anderen Geräte die ignorierten Dateien darin eine Zeit lang auf, normalerweise 7 Tage, und löschen sie dann. [Was das für dich heisst](#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst)
 
 [Film: Dateien vom Pool ausnehmen](https://blackup.app/films/de/ignore.mp4)
 
@@ -76,11 +76,13 @@ Sie bleiben so viele Tage, wie auf diesem Gerät im Reiter "Einstellungen" des P
 1. Klicke auf dem Gerät, das den Hinweis zeigt, auf "Ordner öffnen". Auf der Kommandozeile zeigt `blackup notify status` den Pfad. Suchst du den Ordner selbst: Er ist versteckt, und in vielen Dateimanagern macht Strg+H ihn sichtbar.
 2. Kopiere, was du brauchst, dorthin, wo du es haben willst, zum Beispiel in den umbenannten Ordner.
 
-Endet ein Name auf `.kept`? Das hängt blackup an Namen, die wie eine frühere Version aussehen, zum Beispiel `a~20261231-115229.txt`. Sonst würde Syncthing die Datei dort löschen. Nimm die Endung weg, wenn du die Datei zurückkopierst.
+**Sagt der Hinweis, dass sie auf dem Hub aufbewahrt werden?** Dann sind die Dateien auf dem Hub und nicht auf deinem Gerät, und "Ordner öffnen" wird nicht angeboten. Hole sie vor dem Datum im Hinweis herüber, zum Beispiel mit `scp -r blackup@hub.example.org:'<Pfad aus dem Hinweis>' ~/gerettet`. Kannst du dich dort nicht anmelden, frag die Person, die den Hub betreut.
+
+Endet ein Name auf `.kept`? Das hängt blackup an Namen, die wie eine frühere Version aussehen, zum Beispiel `a~20261231-115229.txt`. Sonst würde Syncthing die Datei dort löschen. Nimm beim Zurückkopieren jedes `.kept` am Ende weg.
 
 ### Was weiterhin endgültig gelöscht wird
 
-- **Was in `node_modules` und unter den anderen Namen aus der Tabelle oben liegt.** Diese Zeilen hat blackup auf die Liste gesetzt, und es hält ihren Inhalt für Wegwerfdateien. Bei einer Zeile, die du selbst eingetippt hast, ist es anders: Ihre Dateien werden immer beiseitegelegt. Bewahrst du unter einem solchen Namen etwas Eigenes auf, lösche also die Zeile, speichere die Liste, tippe die Zeile neu ein und speichere noch einmal.
+- **Was in `node_modules` und unter den anderen Namen aus der Tabelle oben liegt.** Diese Zeilen hat blackup auf die Liste gesetzt, und es hält ihren Inhalt für Wegwerfdateien. Eine Zeile mit einem dieser Namen, die du selbst eingetippt hast, behandelt es vielleicht gleich. Bewahrst du unter einem solchen Namen etwas Eigenes auf, lösche also die Zeile, speichere die Liste, tippe die Zeile neu ein und speichere noch einmal. Mach beides direkt nacheinander: Dazwischen werden diese Dateien synchronisiert, und was auf den anderen Geräten ankommt, bleibt dort.
 - **Ignorierte Dateien auf einem Gerät mit Version 0.8.0 oder älter.** Jedes Gerät schützt nur seine eigenen Dateien. [Aktualisiere](updates.de.md) alle.
 - **Ignorierte Dateien auf dem Gerät, auf dem du den Ordner selbst löschst.** Dort bewahrt blackup nichts auf. Höchstens liegen sie im Papierkorb deines Dateimanagers.
 

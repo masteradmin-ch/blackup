@@ -13,7 +13,7 @@ All devices in a pool should have the same files. What you do on one device, bla
 | create a file | the file appears | (there is none) |
 | change a file | the file is replaced | on the desktop, for 7 days |
 | delete a file | the file is deleted | on the desktop, for 7 days |
-| rename or move a file or folder | it is renamed or moved | the content stays the same; [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) in the folder are moved aside on the desktop, for 7 days |
+| rename or move a file or folder | it is renamed or moved | the content stays the same; [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) in the folder are moved aside on the desktop, for a while, normally 7 days |
 
 Look at the last column. **Your own device keeps nothing of what you change or delete there yourself.** The other devices keep it, because for them the change comes from outside. So look for a deleted file on another device, or on the hub.
 
@@ -43,7 +43,7 @@ It does not merge texts. Two people who write in the same document at the same t
 - **You delete files on one device to free up space there.** Then they are deleted on all devices. If a device should no longer have the files, [leave the pool](pool-devices.md#leave-a-pool) there first.
 - **You delete a file, and nobody notices for a week.** Then it is gone from all devices. Only a hub with backups still has it.
 - **A file is overwritten several times while the other device is off.** The other device gets only the last content. It never sees what was in between.
-- **An ignored file lies in a folder that you delete, rename or move on another device.** Then the device it lies on moves it aside and deletes it after 7 days. The hint under "Messages" is easily overlooked, and the file is in no backup. Devices with version 0.8.0 or older delete it at once. See [Files that are not synced](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it).
+- **An ignored file lies in a folder that you delete, rename or move on another device.** Then the device it lies on moves it aside, keeps it for a while, normally 7 days, and then deletes it. The hint under "Messages" is easily overlooked, and the file is in no backup. Devices with version 0.8.0 or older delete it at once. See [Files that are not synced](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it).
 - **The number of days is set to 0.** Then replaced and deleted files are gone at once. Only ignored files that were moved aside still stay for 7 days.
 - **All devices are in the same place.** Fire or theft takes them all.
 

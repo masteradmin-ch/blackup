@@ -52,7 +52,7 @@ Das Menü des Symbols neben der Uhr (Tray) zeigt dieselben Worte.
 
 ### Ein gelöschter Ordner bleibt stehen
 
-Wird ein Ordner auf einem anderen Gerät gelöscht, umbenannt oder verschoben, legt blackup die [ignorierten Dateien](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst) darin auf diesem Gerät beiseite. Geht das nicht, bleiben der Ordner und die Dateien, wo sie sind, und der Pool zeigt eine dieser Meldungen. Alles andere im Pool wird weiter synchronisiert.
+Wird ein Ordner auf einem anderen Gerät gelöscht, umbenannt oder verschoben, legt blackup die [ignorierten Dateien](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst) darin auf diesem Gerät beiseite. Geht dabei etwas schief, zeigt der Pool eine dieser Meldungen. Alles andere im Pool wird weiter synchronisiert.
 
 | Meldung | Was sie heisst | Was tun |
 |---|---|---|
