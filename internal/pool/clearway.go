@@ -1,13 +1,10 @@
 package pool
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"maps"
 	"os"
 	"path"
@@ -20,8 +17,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/masteradmin-ch/blackup/internal/aside"
-	"github.com/masteradmin-ch/blackup/internal/fsutil"
-	"github.com/masteradmin-ch/blackup/internal/model"
 	"github.com/masteradmin-ch/blackup/internal/realdir"
 	"github.com/masteradmin-ch/blackup/internal/store"
 	"github.com/masteradmin-ch/blackup/internal/syncname"
@@ -34,27 +29,27 @@ import (
 // its next try, by itself. That comes a minute after the first one, later ones
 // take longer. A scan does not bring it forward (lib/model/folder.go).
 //
-// What Syncthing may delete ("(?d)") is gone by the time of the report: it does
-// that in the same walk in which it finds the other files.
+// What Syncthing may delete ("(?d)") it deletes in the same walk, before it
+// reports. So whatever is still there is in its way, also a folder with a
+// throwaway name: something in it matches an earlier line without "(?d)".
 
 // hasIgnoredText is in Syncthing's error for such a folder (2.1.3 and 2.2.0).
 const hasIgnoredText = "contains ignored files"
 
 const (
-	clearSettle  = 5 * time.Second  // from the first report to the first move
-	clearAgain   = 30 * time.Second // for files written since, until Syncthing tries again
-	clearRetry   = 10 * time.Minute // after something could not be moved
-	setJoins     = 10 * time.Minute // for how long a set takes more files
-	clearTimeout = 20 * time.Second // of one Tick, for all pools
-	sweepEvery   = time.Hour
-	defaultKeep  = 7 * 24 * time.Hour // where a pool keeps no versions
-	shownPaths   = 3                  // folders or problems that are named
+	clearSettle = 5 * time.Second  // from the first report to the first move
+	clearAgain  = 30 * time.Second // to the next look for files written since; doubles after each move
+	clearSilent = 2 * time.Hour    // several tries of Syncthing without a move
+	clearRetry  = 10 * time.Minute // after something could not be moved
+	setJoins    = 10 * time.Minute // for how long a set takes more files
+	shownPaths  = 3                // folders or problems that are named
 )
 
 // What one Tick does at most; the rest follows in the next ones.
 var (
 	maxClearFolders = 50   // reported folders
 	maxClearEntries = 1000 // files and folders asked for and moved
+	clearTimeout    = 20 * time.Second
 )
 
 // clearing is the state of clearWay. mu is held during a run and never taken
@@ -63,28 +58,35 @@ type clearing struct {
 	mu      sync.Mutex
 	reports map[string]map[string]*report // pool ID -> reported folder
 	records asideRecords
-	mono    func() time.Duration // a clock that nobody sets; a test seam
-	looked  bool                 // the last look for old sets, see sweepTime
-	wall    time.Time
-	at      time.Duration
+	// For the sets, see tendAside.
+	unfinished map[string]map[string]*unfinished // pool ID -> set
+	looked     map[string]time.Duration          // pool ID -> last look for old sets
+	clock      strictClock
+	boot       func() time.Duration // since the start of the device; a test seam
 }
 
 // report is a folder that Syncthing could not delete because of ignored files.
 type report struct {
-	seen   time.Time
-	next   time.Time       // no try before
-	stays  map[string]bool // entries done with, while a pass takes several Ticks
-	failed error           // the first one of this pass
-	issue  string
-	logged bool
+	seen    time.Time
+	next    time.Time       // no try before
+	wait    time.Duration   // after the last pass that moved something
+	active  time.Time       // the last move or failure, or seen
+	moved   bool            // something in this pass
+	told    bool            // the first move is in the log
+	stays   map[string]bool // entries done with, while a pass takes several Ticks
+	failed  error           // the first one of this pass
+	failing bool            // the last pass had one
+	issue   string
+	logged  bool
 }
 
 func newClearing(d Deps) clearing {
-	start := time.Now()
 	return clearing{
-		reports: map[string]map[string]*report{},
-		records: asideRecords{file: d.Paths.AsideFile(), log: d.Log},
-		mono:    func() time.Duration { return time.Since(start) },
+		reports:    map[string]map[string]*report{},
+		records:    asideRecords{file: d.Paths.AsideFile(), log: d.Log},
+		unfinished: map[string]map[string]*unfinished{},
+		looked:     map[string]time.Duration{},
+		boot:       sinceBoot,
 	}
 }
 
@@ -107,13 +109,13 @@ func (m *Manager) clearWay(ctx context.Context, pools []store.Pool) {
 	for id := range m.clear.reports {
 		if !slices.ContainsFunc(pools, func(p store.Pool) bool { return p.ID == id }) {
 			delete(m.clear.reports, id)
-			m.setAsideIssues(id, nil)
+			m.showAsideIssues(id)
 		}
 	}
 	if run.more {
 		m.d.Kick()
 	}
-	m.sweepAside(ctx, pools)
+	m.tendAside(ctx, pools)
 }
 
 // mayClear reports whether files in the pool may be touched now. A pause or a
@@ -168,20 +170,29 @@ func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
 		return nil
 	}
 
+	defer m.showAsideIssues(p.ID)
 	lines, err := m.d.API.Ignores(ctx, folder)
 	if err != nil {
 		return err
 	}
 	// Files that are new since the last scan become known.
 	for _, top := range topmost(due) {
-		if err := m.d.API.ScanSub(ctx, folder, top); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) { // do not hold up every Tick
-				for _, f := range due {
-					m.clear.reports[p.ID][f].next = m.d.Now().Add(clearRetry)
+		start := time.Now()
+		err := m.d.API.ScanSub(ctx, folder, top)
+		if err == nil {
+			continue
+		}
+		// It must not hold up the others in every Tick. If there was hardly any
+		// time left for it, that was not its fault.
+		if errors.Is(err, context.DeadlineExceeded) && time.Since(start) >= clearTimeout/4 {
+			for _, f := range due {
+				if rep := m.clear.reports[p.ID][f]; topOf(f, due) == top {
+					rep.fail(errors.New("it takes Syncthing too long to look through the folder"))
+					m.passDone(p, f, rep)
 				}
 			}
-			return err
 		}
+		return err
 	}
 	if errs, err = folderErrors(ctx, m.d.API, folder); err != nil {
 		return err
@@ -191,20 +202,15 @@ func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
 		return err
 	}
 	defer root.Close()
-	c := &poolClearing{run: r, p: p, root: root, folder: folder, errs: errs, lines: lines, exceptions: hasExceptions(lines)}
+	c := &poolClearing{run: r, p: p, root: root, folder: folder, errs: errs, exceptions: hasExceptions(lines)}
 	reported := reportedFolders(errs)
-	defer func() { m.setAsideIssues(p.ID, m.clear.reports[p.ID]) }()
 	for _, f := range due {
 		if !slices.Contains(reported, f) {
 			continue
 		}
 		rep := m.clear.reports[p.ID][f]
-		c.moved = false
+		c.top = topOf(f, reported)
 		done, err := c.reported(ctx, f, rep)
-		if c.moved {
-			m.d.Log.Info("moved ignored files out of a folder that was deleted on another device", "pool", p.Name, "folder", f, "set", c.set)
-			m.clear.records.add(p.ID, c.set, topOf(f, reported))
-		}
 		if err != nil {
 			return err
 		}
@@ -225,9 +231,13 @@ func (m *Manager) dueReports(p store.Pool, reported []string) []string {
 	for _, f := range reported {
 		rep := old[f]
 		if rep == nil {
-			rep = &report{seen: now, stays: map[string]bool{}}
+			rep = &report{seen: now, active: now, stays: map[string]bool{}}
 		}
 		reps[f] = rep
+		if rep.issue == "" && now.Sub(rep.active) > clearSilent {
+			rep.issue = fmt.Sprintf("%q was deleted on another device but stays here: Syncthing reports ignored files in it, and blackup finds none to move", f)
+			m.logStays(p, f, rep, errors.New("ignored files are reported in it, but none was found"))
+		}
 		switch {
 		case now.Sub(rep.seen) < clearSettle:
 			wait = true
@@ -244,30 +254,48 @@ func (m *Manager) dueReports(p store.Pool, reported []string) []string {
 			m.d.Log.Info("pool problem resolved", "pool", p.Name, "id", p.ID, "was", rep.issue)
 		}
 	}
-	m.setAsideIssues(p.ID, reps)
+	m.showAsideIssues(p.ID)
 	return due
 }
 
 // passDone notes the result for the reported folder f after all in it was looked
 // at. Syncthing goes on reporting it until its next try.
 func (m *Manager) passDone(p store.Pool, f string, rep *report) {
-	err := rep.failed
-	rep.failed, rep.stays, rep.issue = nil, map[string]bool{}, ""
+	now, err, moved := m.d.Now(), rep.failed, rep.moved
+	if moved || err != nil || rep.failing {
+		rep.active, rep.issue = now, ""
+	}
+	rep.failed, rep.stays, rep.moved, rep.failing = nil, map[string]bool{}, false, err != nil
+	if moved { // perhaps by a program that writes its files again and again
+		rep.wait = min(2*rep.wait, clearRetry)
+	}
+	rep.wait = max(rep.wait, clearAgain)
 	if err == nil {
-		rep.next = m.d.Now().Add(clearAgain)
+		rep.next = now.Add(rep.wait)
 		return
 	}
-	rep.next = m.d.Now().Add(clearRetry)
+	rep.next = now.Add(clearRetry)
 	rep.issue = fmt.Sprintf("cannot keep ignored files of %q: %v", f, err)
+	m.logStays(p, f, rep, err)
+}
+
+// logStays logs once per report why the folder f stays.
+func (m *Manager) logStays(p store.Pool, f string, rep *report, err error) {
 	if !rep.logged {
 		rep.logged = true
 		m.d.Log.Error("cannot move ignored files aside, the folder deleted on another device stays", "pool", p.Name, "id", p.ID, "folder", f, "err", err)
 	}
 }
 
-// setAsideIssues shows the problems of reps at the pool.
-func (m *Manager) setAsideIssues(id string, reps map[string]*report) {
+// showAsideIssues shows the problems with moving files aside at the pool.
+func (m *Manager) showAsideIssues(id string) {
+	reps, sets := m.clear.reports[id], m.clear.unfinished[id]
 	var issues []string
+	for _, set := range slices.Sorted(maps.Keys(sets)) {
+		if err := sets[set].err; err != nil && len(issues) < shownPaths {
+			issues = append(issues, unfinishedIssue(err))
+		}
+	}
 	for _, f := range slices.Sorted(maps.Keys(reps)) {
 		if reps[f].issue != "" && len(issues) < shownPaths {
 			issues = append(issues, reps[f].issue)
@@ -289,10 +317,9 @@ type poolClearing struct {
 	root       *os.Root
 	folder     string            // Syncthing's ID
 	errs       map[string]string // path -> Syncthing's error
-	lines      []string          // of .stignore
-	exceptions bool
-	set        string // "" until the first move
-	moved      bool   // something of the present report
+	exceptions bool              // in .stignore
+	set        string            // "" until the first move
+	top        string            // the topmost reported folder that the present one is in
 }
 
 // reported clears the reported folder f. done is false if the rest has to wait
@@ -308,30 +335,42 @@ func (c *poolClearing) reported(ctx context.Context, f string, rep *report) (don
 		return true, nil
 	}
 	defer dir.Close()
-	return c.entries(ctx, dir, f, f, rep)
+	// Without a record of the folder itself, Syncthing knows nothing here, and
+	// that it does not know an entry says nothing.
+	if _, known, ok, err := c.record(ctx, f); !known || !ok || err != nil {
+		return ok, err
+	}
+	return c.entries(ctx, dir, f, rep)
+}
+
+// record asks for this device's record of rel. ok is false if this Tick has
+// asked often enough.
+func (c *poolClearing) record(ctx context.Context, rel string) (info syncthing.FileInfo, known, ok bool, err error) {
+	if c.run.entries == 0 {
+		return info, false, false, nil
+	}
+	c.run.entries--
+	if !c.run.m.mayClear(c.p) {
+		return info, false, false, errMayNotClear
+	}
+	info, known, err = c.run.m.d.API.LocalFile(ctx, c.folder, rel)
+	return info, known && !info.None(), err == nil, err
 }
 
 // entries clears the folder at, which is dir in the pool: the reported folder f,
 // or one below it that is entered because of an exception.
-func (c *poolClearing) entries(ctx context.Context, at *os.Root, dir, f string, rep *report) (done bool, err error) {
+func (c *poolClearing) entries(ctx context.Context, at *os.Root, dir string, rep *report) (done bool, err error) {
 	list, err := fs.ReadDir(at.FS(), ".")
 	if err != nil {
 		rep.fail(err)
 	}
 	for _, e := range list {
 		rel := path.Join(dir, e.Name())
-		if rep.stays[rel] || syncname.IsTemp(e.Name()) || c.left(rel, f) {
+		if rep.stays[rel] || syncname.IsTemp(e.Name()) || c.hasError(rel) {
 			continue
 		}
-		if c.run.entries == 0 {
-			return false, nil
-		}
-		c.run.entries--
-		if !c.run.m.mayClear(c.p) {
-			return false, errMayNotClear
-		}
-		info, known, err := c.run.m.d.API.LocalFile(ctx, c.folder, rel)
-		if err != nil {
+		info, known, ok, err := c.record(ctx, rel)
+		if !ok || err != nil {
 			return false, err
 		}
 		switch {
@@ -339,7 +378,7 @@ func (c *poolClearing) entries(ctx context.Context, at *os.Root, dir, f string, 
 			rep.stays[rel] = true
 		case e.IsDir() && c.exceptions:
 			// Something in it may be shared.
-			if done, err := c.enter(ctx, at, e.Name(), rel, f, rep); err != nil || !done {
+			if done, err := c.enter(ctx, at, e.Name(), rel, rep); err != nil || !done {
 				return false, err
 			}
 		default:
@@ -349,19 +388,17 @@ func (c *poolClearing) entries(ctx context.Context, at *os.Root, dir, f string, 
 	return true, nil
 }
 
-// left reports whether an entry is not for clearWay: one with an error of its
-// own is either a reported folder, which has its own turn, or not ignored, as
-// Syncthing does not look at what it ignores. And what Syncthing may delete it
-// deletes at its next try.
-func (c *poolClearing) left(rel, f string) bool {
-	// Syncthing's answer has no invalid UTF-8.
-	_, own := c.errs[strings.ToValidUTF8(rel, "\ufffd")]
-	return own || syncthingDeletes(c.lines, strings.Split(strings.TrimPrefix(rel, f+"/"), "/"))
+// hasError reports whether an entry has an error of its own. Then it is not for
+// this pass: it is a reported folder, which has its own turn, or not ignored, as
+// Syncthing does not look at what it ignores.
+func (c *poolClearing) hasError(rel string) bool {
+	_, has := c.errs[strings.ToValidUTF8(rel, "\ufffd")] // as in Syncthing's answer
+	return has
 }
 
 // enter clears the ignored folder name in at file by file and removes it once it
 // is empty.
-func (c *poolClearing) enter(ctx context.Context, at *os.Root, name, rel, f string, rep *report) (done bool, err error) {
+func (c *poolClearing) enter(ctx context.Context, at *os.Root, name, rel string, rep *report) (done bool, err error) {
 	same, err := realdir.SameMount(at, name, c.root)
 	if err == nil && !same {
 		err = fmt.Errorf("%q is on another file system or mounted there", rel)
@@ -378,7 +415,7 @@ func (c *poolClearing) enter(ctx context.Context, at *os.Root, name, rel, f stri
 		return true, nil
 	}
 	defer sub.Close()
-	if done, err = c.entries(ctx, sub, rel, f, rep); err != nil || !done {
+	if done, err = c.entries(ctx, sub, rel, rep); err != nil || !done {
 		return done, err
 	}
 	// Only an empty folder goes, never a file that took its name.
@@ -412,10 +449,10 @@ func (c *poolClearing) move(rel string, rep *report) {
 		c.set = currentSet(c.root, c.run.m.d.Now())
 	}
 	set := c.set
-	err := aside.Move(c.root, set, rel)
+	err := moveAside(c.root, set, rel)
 	if errors.Is(err, aside.ErrStays) && (errors.Is(err, fs.ErrExist) || errors.Is(err, realdir.ErrNoFolder)) {
 		set = freeSet(c.root, c.run.m.d.Now())
-		err = aside.Move(c.root, set, rel)
+		err = moveAside(c.root, set, rel)
 	}
 	switch {
 	case errors.Is(err, aside.ErrStays):
@@ -428,17 +465,22 @@ func (c *poolClearing) move(rel string, rep *report) {
 		rep.stays[rel] = true
 		return
 	case err != nil:
-		// Something is half done. Either all is still here, some files with a
-		// longer name, and the next try moves them like that; or it is in the
-		// set, where a file may lack its suffix.
 		c.run.m.d.Log.Error("moving ignored files aside was not finished", "pool", c.p.Name, "path", rel, "set", set, "err", err)
-		rep.fail(err)
-		rep.stays[rel] = true
 		if _, lerr := c.root.Lstat(path.Join(aside.Dir, set, rel)); lerr != nil {
+			// All is still here, some files with a longer name. The next try
+			// moves them like that.
+			rep.fail(err)
+			rep.stays[rel] = true
 			return
 		}
+		c.run.m.toFinish(c.p.ID, set) // later in this Tick
 	}
-	c.set, c.moved = set, true
+	c.set, rep.moved, rep.active = set, true, c.run.m.d.Now()
+	c.run.m.clear.records.add(c.p.ID, set, c.top)
+	if !rep.told {
+		rep.told = true
+		c.run.m.d.Log.Info("moving ignored files out of a folder that was deleted on another device", "pool", c.p.Name, "folder", c.top, "set", set)
+	}
 }
 
 // currentSet is the newest set if it is young enough, else a new one.
@@ -538,240 +580,4 @@ func hasExceptions(lines []string) bool {
 		flags, pattern := cutFlags(l)
 		return strings.Contains(flags, "!") || strings.HasPrefix(pattern, includeLine)
 	})
-}
-
-// syncthingDeletes reports whether Syncthing itself deletes an entry with the
-// folder it is in: a throwaway name. names is the path from the reported folder
-// on. The first line that matches counts for Syncthing, so in doubt about an
-// earlier one the answer is no.
-func syncthingDeletes(lines, names []string) bool {
-	last := names[len(names)-1]
-	for _, l := range lines {
-		flags, pattern := cutFlags(l)
-		switch {
-		case pattern == "", strings.HasPrefix(pattern, "//"):
-			continue
-		case strings.HasPrefix(pattern, "#"):
-			return false // another escape character, or another file
-		case flags == deletable && throwaway[pattern]:
-			if ok, _ := path.Match(pattern, last); ok {
-				return true
-			}
-			continue
-		}
-		if slices.ContainsFunc(names, func(n string) bool { return mayMatch(pattern, n) }) {
-			return false
-		}
-	}
-	return false
-}
-
-// mayMatch reports whether the last part of a pattern can be for name.
-func mayMatch(pattern, name string) bool {
-	last := path.Base(pattern)
-	if strings.Contains(last, "**") || strings.ContainsAny(last, `{\[`) {
-		return true
-	}
-	ok, err := path.Match(strings.ToLower(last), strings.ToLower(name))
-	return ok || err != nil
-}
-
-// keepAside is how long the sets of a pool are kept. Nobody chose to delete these
-// files, so that "no versions" does not count.
-func keepAside(p store.Pool) time.Duration {
-	if s := KeepVersions(p); s > 0 {
-		return time.Duration(s) * time.Second
-	}
-	return defaultKeep
-}
-
-// sweepAside deletes the sets that are old enough, and forgets what is recorded
-// about sets that are gone.
-func (m *Manager) sweepAside(ctx context.Context, pools []store.Pool) {
-	first := !m.clear.looked
-	now, due := m.sweepTime()
-	if !due && !first {
-		return
-	}
-	for _, p := range pools {
-		if ctx.Err() != nil || !m.mayClear(p) {
-			continue
-		}
-		root, err := os.OpenRoot(p.Path)
-		if err != nil {
-			continue
-		}
-		if due {
-			removed, err := aside.Sweep(root, now, keepAside(p))
-			if len(removed) > 0 {
-				m.d.Log.Info("deleted old files that were moved aside", "pool", p.Name, "sets", removed)
-			}
-			if err != nil {
-				m.mu.Lock()
-				m.logOnce(slog.LevelWarn, p.ID+"\x00aside-sweep", "cannot delete old files that were moved aside", "pool", p.Name, "err", err)
-				m.mu.Unlock()
-			}
-		}
-		if sets, err := aside.Sets(root); err == nil && m.mayClear(p) { // still the folder of the pool
-			m.clear.records.keep(p.ID, sets)
-		}
-		root.Close()
-	}
-	m.clear.records.keepPools(func(id string) bool { _, ok := m.d.Store.Get(id); return ok })
-}
-
-// sweepTime says once an hour, but not at the first look, that sets may be
-// deleted, and by which time: that of the clock, but no later than the previous
-// look plus what has passed since. So a clock that jumps ahead deletes nothing
-// at once.
-func (m *Manager) sweepTime() (now time.Time, due bool) {
-	c := &m.clear
-	wall, at := m.d.Now().Round(0), c.mono() // Round: only the date counts
-	since := at - c.at
-	if c.looked && since < sweepEvery {
-		return time.Time{}, false
-	}
-	now, due = wall, c.looked
-	if limit := c.wall.Add(since); due && limit.Before(now) {
-		now = limit
-	}
-	c.looked, c.wall, c.at = true, wall, at
-	return now, due
-}
-
-// AsideSets lists the sets of files moved aside in all pools, also while paused:
-// by name of the pool, the newest first.
-func (m *Manager) AsideSets(ctx context.Context) []model.AsideSet {
-	out := []model.AsideSet{}
-	for _, p := range m.d.Store.Pools() {
-		if ctx.Err() != nil || p.Status != store.StatusMember {
-			continue
-		}
-		root, err := os.OpenRoot(p.Path)
-		if err != nil {
-			continue
-		}
-		sets, _ := aside.Sets(root)
-		for _, s := range sets {
-			paths := m.clear.records.get(p.ID, s.Name)
-			top := namesIn(root, path.Join(aside.Dir, s.Name))
-			if len(top) == 0 {
-				continue // Syncthing removes it, being empty
-			}
-			if len(paths) == 0 {
-				paths = top
-			}
-			n := min(len(paths), shownPaths)
-			out = append(out, model.AsideSet{
-				PoolID: p.ID, Pool: p.Name, Folder: filepath.Join(p.Path, aside.Dir, s.Name),
-				Paths: paths[:n], More: len(paths) - n, At: s.At, Until: s.At.Add(keepAside(p)),
-			})
-		}
-		root.Close()
-	}
-	return out
-}
-
-// namesIn lists what is in the folder dir, sorted.
-func namesIn(root *os.Root, dir string) []string {
-	at, _, err := realdir.Open(root, dir, realdir.Fail, 0)
-	if err != nil {
-		return nil
-	}
-	defer at.Close()
-	entries, _ := fs.ReadDir(at.FS(), ".")
-	var out []string
-	for _, e := range entries {
-		out = append(out, e.Name())
-	}
-	return out
-}
-
-// asideRecords remembers which folders, deleted on another device, the sets
-// belong to. It is not in the pool, where anybody could change it.
-type asideRecords struct {
-	mu     sync.Mutex
-	file   string
-	log    *slog.Logger
-	loaded bool
-	pools  map[string]map[string][]string // pool ID -> set -> folders, sorted
-}
-
-// load reads the file once. The caller holds mu.
-func (r *asideRecords) load() {
-	if r.loaded {
-		return
-	}
-	r.loaded = true
-	b, err := os.ReadFile(r.file)
-	if err == nil {
-		err = json.Unmarshal(b, &r.pools)
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		r.log.Warn("cannot read which folders the files moved aside belong to", "err", err)
-	}
-	if r.pools == nil {
-		r.pools = map[string]map[string][]string{}
-	}
-}
-
-func (r *asideRecords) save() {
-	b, err := json.MarshalIndent(r.pools, "", "  ")
-	if err == nil {
-		err = fsutil.WriteFileAtomic(r.file, append(b, '\n'), 0o600)
-	}
-	if err != nil {
-		r.log.Warn("cannot remember which folders the files moved aside belong to", "err", err)
-	}
-}
-
-func (r *asideRecords) get(pool, set string) []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.load()
-	return slices.Clone(r.pools[pool][set])
-}
-
-func (r *asideRecords) add(pool, set, folder string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.load()
-	old := r.pools[pool][set]
-	now := slices.Clone(old)
-	if i, found := slices.BinarySearchFunc(now, folder, cmp.Compare[string]); !found {
-		now = topmost(slices.Insert(now, i, folder))
-	}
-	if slices.Equal(old, now) {
-		return
-	}
-	if r.pools[pool] == nil {
-		r.pools[pool] = map[string][]string{}
-	}
-	r.pools[pool][set] = now
-	r.save()
-}
-
-// keep forgets the sets of the pool that are not in sets.
-func (r *asideRecords) keep(pool string, sets []aside.Set) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.load()
-	n := len(r.pools[pool])
-	maps.DeleteFunc(r.pools[pool], func(name string, _ []string) bool {
-		return !slices.ContainsFunc(sets, func(s aside.Set) bool { return s.Name == name })
-	})
-	if len(r.pools[pool]) != n {
-		r.save()
-	}
-}
-
-func (r *asideRecords) keepPools(there func(id string) bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.load()
-	n := len(r.pools)
-	maps.DeleteFunc(r.pools, func(id string, _ map[string][]string) bool { return !there(id) })
-	if len(r.pools) != n {
-		r.save()
-	}
 }

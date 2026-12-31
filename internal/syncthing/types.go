@@ -202,6 +202,7 @@ type Event struct {
 
 // FileInfo is what this device's Syncthing database records for one file.
 type FileInfo struct {
+	Name string `json:"name"`
 	// ModifiedBy is the short ID of the device that made this version.
 	ModifiedBy string    `json:"modifiedBy"`
 	Modified   time.Time `json:"modified"`
@@ -213,6 +214,10 @@ type FileInfo struct {
 	// device that ever changed it.
 	Version []string `json:"version"`
 }
+
+// None reports whether this device has no record of the file: Syncthing sends an
+// empty one if others have it.
+func (f FileInfo) None() bool { return f.Name == "" && len(f.Version) == 0 }
 
 // ChangedAt is when the device shortID last changed the file, in Unix
 // seconds by that device's clock: Syncthing sets a device's counter to the

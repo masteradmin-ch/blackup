@@ -53,7 +53,7 @@ func TestBindMountStays(t *testing.T) {
 
 	mustStay(t, dir, root, "d")
 	mustStay(t, dir, root, "d/sub/mounted")
-	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour)
+	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, always)
 	if err == nil || errors.Is(err, os.ErrNotExist) || len(removed) != 0 {
 		t.Errorf("%q %v", removed, err)
 	}

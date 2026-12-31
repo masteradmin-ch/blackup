@@ -450,7 +450,8 @@ func (c *Client) Browse(ctx context.Context, folder string) ([]TreeEntry, error)
 }
 
 // LocalFile returns this device's own record of file (relative,
-// slash-separated) in folder; ok is false if Syncthing does not know it.
+// slash-separated) in folder; ok is false if no device has one. If only others
+// have one, ok is true and the info is None.
 func (c *Client) LocalFile(ctx context.Context, folder, file string) (FileInfo, bool, error) {
 	var out struct {
 		Local FileInfo `json:"local"`

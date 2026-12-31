@@ -576,3 +576,20 @@ func TestFolderErrors(t *testing.T) {
 		t.Fatalf("unknown folder: err = %v", err)
 	}
 }
+
+// Syncthing answers 200 also if only other devices have the file; what this one
+// has is empty then.
+func TestLocalFileOnlyElsewhere(t *testing.T) {
+	const others = `{"availability":[{"id":"X","fromTemporary":false}],"global":{"name":"a","size":8,"version":["XXXXXXX:1"]},`
+	for local, want := range map[string]bool{
+		`{"deleted":false,"ignored":false,"invalid":false,"localFlags":0,"modified":"1970-01-01T01:00:00+01:00","modifiedBy":"","name":"","size":0,"type":"FILE_INFO_TYPE_FILE","version":[]}`: false,
+		`{"name":"a","version":[]}`:                           true, // in conflict with the others
+		`{"name":"a","deleted":true,"version":["XXXXXXX:1"]}`: true,
+	} {
+		c, _ := testServer(t, func(*http.Request) (int, string) { return 200, others + `"local":` + local + "}" })
+		info, ok, err := c.LocalFile(context.Background(), "bk-x", "a")
+		if err != nil || !ok || info.None() == want {
+			t.Errorf("%s: %+v %v %v", local, info, ok, err)
+		}
+	}
+}

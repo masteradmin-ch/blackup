@@ -28,7 +28,7 @@ type clearEnv struct {
 	*env
 	id, dir string
 	log     *bytes.Buffer
-	mono    time.Duration
+	boot    time.Duration
 }
 
 func newClearEnv(t *testing.T, ignores ...string) *clearEnv {
@@ -42,13 +42,13 @@ func newClearEnv(t *testing.T, ignores ...string) *clearEnv {
 	}
 	noErr(t, os.Mkdir(filepath.Join(dir, ".stfolder"), 0o755))
 	c := &clearEnv{env: e, id: id, dir: dir, log: captureLog(e)}
-	c.useMono()
+	c.useBoot()
 	e.fake.StatusM[c.folder()] = syncthing.FolderStatus{State: "idle"}
 	tick(t, e)
 	return c
 }
 
-func (c *clearEnv) useMono() { c.m.clear.mono = func() time.Duration { return c.mono } }
+func (c *clearEnv) useBoot() { c.m.clear.boot = func() time.Duration { return c.boot } }
 
 func (c *clearEnv) folder() string { return DataFolderID(c.id) }
 
@@ -72,7 +72,7 @@ func (c *clearEnv) report(folders ...string) {
 
 func (c *clearEnv) know(rels ...string) {
 	for _, r := range rels {
-		c.fake.LocalFileM[c.folder()+"/"+r] = syncthing.FileInfo{Size: 1}
+		c.fake.LocalFileM[c.folder()+"/"+r] = syncthing.FileInfo{Name: r, Size: 1}
 	}
 }
 
@@ -222,17 +222,18 @@ func TestClearWay(t *testing.T) {
 	})
 
 	t.Run("entries", func(t *testing.T) {
-		c := newClearEnv(t, "build", "gone", "(?d)node_modules", "(?d)*.swp")
-		c.write(t, "House/build/x", "House/gone/x", "House/once/x", "House/node_modules/x", "House/a.swp", "House/unreadable/x", "House/.syncthing.x.tmp", "House/new")
+		c := newClearEnv(t, "build", "gone")
+		c.write(t, "House/build/x", "House/gone/x", "House/once/x", "House/elsewhere/x", "House/unreadable/x", "House/.syncthing.x.tmp", "House/new")
 		c.report("House")
 		c.fake.ErrorsM[c.folder()] = append(c.fake.ErrorsM[c.folder()], syncthing.FolderError{Path: "House/unreadable", Error: "scan: permission denied"})
-		c.fake.LocalFileM[c.folder()+"/House/gone"] = syncthing.FileInfo{Ignored: true}
-		c.fake.LocalFileM[c.folder()+"/House/once"] = syncthing.FileInfo{Deleted: true}
+		c.fake.LocalFileM[c.folder()+"/House/gone"] = syncthing.FileInfo{Name: "House/gone", Ignored: true}
+		c.fake.LocalFileM[c.folder()+"/House/once"] = syncthing.FileInfo{Name: "House/once", Deleted: true}
+		c.fake.LocalFileM[c.folder()+"/House/elsewhere"] = syncthing.FileInfo{} // only others have it
 		tick(t, c.env)
 		c.pass(t)
 		at := c.clock.Now()
-		c.want(t, inSet(at, "House/build/x"), inSet(at, "House/gone/x"), inSet(at, "House/once/x"), inSet(at, "House/new"),
-			"House/node_modules/x", "House/a.swp", "House/unreadable/x", "House/.syncthing.x.tmp")
+		c.want(t, inSet(at, "House/build/x"), inSet(at, "House/gone/x"), inSet(at, "House/once/x"), inSet(at, "House/elsewhere/x"), inSet(at, "House/new"),
+			"House/unreadable/x", "House/.syncthing.x.tmp")
 	})
 
 	t.Run("Syncthing does not answer", func(t *testing.T) {
@@ -456,7 +457,7 @@ func (c *clearEnv) putSet(t *testing.T, at time.Time) string {
 func (c *clearEnv) later(t *testing.T, d time.Duration) {
 	t.Helper()
 	c.clock.Advance(d)
-	c.mono += d
+	c.boot += d
 	tick(t, c.env)
 }
 
@@ -487,23 +488,171 @@ func TestSweepDays(t *testing.T) {
 	}
 }
 
+func TestStrictClock(t *testing.T) {
+	const day, year = 24 * time.Hour, 365 * 24 * time.Hour
+	start := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	type step struct {
+		pass  time.Duration // since the last look, for real
+		looks int
+		wrong time.Duration // of the device's clock
+		want  time.Duration // error of the result, at every one of these looks
+	}
+	for name, steps := range map[string][]step{
+		"right":               {{time.Minute, 5000, 0, 0}},
+		"ahead for a while":   {{time.Hour, 2, 0, 0}, {time.Hour, 23, year, 0}, {time.Hour, 50, 0, 0}},
+		"ahead twice":         {{time.Hour, 2, 0, 0}, {time.Hour, 20, year, 0}, {time.Hour, 1, 0, 0}, {time.Hour, 20, year, 0}},
+		"ahead more and more": {{time.Hour, 20, day, 0}, {time.Hour, 20, 2 * day, 0}, {time.Hour, 20, 3 * day, 0}},
+		"ahead for good":      {{time.Hour, 24, year, 0}, {time.Hour, 5, year, year}, {time.Hour, 5, 0, 0}},
+		"behind":              {{time.Hour, 5, -year, -year}, {time.Hour, 24, 0, -year}, {time.Hour, 5, 0, 0}},
+		"sleep":               {{time.Hour, 2, 0, 0}, {10 * day, 1, 0, 0}, {time.Hour, 2, 0, 0}},
+		"reading them takes":  {{time.Hour, 50, 40 * time.Millisecond, 0}, {time.Hour, 20, year, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c strictClock
+			real, boot := start, 5*time.Hour
+			c.now(real, boot)
+			for i, s := range steps {
+				for n := range s.looks {
+					real, boot = real.Add(s.pass), boot+s.pass
+					if got := c.now(real.Add(s.wrong), boot).Sub(real); got != s.want {
+						t.Fatalf("step %d, look %d: wrong by %v, want %v", i, n, got, s.want)
+					}
+				}
+			}
+		})
+	}
+	// The usual case: the first look is at a wrong time, before it is set.
+	var c strictClock
+	c.now(start.Add(-year), 0)
+	for h := range 24 {
+		if got := c.now(start.Add(time.Duration(h)*time.Hour), time.Duration(h)*time.Hour); got.After(start.Add(-year + day)) {
+			t.Fatalf("believed after %d hours", h)
+		}
+	}
+	if got := c.now(start.Add(day), day); !got.Equal(start.Add(day)) {
+		t.Fatalf("behind for good: %v", got)
+	}
+}
+
+func TestSinceBoot(t *testing.T) {
+	a := sinceBoot()
+	time.Sleep(2 * time.Millisecond)
+	if b := sinceBoot(); a <= 0 || b-a < time.Millisecond || b-a > time.Minute {
+		t.Fatalf("%v, then %v", a, b)
+	}
+}
+
 func TestSweepClock(t *testing.T) {
 	c := newClearEnv(t)
 	set := c.putSet(t, c.clock.Now())
 	ancient := c.putSet(t, c.clock.Now().AddDate(-1, 0, 0))
 	// The first look after a start deletes nothing, whatever the clock says.
 	c.reopen(t)
-	c.useMono()
+	c.useBoot()
 	tick(t, c.env)
 	c.want(t, set, ancient)
-	// The clock jumps ahead, and back before the next look.
+	// The clock is ahead for some looks.
 	c.clock.Advance(365 * 24 * time.Hour)
-	c.mono += time.Hour
-	tick(t, c.env)
-	c.want(t, set)
+	for range 5 {
+		c.later(t, time.Hour)
+		c.want(t, set)
+	}
 	c.clock.Advance(-365 * 24 * time.Hour)
 	c.later(t, time.Hour)
 	c.want(t, set)
+	c.later(t, 7*24*time.Hour) // asleep
+	c.want(t)
+}
+
+// The hour counts for each pool, from its own last look.
+func TestSweepSkippedPool(t *testing.T) {
+	c := newClearEnv(t)
+	marker := filepath.Join(c.dir, ".stfolder")
+	c.later(t, 30*time.Minute)
+	old := c.putSet(t, c.clock.Now().AddDate(0, 0, -8))
+	noErr(t, os.Remove(marker))
+	c.later(t, 45*time.Minute)
+	c.want(t, old)
+	noErr(t, os.Mkdir(marker, 0o755))
+	c.later(t, time.Minute)
+	c.want(t)
+}
+
+// A pause that begins between two sets ends the sweep; it goes on afterwards.
+func TestSweepPaused(t *testing.T) {
+	c := newClearEnv(t)
+	c.putSet(t, c.clock.Now().AddDate(0, 0, -8))
+	second := c.putSet(t, c.clock.Now().AddDate(0, 0, -9))
+	paused := false
+	c.m.d.Paused = func() bool {
+		entries, _ := os.ReadDir(filepath.Join(c.dir, aside.Dir))
+		return paused && len(entries) < 2
+	}
+	paused = true
+	c.later(t, time.Hour)
+	c.want(t, second)
+	paused = false
+	c.later(t, time.Second)
+	c.want(t)
+}
+
+func TestFinishAsideSets(t *testing.T) {
+	const bare = "House/build/a~20260101-120000.txt"
+	t.Run("after a crash", func(t *testing.T) {
+		c := newClearEnv(t)
+		at := c.clock.Now()
+		p := filepath.Join(c.dir, aside.Dir, aside.SetName(at), bare)
+		noErr(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		noErr(t, os.WriteFile(p, []byte("x"), 0o600))
+		c.reopen(t)
+		tick(t, c.env)
+		if b, err := os.ReadFile(p + ".kept"); err != nil || string(b) != "x" {
+			t.Fatal(err)
+		}
+	})
+	t.Run("after a move that was not finished", func(t *testing.T) {
+		defer func() { moveAside, finishSet = aside.Move, aside.FinishSet }()
+		boom := errors.New("no suffix")
+		moveAside = func(root *os.Root, set, rel string) error {
+			if err := aside.Move(root, set, rel); err != nil {
+				return err
+			}
+			return boom
+		}
+		tries, fails := 0, true
+		finishSet = func(root *os.Root, set string) error {
+			tries++
+			if fails {
+				return boom
+			}
+			return aside.FinishSet(root, set)
+		}
+		c := newClearEnv(t, "build")
+		c.write(t, "House/build/x")
+		c.report("House")
+		tick(t, c.env)
+		c.pass(t)
+		c.want(t, inSet(c.clock.Now(), "House/build/x"))
+		if s := c.m.AsideSets(context.Background()); len(s) != 1 || !slices.Equal(s[0].Paths, []string{"House"}) {
+			t.Errorf("sets = %+v", s)
+		}
+		c.report()
+		for range 19 {
+			c.pass(t)
+		}
+		if got := c.error(t); !strings.Contains(got, "not safe yet: no suffix") || tries != 2 {
+			t.Errorf("issue = %q after %d tries", got, tries)
+		}
+		if n := strings.Count(c.log.String(), "not safe yet"); n != 1 {
+			t.Errorf("%d log lines", n)
+		}
+		fails = false
+		c.pass(t)
+		c.pass(t)
+		if got := c.error(t); got != "" || tries != 3 {
+			t.Errorf("issue = %q after %d tries", got, tries)
+		}
+	})
 }
 
 func TestAsideRecords(t *testing.T) {
@@ -538,7 +687,7 @@ func TestAsideRecords(t *testing.T) {
 	marker := filepath.Join(c.dir, ".stfolder")
 	noErr(t, os.Remove(marker))
 	c.reopen(t)
-	c.useMono()
+	c.useBoot()
 	tick(t, c.env)
 	if got := c.m.clear.records.get(c.id, "20200101-000000"); len(got) != 1 {
 		t.Error("record lost while the folder was not there")
@@ -555,30 +704,155 @@ func TestAsideRecords(t *testing.T) {
 	}
 }
 
-func TestSyncthingDeletes(t *testing.T) {
-	for _, tc := range []struct {
-		lines, rel string
-		want       bool
-	}{
-		{"(?d)node_modules", "node_modules", true},
-		{"build,(?d)node_modules", "node_modules", true},
-		{"(?d)*.swp", "a.swp", true},
-		{"// a comment,,(?d).venv", ".venv", true},
-		{"node_modules", "node_modules", false},
-		{"/House/node_modules,(?d)node_modules", "node_modules", false}, // the first line counts
-		{"*_modules,(?d)node_modules", "node_modules", false},
-		{"(?i)NODE_modules,(?d)node_modules", "node_modules", false},
-		{"/House/**,(?d)node_modules", "node_modules", false},
-		{"{a,node_modules},(?d)node_modules", "node_modules", false},
-		{"!node_modules,(?d)node_modules", "node_modules", false},
-		{"#escape=|,(?d)node_modules", "node_modules", false},
-		{"build,(?d)node_modules", "build/node_modules", false},
-		{"(?d)node_modules,build", "build/node_modules", true},
-		{"(?d)build", "build", false}, // never written by blackup
-	} {
-		if got := syncthingDeletes(strings.Split(tc.lines, ","), strings.Split(tc.rel, "/")); got != tc.want {
-			t.Errorf("%q for %q = %v", tc.lines, tc.rel, got)
+// The list of a pool made by v0.8.0: "build" stands before ".next", so that
+// Syncthing may delete .next, but not build in it, and so neither of them.
+func TestClearWayThrowaway(t *testing.T) {
+	old := []string{"(?d)node_modules", "(?d)target", "(?d)dist", "(?d)build", "(?d).next", "(?d).cache", "(?d)*.swp"}
+	for name, list := range map[string][]string{"whole": old, "file by file": append([]string{"!/Other/keep"}, old...)} {
+		t.Run(name, func(t *testing.T) {
+			c := newClearEnv(t, list...)
+			c.write(t, "House/.next/build/x", "House/.cache/y", "House/a.swp")
+			c.report("House")
+			tick(t, c.env)
+			c.pass(t)
+			at := c.clock.Now()
+			c.want(t, inSet(at, "House/.next/build/x"), inSet(at, "House/.cache/y"), inSet(at, "House/a.swp"))
+			if left, _ := os.ReadDir(filepath.Join(c.dir, "House")); len(left) != 0 {
+				t.Errorf("left in House: %v", left)
+			}
+		})
+	}
+}
+
+// A program writes its file again as soon as it is gone.
+func TestClearWayWrittenAgain(t *testing.T) {
+	c := newClearEnv(t, "build")
+	c.report("House")
+	tick(t, c.env)
+	for range 120 {
+		c.write(t, "House/build/x")
+		c.clock.Advance(30 * time.Second)
+		tick(t, c.env)
+	}
+	// 0.5, 1, 2, 4, 8 and then 10 minutes apart
+	if sets := c.m.AsideSets(context.Background()); len(sets) < 6 || len(sets) > 10 {
+		t.Errorf("%d sets in an hour", len(sets))
+	} else {
+		for _, s := range sets {
+			if !slices.Equal(s.Paths, []string{"House"}) {
+				t.Errorf("set %s names %q", s.Folder, s.Paths)
+			}
 		}
+	}
+	if n := strings.Count(c.log.String(), "moving ignored files out"); n != 1 {
+		t.Errorf("%d log lines", n)
+	}
+}
+
+// Files go into two sets in one pass; both name the folder.
+func TestClearWayTwoSets(t *testing.T) {
+	c := newClearEnv(t, "a", "b")
+	c.write(t, "House/a", "House/b")
+	c.report("House")
+	tick(t, c.env)
+	c.clock.Advance(time.Minute)
+	taken := aside.SetName(c.clock.Now().Add(-10 * time.Second))
+	c.write(t, filepath.Join(aside.Dir, taken, "House/b"))
+	noErr(t, os.WriteFile(filepath.Join(c.dir, aside.Dir, taken, "House/b"), []byte("content of House/b"), 0o600))
+	tick(t, c.env)
+	sets := c.m.AsideSets(context.Background())
+	if len(sets) != 2 || !slices.Equal(sets[0].Paths, []string{"House"}) || !slices.Equal(sets[1].Paths, []string{"House"}) {
+		t.Fatalf("sets = %+v", sets)
+	}
+	if got := c.m.clear.records.get(c.id, taken); !slices.Equal(got, []string{"House"}) {
+		t.Errorf("record of the first set: %q", got)
+	}
+}
+
+// Without a record of the reported folder, "unknown" says nothing about what is
+// in it.
+func TestClearWayUnknownFolder(t *testing.T) {
+	c := newClearEnv(t, "build")
+	c.write(t, "House/build/x")
+	c.report("House")
+	delete(c.fake.LocalFileM, c.folder()+"/House")
+	tick(t, c.env)
+	c.pass(t)
+	c.pass(t)
+	c.want(t, "House/build/x")
+}
+
+// The report stays although there is nothing to move and nothing failed.
+func TestClearWayNothingFound(t *testing.T) {
+	c := newClearEnv(t, "build")
+	c.write(t, "House/known.txt", "House/build/x")
+	c.know("House/known.txt")
+	c.report("House")
+	tick(t, c.env)
+	c.pass(t)
+	for range 119 {
+		c.pass(t)
+	}
+	if got := c.error(t); got != "" {
+		t.Fatalf("issue within 2 h of the last move: %q", got)
+	}
+	for range 30 {
+		c.pass(t)
+	}
+	if got := c.error(t); !strings.Contains(got, `"House"`) {
+		t.Fatalf("issue = %q", got)
+	}
+	if n := strings.Count(c.log.String(), "level=ERROR"); n != 1 {
+		t.Errorf("%d log lines:\n%s", n, c.log)
+	}
+	c.report()
+	c.pass(t)
+	if got := c.error(t); got != "" {
+		t.Errorf("issue still %q", got)
+	}
+}
+
+// slowScan is a Syncthing that does not finish the scan of one folder.
+type slowScan struct {
+	syncthing.API
+	sub string
+}
+
+func (s slowScan) ScanSub(ctx context.Context, folder, sub string) error {
+	if sub != s.sub {
+		return s.API.ScanSub(ctx, folder, sub)
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestClearWayScanTimeout(t *testing.T) {
+	defer func(d time.Duration) { clearTimeout = d }(clearTimeout)
+	clearTimeout = 300 * time.Millisecond
+	c := newClearEnv(t, "build")
+	c.write(t, "House/build/x", "Shed/build/x")
+	c.report("House", "Shed")
+	tick(t, c.env)
+	c.m.d.API = slowScan{c.fake, "House"}
+	c.pass(t)
+	if got := c.error(t); !strings.HasPrefix(got, `cannot keep ignored files of "House": `) || strings.Contains(got, "Shed") {
+		t.Errorf("issue = %q", got)
+	}
+	c.pass(t) // the other folder does not have to wait for it
+	c.want(t, "House/build/x", inSet(c.clock.Now(), "Shed/build/x"))
+}
+
+func TestAsideSetsWithoutFiles(t *testing.T) {
+	c := newClearEnv(t, "build")
+	noErr(t, os.MkdirAll(filepath.Join(c.dir, "House/build/a/b"), 0o755))
+	c.report("House")
+	tick(t, c.env)
+	c.pass(t)
+	if _, err := os.Stat(filepath.Join(c.dir, "House/build")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("not moved")
+	}
+	if s := c.m.AsideSets(context.Background()); len(s) != 0 {
+		t.Errorf("sets = %+v", s)
 	}
 }
 

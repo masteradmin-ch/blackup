@@ -20,6 +20,8 @@ import (
 
 const set = "20261231-115229"
 
+func always() bool { return true }
+
 func newPool(t *testing.T) (string, *os.Root) {
 	t.Helper()
 	dir := t.TempDir()
@@ -352,7 +354,7 @@ func TestOtherFileSystemStays(t *testing.T) {
 	mustStay(t, dir, root, "d")
 	mustStay(t, dir, root, "d/mounted")
 	at := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
-	if removed, err := Sweep(root, at, time.Hour); err == nil || len(removed) != 0 {
+	if removed, err := Sweep(root, at, time.Hour, always); err == nil || len(removed) != 0 {
 		t.Fatalf("%q %v", removed, err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, Dir, "20260101-000000/mounted/c")); err != nil {
@@ -449,7 +451,7 @@ func TestSets(t *testing.T) {
 		if sets, err := Sets(root); err != nil || sets == nil || len(sets) != 0 {
 			t.Fatalf("%#v %v", sets, err)
 		}
-		if removed, err := Sweep(root, time.Now(), time.Hour); err != nil || removed == nil || len(removed) != 0 {
+		if removed, err := Sweep(root, time.Now(), time.Hour, always); err != nil || removed == nil || len(removed) != 0 {
 			t.Fatalf("%#v %v", removed, err)
 		}
 	}
@@ -503,18 +505,18 @@ func TestSweep(t *testing.T) {
 	chmod(t, in(set+"/closed"), 0)
 
 	for _, now := range []time.Time{at.Add(-365 * 24 * time.Hour), at.Add(-time.Second), at, at.Add(week - time.Second)} {
-		if removed, err := Sweep(root, now, week); err != nil || len(removed) != 0 {
+		if removed, err := Sweep(root, now, week, always); err != nil || len(removed) != 0 {
 			t.Fatalf("%v: %q %v", now, removed, err)
 		}
 	}
 	// Without a time to keep them it is a mistake of the caller.
 	for _, keep := range []time.Duration{0, -time.Second} {
-		if removed, err := Sweep(root, at.Add(week), keep); err == nil || len(removed) != 0 {
+		if removed, err := Sweep(root, at.Add(week), keep, always); err == nil || len(removed) != 0 {
 			t.Fatalf("keep %v: %q %v", keep, removed, err)
 		}
 	}
 	now := at.Add(week).In(time.FixedZone("test", -11*3600))
-	if removed, err := Sweep(root, now, week); err != nil || !reflect.DeepEqual(removed, []string{set}) {
+	if removed, err := Sweep(root, now, week, always); err != nil || !reflect.DeepEqual(removed, []string{set}) {
 		t.Fatalf("%q %v", removed, err)
 	}
 	names := []string{}
@@ -541,7 +543,7 @@ func TestSweepGoesOn(t *testing.T) {
 		write(t, dir, fmt.Sprintf("%s/2026010%d-000000/d%d/a", Dir, i+1, i+1))
 	}
 	sameMount = func(_ *os.Root, name string, _ *os.Root) (bool, error) { return name != "d2", nil }
-	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour)
+	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, always)
 	if err == nil || !reflect.DeepEqual(removed, []string{"20260103-000000", "20260101-000000"}) {
 		t.Fatalf("%q %v", removed, err)
 	}
@@ -570,7 +572,7 @@ func TestSweepWhatIsGone(t *testing.T) {
 			}
 			return realdir.SameMount(at, name, b)
 		}
-		removed, err := Sweep(root, time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour)
+		removed, err := Sweep(root, time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, always)
 		if err != nil || !reflect.DeepEqual(removed, []string{set}) {
 			t.Errorf("%s: %q %v", gone, removed, err)
 		}
@@ -628,5 +630,57 @@ func TestSetName(t *testing.T) {
 	}
 	if back, ok := setTime(SetName(at)); !ok || !back.Equal(at.Truncate(time.Second)) {
 		t.Fatal(back)
+	}
+}
+
+func TestSweepStops(t *testing.T) {
+	dir, root := newPool(t)
+	write(t, dir, Dir+"/20260101-000000/a", Dir+"/20260102-000000/a", Dir+"/20260103-000000/a")
+	n := 0
+	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, func() bool { n++; return n <= 2 })
+	if err != nil || len(removed) != 2 {
+		t.Fatalf("%q %v", removed, err)
+	}
+}
+
+// What a crash between the move and the suffixes leaves.
+func TestFinishSet(t *testing.T) {
+	dir, root := newPool(t)
+	in := Dir + "/" + set + "/"
+	write(t, dir, in+"a~20261231-115229.txt", in+"d/b~20261231-115229", in+"d/b~20261231-115229.kept.kept", in+"d/x",
+		in+"d/c~20261231-115229.txt.kept", in+"e~20261231-115229.d/x")
+	symlink(t, "d", filepath.Join(dir, in+"l~20261231-115229"))
+	for range 2 { // the second time there is nothing to do
+		if err := FinishSet(root, set); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for p := range tree(t, filepath.Join(dir, in)) {
+			if fi, err := os.Lstat(filepath.Join(dir, in, p)); err != nil || fi.IsDir() {
+				continue
+			}
+			n++
+			if safePath(p) != p {
+				t.Errorf("%s can be deleted by Syncthing", p)
+			}
+		}
+		if n != 7 {
+			t.Errorf("%d files, want 7", n)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, in, "a~20261231-115229.txt.kept")); err != nil || !strings.HasSuffix(string(b), "a~20261231-115229.txt") {
+		t.Errorf("%s %v", b, err)
+	}
+
+	if err := FinishSet(root, "20200101-000000"); err != nil {
+		t.Errorf("a set that is gone: %v", err)
+	}
+	if err := FinishSet(root, "../x"); err == nil {
+		t.Error("took a wrong name")
+	}
+	write(t, dir, in+"d/f~20261231-115229")
+	failingMove(t, func(string, string) error { return syscall.EIO })
+	if err := FinishSet(root, set); !errors.Is(err, syscall.EIO) {
+		t.Errorf("err = %v", err)
 	}
 }

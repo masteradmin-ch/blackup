@@ -159,7 +159,47 @@ func makeFolder(root *os.Root, dir string) (*os.Root, []string, error) {
 // after it was looked at. to is the folder in the set that it was moved to.
 func addSuffixes(root, to *os.Root, set, rel string) error {
 	late, err := lookalikes(to, path.Base(rel), rel, to)
-	for _, p := range late {
+	if err = errors.Join(err, suffix(root, set, late)); err != nil {
+		return fmt.Errorf("%q was moved aside, but %w: %w", rel, errAtRisk, err)
+	}
+	return nil
+}
+
+var errAtRisk = errors.New("files in it that look like versions may be deleted by Syncthing")
+
+// FinishSet does what Move could not finish in the set, or a crash prevented: it
+// gives the suffix to all files that need it. A set that is gone needs nothing.
+func FinishSet(root *os.Root, set string) error {
+	if _, ok := setTime(set); !ok {
+		return fmt.Errorf("%q is not the name of a set", set)
+	}
+	dir, _, err := realdir.Open(root, path.Join(Dir, set), realdir.Fail, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	var late []string
+	if err == nil {
+		defer dir.Close()
+		var entries []fs.DirEntry
+		entries, err = list(dir)
+		for _, e := range entries {
+			if e.IsDir() {
+				below, berr := lookalikes(dir, e.Name(), e.Name(), dir)
+				late, err = append(late, below...), errors.Join(err, berr)
+			} else if safePath(e.Name()) != e.Name() {
+				late = append(late, e.Name())
+			}
+		}
+	}
+	if err = errors.Join(err, suffix(root, set, late)); err != nil {
+		return fmt.Errorf("the set %s: %w: %w", set, errAtRisk, err)
+	}
+	return nil
+}
+
+// suffix renames the files of the set. What is gone needs nothing.
+func suffix(root *os.Root, set string, files []string) (err error) {
+	for _, p := range files {
 		src := path.Join(Dir, set, p)
 		dst := safePath(src)
 		rerr := renameIn(root, src, dst)
@@ -172,10 +212,7 @@ func addSuffixes(root, to *os.Root, set, rel string) error {
 			err = errors.Join(err, rerr)
 		}
 	}
-	if err != nil {
-		return fmt.Errorf("%q was moved aside, but Syncthing may delete files in it that look like versions: %w", rel, err)
-	}
-	return nil
+	return err
 }
 
 // lookalikes lists the files and links in the folder name of at, of which rel is
@@ -237,12 +274,13 @@ func Sets(root *os.Root) ([]Set, error) {
 
 // Sweep deletes the sets that are at least keep old and returns their names. A
 // set from after now stays: the clock was wrong then or is now. What cannot be
-// deleted is in the error and does not keep the other sets.
+// deleted is in the error and does not keep the other sets. Before each set goOn
+// is asked whether to go on.
 //
 // The caller must not simply pass time.Now: now must be a time that a clock which
 // jumps ahead does not push ahead, too. Otherwise sets are deleted early, and
 // nothing here can tell.
-func Sweep(root *os.Root, now time.Time, keep time.Duration) (removed []string, err error) {
+func Sweep(root *os.Root, now time.Time, keep time.Duration, goOn func() bool) (removed []string, err error) {
 	removed = []string{}
 	if keep <= 0 {
 		return removed, fmt.Errorf("sets that were moved aside must be kept for some time, not %v", keep)
@@ -262,6 +300,9 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration) (removed []string, 
 	for _, s := range sets {
 		if s.At.After(now) || now.Sub(s.At) < keep {
 			continue
+		}
+		if !goOn() {
+			break
 		}
 		if rerr := removeFolder(dir, s.Name, dir); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("deleting the set %s: %w", s.Name, rerr))
