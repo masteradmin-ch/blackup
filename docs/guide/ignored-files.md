@@ -67,7 +67,7 @@ They stay on the same device, in the hidden folder `.stversions` of the pool. An
 /home/you/Documents/.stversions/.blackup-ignored/20261231-115229/House/build
 ```
 
-The number is the date and the time in UTC, so it can differ from your clock by some hours. After it comes the old path. If this happens again later, there are several such folders side by side. The hint names only the newest.
+The number is the date and the time in UTC, so it can differ from your clock by some hours. After it comes the old path. If this happens again later, there are several such folders side by side. The hint names only the newest. If the same folder is concerned again within 24 hours, the hint changes, but you get no new message.
 
 They stay for as many days as the pool's tab "Settings" on this device says at "Keep local versions for (days)": 7 unless you changed it, and also 7 if it says 0. Then blackup deletes them for good. They are not under "Earlier versions", they are not synced, and they are in no backup.
 

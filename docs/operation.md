@@ -475,6 +475,9 @@ logs each one once when it appears and once when it goes away.
 | `cannot read pool ledger; leaving its Syncthing folders as they are: …` or `stored invite is unreadable; …` (the pool is *held*) | the pool's control data (ledger or invite code) cannot be read, often because the control folder is not synced yet. blackup leaves the pool's Syncthing folders untouched until it is readable again, so nothing gets lost | usually it clears up once a member is online and the control folder has synced. If it stays, check the log for the reason |
 | `own pool log is missing or behind, appends are refused: …` | this device's own ledger file in `pools/<pool-id>/log/<device-id>.jsonl` was deleted or cut short. blackup refuses to write to it, because a restarted log would replace the complete copy on every member | copy that file from the member whose copy is most complete (highest `seq` in its last line), with the daemon stopped, or leave the pool. Never use an older backup of it. Background: [architecture.md, section 4](architecture.md#4-joining-as-a-sequence) |
 | `pool paused: …` | the pool folder now overlaps another pool or a protected folder (for example a symlink was re-pointed), so blackup paused just this folder | undo the overlap; the folder resumes by itself |
+| `cannot keep ignored files of "…": …` | a folder was deleted, renamed or moved on another device, and the ignored files in it cannot be moved aside here; the reason follows. The folder stays, the rest of the pool goes on syncing | fix the reason (usually permissions, or something mounted in the folder); blackup tries again every 10 minutes. Or move what you need out of the folder and delete it here. Details: [A deleted folder stays](guide/states-and-messages.md#a-deleted-folder-stays) |
+| `"…" was deleted on another device but stays here: …` | Syncthing reports ignored files in the folder, and blackup finds none to move | move what you need out of the folder and delete it here |
+| `files that were moved aside are not safe yet: …` | some of them have names like versions, for which Syncthing's cleanup may delete them, and could not be renamed; blackup tries again every 10 minutes | copy `.stversions/.blackup-ignored` to a place outside the pool |
 | state `removed (provisional)` | another member reported that this device was removed; the pool log has not confirmed it yet, and syncing stays stopped | wait: it becomes final, or goes back to member if the removal lost against a concurrent change. `blackup pool leave <pool>` would forget the pool without telling the other members; the files stay |
 
 ### 5.6 Conflicts
@@ -595,7 +598,11 @@ also deleted when the hub setting changes or the pool is left.
 
 In a pool folder, `.stversions/.blackup-restore-*` are working folders of a
 running `--beside` restore. blackup removes them itself; what a crash leaves
-behind goes at the next start of the daemon.
+behind goes at the next start of the daemon. `.stversions/.blackup-ignored`
+holds ignored files whose folder was deleted on another device. Leave it alone:
+they may be the only copies, and blackup deletes them after the pool's
+`--keep-versions`, or after 7 days if that is off
+([Files that are not synced](guide/ignored-files.md#where-the-files-are-and-for-how-long)).
 
 ## 6. Pausing
 

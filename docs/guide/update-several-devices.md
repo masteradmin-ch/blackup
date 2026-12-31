@@ -9,7 +9,9 @@ You need this when a new version is out and you have more than one device, above
 1. **The hub first**, if you have one. Some functions of the devices need a hub that knows them.
 2. **Then the other devices, one after the other.** Check each before you go on.
 
-There is no hurry. Devices with different versions go on syncing with each other.
+Devices with different versions go on syncing with each other, so usually there is no hurry.
+
+**Coming from 0.8.0 or older? Then update all devices on the same day.** Since version 0.8.1, [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) are kept for a while when their folder is deleted on another device. Each device protects only its own files, and only once it is updated itself. Until then it still deletes them for good.
 
 ## Update the hub
 

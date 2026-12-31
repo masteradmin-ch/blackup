@@ -67,7 +67,7 @@ Sie bleiben auf demselben Gerät, im versteckten Ordner `.stversions` des Pools.
 /home/you/Documents/.stversions/.blackup-ignored/20261231-115229/House/build
 ```
 
-Die Zahl ist das Datum und die Uhrzeit in UTC, sie kann also einige Stunden von deiner Uhr abweichen. Danach kommt der alte Pfad. Passiert das später noch einmal, liegen mehrere solche Ordner nebeneinander. Der Hinweis nennt nur den neuesten.
+Die Zahl ist das Datum und die Uhrzeit in UTC, sie kann also einige Stunden von deiner Uhr abweichen. Danach kommt der alte Pfad. Passiert das später noch einmal, liegen mehrere solche Ordner nebeneinander. Der Hinweis nennt nur den neuesten. Betrifft es innerhalb von 24 Stunden wieder denselben Ordner, ändert sich der Hinweis, aber du bekommst keine neue Meldung.
 
 Sie bleiben so viele Tage, wie auf diesem Gerät im Reiter "Einstellungen" des Pools bei "Lokale Versionen behalten (Tage)" steht: 7, wenn du nichts geändert hast, und auch 7, wenn dort 0 steht. Dann löscht blackup sie endgültig. Unter "Frühere Versionen" stehen sie nicht, sie werden nicht synchronisiert und sind in keinem Backup.
 

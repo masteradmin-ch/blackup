@@ -366,16 +366,21 @@ without `.stfolder`.
 no backup. Syncthing's hourly cleanup also comes by there and deletes files whose path
 looks like that of a version (`a~20261231-115229.txt`); these get the suffix
 `.kept`. The version lists leave the folder out. `<state>/aside.json` records
-which deleted folders a set belongs to; the hint `ignored:<pool-id>` names them.
+which deleted folders a set belongs to. The hint `ignored:<pool-id>` is about the
+newest set. A later set raises a new one, unless hints of the last 24 hours have
+named its folders already: a program that goes on writing into a deleted folder
+makes a new set every few minutes.
 
 **Sweep.** Once an hour sets are deleted that are older than the pool's version
 retention, or than 7 days where that is 0: nobody chose to delete these files.
-The first look after a start deletes nothing.
+The oldest goes first, so that the one the hint is about stays longest. The first
+look after a start deletes nothing.
 
 **The clock rule** (`strictClock`). A device's clock that jumps ahead would make
 every set look old. So the sweep does not read it directly: it goes on from
-its own last time, by the time since boot, which also counts sleep. A clock that is
-ahead of that is believed only after it has been ahead by the same amount for 24 hours.
+its own last time, by the time since boot, which also counts sleep. If the
+device's clock has been ahead of that for 24 hours, the sweep's time goes forward by
+the least it was ahead in these hours.
 Sets dated in the future stay. The first time after a start has nothing to be
 compared with and is believed.
 

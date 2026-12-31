@@ -9,7 +9,9 @@ Das brauchst du, wenn es eine neue Version gibt und du mehr als ein Gerät hast,
 1. **Zuerst der Hub**, falls du einen hast. Manche Funktionen der Geräte brauchen einen Hub, der sie kennt.
 2. **Dann die anderen Geräte, eines nach dem anderen.** Prüfe jedes, bevor du weitergehst.
 
-Es eilt nicht. Geräte mit verschiedenen Versionen synchronisieren weiter miteinander.
+Geräte mit verschiedenen Versionen synchronisieren weiter miteinander, meistens eilt es also nicht.
+
+**Kommst du von 0.8.0 oder älter? Dann aktualisiere alle Geräte am selben Tag.** Seit Version 0.8.1 bleiben [ignorierte Dateien](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst) eine Zeit lang erhalten, wenn ihr Ordner auf einem anderen Gerät gelöscht wird. Jedes Gerät schützt nur seine eigenen Dateien, und erst, wenn es selbst aktualisiert ist. Bis dahin löscht es sie weiterhin endgültig.
 
 ## Den Hub aktualisieren
 

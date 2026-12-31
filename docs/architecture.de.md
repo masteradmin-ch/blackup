@@ -395,19 +395,23 @@ synchronisiert wird und in keinem Backup ist. Syncthings stündliches Aufräumen
 kommt auch dort vorbei und löscht Dateien, deren Pfad wie der einer Version
 aussieht (`a~20261231-115229.txt`); diese erhalten die Endung `.kept`. Die
 Versionslisten lassen den Ordner aus. `<state>/aside.json` hält fest, zu
-welchen gelöschten Ordnern ein Satz gehört; der Hinweis `ignored:<pool-id>`
-nennt sie.
+welchen gelöschten Ordnern ein Satz gehört. Der Hinweis `ignored:<pool-id>`
+betrifft den neuesten Satz. Ein späterer Satz löst einen neuen aus, ausser
+Hinweise der letzten 24 Stunden haben seine Ordner schon genannt: Ein Programm,
+das weiter in einen gelöschten Ordner schreibt, erzeugt alle paar Minuten einen
+neuen Satz.
 
 **Aufräumen.** Einmal pro Stunde werden Sätze gelöscht, die älter sind als die
 Versionsaufbewahrung des Pools, oder als 7 Tage, wo diese 0 ist: Niemand hat
-sich entschieden, diese Dateien zu löschen. Beim ersten Blick nach einem Start
-wird nichts gelöscht.
+sich entschieden, diese Dateien zu löschen. Der älteste kommt zuerst dran, damit
+der, um den es im Hinweis geht, am längsten bleibt. Beim ersten Blick nach einem
+Start wird nichts gelöscht.
 
 **Die Uhr-Regel** (`strictClock`). Springt die Uhr eines Geräts vor, sähe jeder
 Satz alt aus. Das Aufräumen liest sie darum nicht direkt: Es rechnet von seiner
 eigenen letzten Zeit weiter, mit der Zeit seit dem Systemstart, die auch den
-Standby zählt. Einer Uhr, die dem voraus ist, wird erst geglaubt, wenn
-sie es 24 Stunden lang um denselben Betrag war. Sätze mit einem Datum in der
+Standby zählt. Ist die Uhr des Geräts dem 24 Stunden lang voraus, rückt die
+Zeit des Aufräumens um den kleinsten Vorsprung dieser Stunden vor. Sätze mit einem Datum in der
 Zukunft bleiben. Die erste Zeit nach einem Start lässt sich mit nichts
 vergleichen und wird geglaubt.
 
