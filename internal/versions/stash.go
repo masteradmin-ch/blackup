@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/fsmove"
+	"github.com/masteradmin-ch/blackup/internal/realdir"
 )
 
 // StashAs moves src into .stversions under the name VersionName(as, ...), for
@@ -28,7 +29,7 @@ func StashAs(root *os.Root, src, as string, now time.Time) (string, error) {
 	dir := path.Join(".stversions", path.Dir(as))
 	made := missingDirs(root, dir)
 	if err := root.MkdirAll(dir, 0o755); err != nil {
-		removeDirs(root, made)
+		realdir.Remove(root, made)
 		return "", err
 	}
 	kept, err := stashMove(root, src, as, now)
@@ -36,7 +37,7 @@ func StashAs(root *os.Root, src, as string, now time.Time) (string, error) {
 		kept, err = stashLink(root, src, as, now)
 	}
 	if err != nil {
-		removeDirs(root, made)
+		realdir.Remove(root, made)
 		return "", err
 	}
 	return kept, nil

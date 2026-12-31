@@ -12,11 +12,10 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/fsmove"
+	"github.com/masteradmin-ch/blackup/internal/realdir"
 	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
 
@@ -27,14 +26,12 @@ const Dir = ".stversions/.blackup-ignored"
 const (
 	stampLayout = "20060102-150405" // in UTC
 	keptSuffix  = ".kept"
+	maxSuffixes = 100 // more of them than one file can ever need
 )
 
 // ErrStays means that a file or folder cannot be moved aside. Nothing was
 // changed.
 var ErrStays = errors.New("cannot be moved aside")
-
-// errNoFolder is for a link or a file where a folder should be.
-var errNoFolder = errors.New("not a folder")
 
 // Set is a folder in Dir with what was moved aside at one time.
 type Set struct {
@@ -44,8 +41,8 @@ type Set struct {
 
 // Test seams.
 var (
-	move       = fsmove.NoReplaceTo
-	sameDevice = haveSameDevice
+	move      = fsmove.NoReplaceTo
+	sameMount = realdir.SameMount
 )
 
 // versionTag is a path in .stversions that Syncthing's cleanup takes for that of
@@ -62,9 +59,12 @@ func safePath(rel string) string {
 	return rel
 }
 
+// SetName is the name of a set made at the time t.
+func SetName(t time.Time) string { return t.UTC().Format(stampLayout) }
+
 func setTime(name string) (time.Time, bool) {
 	at, err := time.Parse(stampLayout, name)
-	return at, err == nil && at.Format(stampLayout) == name // Parse also takes a fraction
+	return at, err == nil && SetName(at) == name // Parse also takes a fraction
 }
 
 // Move moves the file, link or folder rel of the pool, as a whole, to
@@ -72,8 +72,9 @@ func setTime(name string) (time.Time, bool) {
 // version get the suffix ".kept", because Syncthing would delete them there; it
 // also deletes folders without any file, which hold nothing.
 //
-// The error is ErrStays if nothing was changed. Any other error means that files
-// got the suffix and could not be given their name back; it says which.
+// The error is ErrStays if nothing was changed. Any other error says what is left
+// to do: files got the suffix and could not be given their name back, or the
+// folder was moved, but not all files in it that need the suffix have it.
 func Move(root *os.Root, set, rel string) error {
 	if _, ok := setTime(set); !ok {
 		return stays(rel, fmt.Errorf("%q is not the name of a set", set))
@@ -82,7 +83,7 @@ func Move(root *os.Root, set, rel string) error {
 		return stays(rel, errors.New("not a path in the pool"))
 	}
 	dir, base := path.Dir(rel), path.Base(rel)
-	from, _, err := openFolder(root, dir, false)
+	from, _, err := realdir.Open(root, dir, realdir.Fail, 0)
 	if err != nil {
 		return stays(rel, err)
 	}
@@ -91,13 +92,13 @@ func Move(root *os.Root, set, rel string) error {
 	if err != nil {
 		return stays(rel, err)
 	}
-	to, made, err := openFolder(root, path.Join(Dir, set, dir), true)
+	to, made, err := makeFolder(root, path.Join(Dir, set, dir))
 	if err != nil {
 		return stays(rel, err)
 	}
 	defer to.Close()
 	fail := func(err error) error {
-		removeDirs(root, made)
+		realdir.Remove(root, made)
 		return stays(rel, err)
 	}
 
@@ -107,12 +108,8 @@ func Move(root *os.Root, set, rel string) error {
 		}
 		return nil
 	}
-	target, err := to.Stat(".")
-	if err != nil {
-		return fail(err)
-	}
 	// All of it is looked at before the first change.
-	unsafe, err := lookalikes(from, base, rel, target)
+	unsafe, err := lookalikes(from, base, rel, to)
 	if err != nil {
 		return fail(err)
 	}
@@ -124,7 +121,7 @@ func Move(root *os.Root, set, rel string) error {
 	}
 	if err == nil {
 		if err = move(from, base, to, base); err == nil {
-			return nil
+			return addSuffixes(root, to, set, rel)
 		}
 	}
 	var undo error
@@ -134,7 +131,7 @@ func Move(root *os.Root, set, rel string) error {
 		}
 	}
 	if undo != nil {
-		removeDirs(root, made)
+		realdir.Remove(root, made)
 		return fmt.Errorf("moving %q aside failed: %w; %w", rel, err, undo)
 	}
 	return fail(err)
@@ -142,11 +139,54 @@ func Move(root *os.Root, set, rel string) error {
 
 func stays(rel string, err error) error { return fmt.Errorf("%q %w: %w", rel, ErrStays, err) }
 
+// makeFolder opens the folder dir in Dir and makes what is missing. What was in a
+// private folder stays private.
+func makeFolder(root *os.Root, dir string) (*os.Root, []string, error) {
+	versions, made, err := realdir.Open(root, path.Dir(Dir), realdir.Make, 0o755) // as Syncthing makes it
+	if err != nil {
+		return nil, nil, err
+	}
+	versions.Close()
+	at, below, err := realdir.Open(root, dir, realdir.Make, 0o700)
+	if err != nil {
+		realdir.Remove(root, made)
+		return nil, nil, err
+	}
+	return at, append(below, made...), nil
+}
+
+// addSuffixes gives the suffix to files that a program wrote into the folder rel
+// after it was looked at. to is the folder in the set that it was moved to.
+func addSuffixes(root, to *os.Root, set, rel string) error {
+	late, err := lookalikes(to, path.Base(rel), rel, to)
+	for _, p := range late {
+		src := path.Join(Dir, set, p)
+		dst := safePath(src)
+		rerr := renameIn(root, src, dst)
+		// The file may have been written anew after the first one got the suffix.
+		for i := 0; i < maxSuffixes && errors.Is(rerr, fs.ErrExist); i++ {
+			dst += keptSuffix
+			rerr = renameIn(root, src, dst)
+		}
+		if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%q was moved aside, but Syncthing may delete files in it that look like versions: %w", rel, err)
+	}
+	return nil
+}
+
 // lookalikes lists the files and links in the folder name of at, of which rel is
-// the path in the pool, that need another name. It fails if something cannot be
-// read, or is on another file system than target: that one would move along.
-func lookalikes(at *os.Root, name, rel string, target fs.FileInfo) ([]string, error) {
+// the path in the pool, that need another name. The error is for what cannot be
+// read, or is mounted there and would move along; the rest is listed all the
+// same. What is gone in the meantime needs nothing.
+func lookalikes(at *os.Root, name, rel string, target *os.Root) ([]string, error) {
 	folder, entries, err := readFolder(at, name, target)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%q: %w", rel, err)
 	}
@@ -155,21 +195,18 @@ func lookalikes(at *os.Root, name, rel string, target fs.FileInfo) ([]string, er
 	for _, e := range entries {
 		p := path.Join(rel, e.Name())
 		if e.IsDir() {
-			below, err := lookalikes(folder, e.Name(), p, target)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, below...)
+			below, berr := lookalikes(folder, e.Name(), p, target)
+			out, err = append(out, below...), errors.Join(err, berr)
 		} else if safePath(p) != p {
 			out = append(out, p)
 		}
 	}
-	return out, nil
+	return out, err
 }
 
 // renameIn gives the file src the name of dst, which is in the same folder.
 func renameIn(root *os.Root, src, dst string) error {
-	folder, _, err := openFolder(root, path.Dir(src), false)
+	folder, _, err := realdir.Open(root, path.Dir(src), realdir.Fail, 0)
 	if err != nil {
 		return err
 	}
@@ -180,8 +217,8 @@ func renameIn(root *os.Root, src, dst string) error {
 // Sets lists the sets, the newest first. Whatever else is in Dir is left out.
 func Sets(root *os.Root) ([]Set, error) {
 	sets := []Set{}
-	dir, _, err := openFolder(root, Dir, false)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNoFolder) {
+	dir, _, err := realdir.Open(root, Dir, realdir.Fail, 0)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, realdir.ErrNoFolder) {
 		return sets, nil
 	}
 	if err != nil {
@@ -199,8 +236,12 @@ func Sets(root *os.Root) ([]Set, error) {
 }
 
 // Sweep deletes the sets that are at least keep old and returns their names. A
-// set from after now stays: one of the two clocks was wrong. What cannot be
+// set from after now stays: the clock was wrong then or is now. What cannot be
 // deleted is in the error and does not keep the other sets.
+//
+// The caller must not simply pass time.Now: now must be a time that a clock which
+// jumps ahead does not push ahead, too. Otherwise sets are deleted early, and
+// nothing here can tell.
 func Sweep(root *os.Root, now time.Time, keep time.Duration) (removed []string, err error) {
 	removed = []string{}
 	if keep <= 0 {
@@ -210,20 +251,19 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration) (removed []string, 
 	if len(sets) == 0 {
 		return removed, err
 	}
-	dir, _, oerr := openFolder(root, Dir, false)
+	dir, _, oerr := realdir.Open(root, Dir, realdir.Fail, 0)
+	if errors.Is(oerr, fs.ErrNotExist) { // Syncthing just removed it, being empty
+		return removed, err
+	}
 	if oerr != nil {
 		return removed, errors.Join(err, oerr)
 	}
 	defer dir.Close()
-	device, serr := dir.Stat(".")
-	if serr != nil {
-		return removed, errors.Join(err, serr)
-	}
 	for _, s := range sets {
 		if s.At.After(now) || now.Sub(s.At) < keep {
 			continue
 		}
-		if rerr := removeFolder(dir, s.Name, device); rerr != nil {
+		if rerr := removeFolder(dir, s.Name, dir); rerr != nil {
 			err = errors.Join(err, fmt.Errorf("deleting the set %s: %w", s.Name, rerr))
 			continue
 		}
@@ -233,21 +273,37 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration) (removed []string, 
 }
 
 // removeFolder deletes the folder name in at with all that is in it. It goes on
-// after an error, follows no link and does not enter another file system than
-// that of device.
-func removeFolder(at *os.Root, name string, device fs.FileInfo) error {
+// after an error, follows no link and enters nothing that is mounted below top.
+// What is gone already is fine: Syncthing removes empty folders here, too.
+func removeFolder(at *os.Root, name string, top *os.Root) error {
+	err := clearFolder(at, name, top)
+	if err == nil {
+		err = at.Remove(name)
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// clearFolder deletes what is in the folder. Its error matches fs.ErrNotExist
+// only if the folder itself is gone.
+func clearFolder(at *os.Root, name string, top *os.Root) error {
 	fi, err := at.Lstat(name)
 	if err != nil {
 		return err
 	}
 	// Folders without write permission were moved like that. at is a folder of
 	// the set, so that a link put here just now leads to nothing outside of it.
-	if fi.IsDir() && fi.Mode().Perm()&0o700 != 0o700 && sameDevice(fi, device) {
+	if fi.IsDir() && fi.Mode().Perm()&0o700 != 0o700 {
+		if err := notMounted(at, name, top); err != nil {
+			return err
+		}
 		if err := at.Chmod(name, 0o700); err != nil {
 			return err
 		}
 	}
-	folder, entries, err := readFolder(at, name, device)
+	folder, entries, err := readFolder(at, name, top)
 	if err != nil {
 		return err
 	}
@@ -255,29 +311,22 @@ func removeFolder(at *os.Root, name string, device fs.FileInfo) error {
 	for _, e := range entries {
 		var rerr error
 		if e.IsDir() {
-			rerr = removeFolder(folder, e.Name(), device)
-		} else {
-			rerr = folder.Remove(e.Name())
+			rerr = removeFolder(folder, e.Name(), top)
+		} else if rerr = folder.Remove(e.Name()); errors.Is(rerr, fs.ErrNotExist) {
+			rerr = nil
 		}
 		err = errors.Join(err, rerr)
 	}
-	if err != nil {
-		return err
-	}
-	return at.Remove(name)
+	return err
 }
 
-// readFolder opens and lists the folder name in at, which must be on the file
-// system of device.
-func readFolder(at *os.Root, name string, device fs.FileInfo) (*os.Root, []fs.DirEntry, error) {
-	fi, err := at.Lstat(name)
-	if err != nil {
+// readFolder opens and lists the folder name in at, which must be on the same
+// mount as top.
+func readFolder(at *os.Root, name string, top *os.Root) (*os.Root, []fs.DirEntry, error) {
+	if err := notMounted(at, name, top); err != nil {
 		return nil, nil, err
 	}
-	if !sameDevice(fi, device) {
-		return nil, nil, fmt.Errorf("%q is on another file system", name)
-	}
-	folder, err := enterFolder(at, name)
+	folder, err := realdir.Enter(at, name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -289,6 +338,14 @@ func readFolder(at *os.Root, name string, device fs.FileInfo) (*os.Root, []fs.Di
 	return folder, entries, nil
 }
 
+func notMounted(at *os.Root, name string, top *os.Root) error {
+	same, err := sameMount(at, name, top)
+	if err == nil && !same {
+		err = fmt.Errorf("%q is on another file system or mounted there", name)
+	}
+	return err
+}
+
 func list(folder *os.Root) ([]fs.DirEntry, error) {
 	f, err := folder.Open(".")
 	if err != nil {
@@ -296,72 +353,4 @@ func list(folder *os.Root) ([]fs.DirEntry, error) {
 	}
 	defer f.Close()
 	return f.ReadDir(-1)
-}
-
-func haveSameDevice(a, b fs.FileInfo) bool {
-	x, okX := a.Sys().(*syscall.Stat_t)
-	y, okY := b.Sys().(*syscall.Stat_t)
-	return !okX || !okY || x.Dev == y.Dev
-}
-
-// openFolder opens the folder dir of the pool, going only through real folders.
-// Missing ones are made if create is set (made, deepest first; none after an
-// error).
-func openFolder(root *os.Root, dir string, create bool) (at *os.Root, made []string, err error) {
-	if at, err = root.OpenRoot("."); err != nil || dir == "." {
-		return at, nil, err
-	}
-	p := ""
-	for seg := range strings.SplitSeq(dir, "/") {
-		p = path.Join(p, seg)
-		next, err := enterFolder(at, seg)
-		if create && errors.Is(err, fs.ErrNotExist) {
-			// What was in a private folder stays private.
-			mode := fs.FileMode(0o700)
-			if p == path.Dir(Dir) {
-				mode = 0o755 // as Syncthing makes it
-			}
-			if err = at.Mkdir(seg, mode); err == nil {
-				made = append([]string{p}, made...)
-			}
-			if err == nil || errors.Is(err, fs.ErrExist) {
-				next, err = enterFolder(at, seg)
-			}
-		}
-		at.Close()
-		if err != nil {
-			removeDirs(root, made)
-			return nil, nil, fmt.Errorf("%q: %w", p, err)
-		}
-		at = next
-	}
-	return at, made, nil
-}
-
-// enterFolder opens the folder name in at, which must not be a link.
-func enterFolder(at *os.Root, name string) (*os.Root, error) {
-	named, err := at.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !named.IsDir() {
-		return nil, errNoFolder
-	}
-	next, err := at.OpenRoot(name)
-	if err != nil {
-		return nil, err
-	}
-	// It may have been replaced by a link in between.
-	if opened, err := next.Stat("."); err != nil || !os.SameFile(named, opened) {
-		next.Close()
-		return nil, errors.Join(errNoFolder, err)
-	}
-	return next, nil
-}
-
-// removeDirs removes folders made here, as far as they are empty.
-func removeDirs(root *os.Root, dirs []string) {
-	for _, d := range dirs {
-		_ = root.Remove(d)
-	}
 }

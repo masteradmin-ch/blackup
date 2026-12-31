@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/fsmove"
+	"github.com/masteradmin-ch/blackup/internal/realdir"
 )
 
 const set = "20261231-115229"
@@ -344,10 +345,10 @@ func TestMoveFailsInTheMiddle(t *testing.T) {
 
 // A file system mounted below would be moved with the folder, and later emptied.
 func TestOtherFileSystemStays(t *testing.T) {
-	t.Cleanup(func() { sameDevice = haveSameDevice })
+	t.Cleanup(func() { sameMount = realdir.SameMount })
 	dir, root := newPool(t)
 	write(t, dir, "d/a~20261231-115229.txt", "d/mounted/b", Dir+"/20260101-000000/mounted/c")
-	sameDevice = func(a, b fs.FileInfo) bool { return a.Name() != "mounted" && b.Name() != "mounted" }
+	sameMount = func(_ *os.Root, name string, _ *os.Root) (bool, error) { return name != "mounted", nil }
 	mustStay(t, dir, root, "d")
 	mustStay(t, dir, root, "d/mounted")
 	at := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
@@ -534,14 +535,98 @@ func TestSweep(t *testing.T) {
 
 // One set that cannot be deleted does not keep the others.
 func TestSweepGoesOn(t *testing.T) {
-	t.Cleanup(func() { sameDevice = haveSameDevice })
+	t.Cleanup(func() { sameMount = realdir.SameMount })
 	dir, root := newPool(t)
 	for i := range 3 {
 		write(t, dir, fmt.Sprintf("%s/2026010%d-000000/d%d/a", Dir, i+1, i+1))
 	}
-	sameDevice = func(a, b fs.FileInfo) bool { return a.Name() != "d2" && b.Name() != "d2" }
+	sameMount = func(_ *os.Root, name string, _ *os.Root) (bool, error) { return name != "d2", nil }
 	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour)
 	if err == nil || !reflect.DeepEqual(removed, []string{"20260103-000000", "20260101-000000"}) {
 		t.Fatalf("%q %v", removed, err)
+	}
+}
+
+// Syncthing's cleanup removes empty folders in the same place at the same time.
+func TestSweepWhatIsGone(t *testing.T) {
+	t.Cleanup(func() { sameMount = realdir.SameMount })
+	for _, gone := range []string{"f*", "sub", ".", "..", "../.."} { // seen from the folder d in the set
+		dir, root := newPool(t)
+		for i := range 20 { // some are listed before sub, some after it
+			write(t, dir, fmt.Sprintf("%s/%s/d/f%d", Dir, set, i))
+		}
+		write(t, dir, Dir+"/"+set+"/d/sub/a")
+		sameMount = func(at *os.Root, name string, b *os.Root) (bool, error) {
+			if name == "sub" {
+				found, err := filepath.Glob(filepath.Join(dir, Dir, set, "d", gone))
+				if err != nil {
+					t.Error(err)
+				}
+				for _, p := range found {
+					if err := os.RemoveAll(p); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			return realdir.SameMount(at, name, b)
+		}
+		removed, err := Sweep(root, time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour)
+		if err != nil || !reflect.DeepEqual(removed, []string{set}) {
+			t.Errorf("%s: %q %v", gone, removed, err)
+		}
+	}
+}
+
+// A program goes on writing while the folder is moved.
+func TestMoveLateLookalikes(t *testing.T) {
+	late := func(t *testing.T, dir string) {
+		failingMove(t, func(src, _ string) error {
+			if src == "d" {
+				write(t, dir, "d/a~20261231-115229.txt", "d/sub/new~20261231-115229.txt")
+			}
+			return nil
+		})
+	}
+	t.Run("get the suffix", func(t *testing.T) {
+		dir, root := newPool(t)
+		write(t, dir, "d/a~20261231-115229.txt")
+		late(t, dir)
+		if err := Move(root, set, "d"); err != nil {
+			t.Fatal(err)
+		}
+		got := tree(t, filepath.Join(dir, Dir, set, "d"))
+		for _, p := range []string{"a~20261231-115229.txt.kept", "a~20261231-115229.txt.kept.kept", "sub/new~20261231-115229.txt.kept"} {
+			if _, ok := got[p]; !ok || len(got) != 5 {
+				t.Errorf("%s is missing: %q", p, got)
+			}
+		}
+	})
+	t.Run("cannot get it", func(t *testing.T) {
+		dir, root := newPool(t)
+		write(t, dir, "d/x")
+		late(t, dir)
+		inner := move
+		move = func(from *os.Root, src string, to *os.Root, dst string) error {
+			if strings.HasPrefix(src, "new") {
+				return syscall.EIO
+			}
+			return inner(from, src, to, dst)
+		}
+		if err := Move(root, set, "d"); err == nil || errors.Is(err, ErrStays) || !errors.Is(err, syscall.EIO) {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, Dir, set, "d/x")); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSetName(t *testing.T) {
+	at := time.Date(2026, 12, 31, 23, 52, 29, 999, time.FixedZone("test", 12*3600))
+	if got := SetName(at); got != set {
+		t.Fatal(got)
+	}
+	if back, ok := setTime(SetName(at)); !ok || !back.Equal(at.Truncate(time.Second)) {
+		t.Fatal(back)
 	}
 }

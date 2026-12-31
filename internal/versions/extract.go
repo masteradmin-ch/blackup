@@ -19,6 +19,7 @@ import (
 
 	"github.com/masteradmin-ch/blackup/internal/fsmove"
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/realdir"
 )
 
 // ExtractOptions steer Extract. Only (nil = everything) picks the entries to
@@ -450,12 +451,12 @@ func (x *extractor) keep(rel string) (func() error, error) {
 	dir := path.Join(".stversions", path.Dir(rel))
 	made := missingDirs(x.root, dir)
 	if err := x.root.MkdirAll(dir, 0o755); err != nil {
-		removeDirs(x.root, made)
+		realdir.Remove(x.root, made)
 		return nil, err
 	}
 	kept, moved, err := versionSlot(x.root, rel, rel, x.opt.Now)
 	if err != nil {
-		removeDirs(x.root, made)
+		realdir.Remove(x.root, made)
 		return nil, err
 	}
 	if moved {
@@ -463,12 +464,12 @@ func (x *extractor) keep(rel string) (func() error, error) {
 			if err := x.root.Rename(kept, rel); err != nil {
 				return fmt.Errorf("putting the old file back failed, it is in %s: %w", kept, err)
 			}
-			removeDirs(x.root, made)
+			realdir.Remove(x.root, made)
 			return nil
 		}, nil
 	}
 	return func() error {
-		defer removeDirs(x.root, made)
+		defer realdir.Remove(x.root, made)
 		if err := x.root.Remove(kept); err != nil {
 			return fmt.Errorf("removing the extra version %s failed: %w", kept, err)
 		}
@@ -514,13 +515,6 @@ func missingDirs(root *os.Root, dir string) []string {
 		out = append(out, p)
 	}
 	return out
-}
-
-// removeDirs removes folders made earlier, as far as they are empty.
-func removeDirs(root *os.Root, dirs []string) {
-	for _, d := range dirs {
-		_ = root.Remove(d)
-	}
 }
 
 // linkUnsupported reports a file system (or policy) that refuses hard links.
