@@ -74,6 +74,7 @@ Das lohnt sich für ein Gerät ohne Hub, oder um von einer vollen Platte auf die
 - Ein Pool ist plötzlich leer oder viel kleiner
 - Auf einer Platte sind weniger als 10 % frei
 - Die Synchronisation pausiert seit über 24 Stunden oder ist nach einer Pause nicht wieder angelaufen
+- Ein Hinweis: Ignorierte Dateien wurden [beiseitegelegt](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst), weil ihr Ordner auf einem anderen Gerät gelöscht oder umbenannt wurde
 - Wenn du willst: Ein Gerät wurde lange nicht gesehen. Das schaltest du pro Gerät ein: `blackup notify stale laptop 3d`
 
 Jeder Alarm wird einmal gesendet, und "Resolved: …", wenn er vorbei ist. Die Texte sind englisch. Die Grenzen stehen unter "Wann etwas gemeldet wird", auf der Kommandozeile `blackup notify set --alarm-after 6h --disk-min-free 10% --remind 1d`.

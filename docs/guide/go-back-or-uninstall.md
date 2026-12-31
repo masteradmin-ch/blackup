@@ -27,6 +27,8 @@ Go back only one version if you can. That the previous version works with the da
 
 **To a version before 0.6:** first remove the line with `update_check` from `~/.config/blackup/config.json`, or run `blackup update --auto-check on`. Otherwise the old version does not start.
 
+**To a version before 0.8.1:** from then on this device again deletes [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) for good when their folder is deleted elsewhere. What was already moved aside stays until a newer version runs again or you delete it.
+
 **The window reminds you of an update every time?** Switch it off under "Settings" with "Look for a new version once a day".
 
 ## Uninstall

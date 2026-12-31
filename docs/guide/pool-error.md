@@ -4,7 +4,7 @@
 
 You need this when a pool shows "Folder error" or "Possibly removed", or the overview says that something is wrong with it.
 
-As long as there is an error, blackup does not touch the files of this pool. The other pools go on.
+As long as there is an error, blackup does not touch the files of this pool. The other pools go on. There is one exception: if only a deleted folder stays, the rest of the pool goes on as well.
 
 ## See the message
 
@@ -20,6 +20,7 @@ As long as there is an error, blackup does not touch the files of this pool. The
 | something with `permission denied` | blackup may not read or write there. | Give the folder back to your user: `sudo chown -R "$USER" /home/you/documents` |
 | something with `insufficient space` or `no space left` | The disk is full. | Free some space. Syncing goes on by itself. |
 | `pool paused: …` | The folder now lies inside another pool or in a protected place, for example because a link was changed. | Undo that change. The pool goes on by itself. |
+| `cannot keep ignored files of …`, `… was deleted on another device but stays here …` or `files that were moved aside …` | A folder was deleted on another device, and ignored files in it are in the way here. | [A deleted folder stays](states-and-messages.md#a-deleted-folder-stays) |
 | `cannot read pool ledger; …` or `stored invite is unreadable; …` | The list of devices in the pool has not arrived completely. | Switch on another device of the pool and wait. If it stays, look at the [log](something-is-wrong.md#the-log). |
 | `own pool log is missing or behind, appends are refused: …` | A file with blackup's own notes was deleted or is too old. | Leave the pool and join it again with a new code. Your files stay. The careful way without leaving is in [Operation, in full](../operation.md#55-a-pool-shows-an-error). |
 

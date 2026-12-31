@@ -328,7 +328,8 @@ Der Tab "Einstellungen" hat:
   dann ersetzt dein Text sie.
 - **Frühere Versionen auf diesem Gerät:** wie viele Tage ersetzte und gelöschte
   Dateien von diesem Gerät zurückgeholt werden können. Mit 0 bleiben keine, ausser was
-  beim Zurücksetzen ersetzt wird.
+  beim Zurücksetzen ersetzt wird und, 7 Tage lang, [beiseitegelegte ignorierte
+  Dateien](guide/ignored-files.de.md#wo-die-dateien-sind-und-wie-lange).
 - **Neue Geräte:** den Pool öffnen oder schliessen. Ein geschlossener
   Pool weist neue Geräte auch mit gültigem Einladungscode ab.
 - **Gerät entfernen:** ein anderes Gerät entfernen (seine Dateien bleiben

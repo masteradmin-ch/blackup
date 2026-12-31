@@ -10,7 +10,7 @@ Besides your own files you find these, which begin with a dot and are therefore 
 
 | Name | What it is |
 |---|---|
-| `.stversions` | replaced and deleted files, see [What happens to your files](your-files.md) |
+| `.stversions` | replaced and deleted files, see [What happens to your files](your-files.md). In `.blackup-ignored` in it are [ignored files that were moved aside](ignored-files.md#where-the-files-are-and-for-how-long) |
 | `.stignore` | the [ignore list](ignored-files.md); blackup writes it, so change it in the window or with `blackup pool ignores` |
 | `.stfolder` | a marker of Syncthing. Do not delete it: without it, syncing of this folder stops |
 
@@ -23,7 +23,7 @@ After you have left a pool you can delete all three. With `.stversions`, the kep
 | What | Default location | With `BLACKUP_HOME` set |
 |---|---|---|
 | settings (`config.json`) | `~/.config/blackup/` | `$BLACKUP_HOME/` |
-| state: `state.json`, Syncthing home `syncthing/`, pool control data `pools/`, history, `backup/`, `notify/`, `remote/`, `catalogue/` (0700) | `~/.local/state/blackup/` | `$BLACKUP_HOME/` |
+| state: `state.json`, Syncthing home `syncthing/`, pool control data `pools/`, history, `aside.json`, `backup/`, `notify/`, `remote/`, `catalogue/` (0700) | `~/.local/state/blackup/` | `$BLACKUP_HOME/` |
 | daemon socket `blackup.sock` | `$XDG_RUNTIME_DIR/` (usually `/run/user/<uid>`) if it is the user's private folder; else `/run/user/<uid>/` if it is the user's private folder, else the state folder | `$BLACKUP_HOME/` |
 | GUI settings `gui.json` / `gui-state.json` | `~/.config/blackup/` / `~/.local/state/blackup/` | `$BLACKUP_HOME/gui/` |
 | key for restores via the hub | `~/.ssh/blackup_restore` | `$BLACKUP_HOME/remote/id_ed25519` |

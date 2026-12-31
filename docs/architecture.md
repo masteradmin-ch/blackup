@@ -52,6 +52,8 @@ daemon.
 | `internal/stats` | transfer statistics per device and "last fully in sync" per member, one local `stats.json` |
 | `internal/syncthing` | REST client (interface + HTTP implementation), process supervisor for the Syncthing child process |
 | `internal/pool` | use cases (create/join/leave/remove/close/open/ignores), join guard, desired state (`Desire`) and reconciler; all wired in `Manager.Tick` |
+| `internal/aside` | keep ignored files that were in the way of a deletion: move them to a set in `.stversions`, list and delete sets ([§7](#ignored-files-in-the-way-of-a-deletion)) |
+| `internal/realdir` | open folders below an `os.Root` one by one, through no link and across no mount |
 | `internal/daemon` | wires config, Syncthing, `pool.Manager` and the local API, event/reconcile loop, clean shutdown |
 | `internal/api` | Unix socket server and typed client (HTTP/JSON), `GET /v1/watch` (SSE) |
 | `internal/watch` | change broadcaster for the GUI: summary, fingerprints per topic, revision counter, subscribers (§11) |
@@ -325,6 +327,58 @@ the store entry.
 - The `.stfolder` marker stops a folder whose disk disappears, so there is
   no mass deletion on other pools.
 
+### Ignored files in the way of a deletion
+
+A folder is deleted, renamed or moved on another device, and here it holds
+files that the pool ignores. They may be the only copies there are.
+
+**No `(?d)`.** In front of an ignore pattern it allows Syncthing to delete such
+files along with the folder. Up to v0.8.0 nearly every line had it. Now `.stignore`
+gets it only in front of 13 throwaway names (`node_modules`, `.cache` …; `throwaway`
+in `internal/pool/ignorelist.go`), and only if the stored line has it; a line
+that a user adds is stored without. The list in the ledger is not rewritten:
+there is nothing to migrate, an updated device is protected, and older
+ones go on as before, which includes deleting. CLI, API and GUI show the lines
+without `(?d)`, and saving a list keeps the stored form of the lines it still has.
+
+**Report, move, retry** (`internal/pool/clearway.go`, at the end of each
+`Manager.Tick`, outside its lock):
+
+1. Without `(?d)` Syncthing keeps the folder and reports "contains ignored
+   files" in `folder/errors`. The report must stand for 5 s.
+2. The folder is scanned, the errors are read again, and each entry is looked up
+   in Syncthing's database. Only what is ignored, or unknown there, is moved; a
+   shared file or an entry with an error of its own stays. If the list has
+   exceptions (`!`), ignored folders are cleared file by file.
+3. `internal/aside` moves each entry as a whole to
+   `.stversions/.blackup-ignored/<UTC time>/<old path>`: one rename that replaces
+   nothing, so size does not matter. It follows no link and moves nothing that
+   has a mount in it. If it is not possible, all stays, the pool shows why,
+   and it is tried again after 10 minutes.
+4. Syncthing deletes the folder at its own next try. Its timer starts at one
+   minute and doubles after each failure, up to about an hour. A scan does not
+   bring that forward, so blackup asks for none.
+
+Nothing happens while the device is paused, after the pool was left, or
+without `.stfolder`.
+
+**In `.stversions`**, because it is on the same file system, not synced and in
+no backup. Syncthing's hourly cleanup also comes by there and deletes files whose path
+looks like that of a version (`a~20261231-115229.txt`); these get the suffix
+`.kept`. The version lists leave the folder out. `<state>/aside.json` records
+which deleted folders a set belongs to; the hint `ignored:<pool-id>` names them.
+
+**Sweep.** Once an hour sets are deleted that are older than the pool's version
+retention, or than 7 days where that is 0: nobody chose to delete these files.
+The first look after a start deletes nothing.
+
+**The clock rule** (`strictClock`). A device's clock that jumps ahead would make
+every set look old. So the sweep does not read it directly: it goes on from
+its own last time, by the time since boot, which also counts sleep. A clock that is
+ahead of that is believed only after it has been ahead by the same amount for 24 hours.
+Sets dated in the future stay. The first time after a start has nothing to be
+compared with and is believed.
+
 ## 8. Tests
 
 The tests come in layers: Go unit tests without Syncthing (`pool` depends
@@ -540,7 +594,8 @@ Checker (Sync per key prefix)            Center (alarms.jsonl)         Outbox �
   backup.Manager       "backup:"  ─┐
   disk space (statfs)  "disk:"    ─┤→ new / resolved / reminder ─→ per channel in parallel:
   not seen             "stale:"   ─┤                                ntfy, mail (retry
-  own problems         "notify:"  ─┘                                1/5/15 min, hourly, 24 h)
+  ignored files kept   "ignored:" ─┤                                1/5/15 min, hourly, 24 h)
+  own problems         "notify:"  ─┘
                                      └→ oldest unresolved alarm ─→ Kuma up/down
                                                                      (every 10 min + on change)
 ```

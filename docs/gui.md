@@ -312,7 +312,8 @@ The tab "Settings" has:
   list", or save again to replace it with your text.
 - **Earlier versions on this device:** how many days replaced and deleted files
   can be brought back from this device. With 0 none are kept, except what a reset
-  replaces.
+  replaces and, for 7 days, [ignored files that were moved
+  aside](guide/ignored-files.md#where-the-files-are-and-for-how-long).
 - **New devices:** open or close the pool. A closed pool rejects new devices
   even with a valid invite code.
 - **Remove a device:** remove another device (its files stay on that device).

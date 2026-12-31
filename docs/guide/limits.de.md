@@ -34,7 +34,7 @@ Das brauchst du, bevor du dich auf blackup verlässt: Hier steht, was es nicht k
 - **Ohne Verbindung zum Hub** lässt sich nur zurückholen, was dieses Gerät selbst aufbewahrt hat.
 - **Zurücksetzen löscht nichts.** Dateien, die es damals noch nicht gab, bleiben. Ein Ordner ist danach also kein genaues Abbild von jenem Tag.
 - **Was du selbst änderst oder löschst, bewahrt dein eigenes Gerät nicht auf,** nur die anderen, der Hub und das Backup.
-- **Ignorierte Dateien haben keine Versionen.** Wird ein Ordner gelöscht, umbenannt oder verschoben, werden ignorierte Dateien darin [auf den anderen Geräten gelöscht](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst), endgültig.
+- **Ignorierte Dateien haben keine Versionen.** Wird ein Ordner gelöscht, umbenannt oder verschoben, [legen die anderen Geräte die ignorierten Dateien darin beiseite](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst), normalerweise 7 Tage lang, und löschen sie dann. Was in `node_modules` und ähnlichen Ordnern liegt, wird sofort gelöscht. Geräte mit Version 0.8.0 oder älter löschen alle sofort.
 - **Was ein Zurücksetzen ersetzt,** bleibt nur auf dem Gerät, auf dem du es gemacht hast, normalerweise 7 Tage.
 - **Eine Änderung, bei der Grösse und Zeit der Datei gleich bleiben,** wird nicht als neue Version erkannt.
 - **Sehr lange Pfade** (über 4096 Zeichen) sind im Backup, aber nicht in der Liste.

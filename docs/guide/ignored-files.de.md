@@ -6,7 +6,7 @@ Das brauchst du, wenn einige Dateien in einem Pool nicht auf die anderen Geräte
 
 Jeder Pool hat eine Ignorierliste. Was darauf passt, bleibt, wo es ist: Es wird weder gesendet noch empfangen. Die Liste gilt für **alle Geräte** des Pools. Änderst du sie auf einem, übernehmen die anderen sie.
 
-> **Vorsicht: Wenn du auf einem Gerät einen Ordner löschst, umbenennst oder verschiebst, werden auf den anderen Geräten die ignorierten Dateien darin gelöscht. Es bleibt keine Version davon.** Sie lassen sich nicht zurückholen. [Was das für dich heisst](#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst)
+> **Vorsicht: Ignorierte Dateien gibt es nur auf ihrem eigenen Gerät.** Wenn du auf einem Gerät einen Ordner löschst, umbenennst oder verschiebst, bewahren die anderen Geräte die ignorierten Dateien darin 7 Tage lang auf und löschen sie dann. [Was das für dich heisst](#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst)
 
 [Film: Dateien vom Pool ausnehmen](https://blackup.app/films/de/ignore.mp4)
 
@@ -14,16 +14,17 @@ Im Film wird im Pool der Reiter "Einstellungen" geöffnet. Unter "Ignorierte Dat
 
 ## Die Liste, mit der jeder neue Pool beginnt
 
-**Schau sie an, bevor du Fotos oder Unterlagen teilst.** Ein Ordner mit einem dieser Namen wird ohne Meldung ausgelassen, egal wo er im Pool liegt:
+Eine Datei oder ein Ordner mit einem dieser Namen wird ohne Meldung ausgelassen, egal wo im Pool:
 
 | Namen | Was das meistens ist |
 |---|---|
-| `build`, `dist`, `target`, `.next` | Ergebnisse, die ein Entwicklerprogramm neu erzeugen kann |
 | `node_modules`, `.venv`, `venv`, `.gradle` | heruntergeladene Teile von Softwareprojekten |
-| `.cache`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` | Zwischenspeicher |
+| `.next`, `.cache`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` | Ergebnisse und Zwischenspeicher, die ein Programm neu anlegt |
 | `.DS_Store`, `Thumbs.db`, `*.swp` | kleine Hilfsdateien von macOS, Windows und einem Editor |
 
-Hast du selbst einen Ordner namens `build`, zum Beispiel mit Fotos vom Hausbau? Dann lösche die Zeile `(?d)build` aus der Liste, oder benenne den Ordner um.
+Enthält der Ordner Softwareprojekte? Dann setze beim Anlegen des Pools das Häkchen bei "Dieser Ordner enthält Softwareprojekte", oder hänge auf der Kommandozeile `--software` an. Dann stehen auch `build`, `dist` und `target` auf der Liste: Ergebnisse, die ein Entwicklerprogramm neu erzeugen kann.
+
+**Ein Pool, der mit Version 0.8.0 oder älter angelegt wurde, behält seine Liste, und `build`, `dist` und `target` stehen darauf, ausser jemand hat sie gelöscht.** Hast du darin selbst einen Ordner, der so heisst, zum Beispiel `build` mit Fotos vom Hausbau? Dann lösche die Zeile `build` aus der Liste, oder benenne den Ordner um.
 
 ## Im Fenster
 
@@ -50,32 +51,58 @@ Es entscheidet die erste Zeile, die passt. Eine Ausnahme mit `!` muss also **üb
 
 Ein Beispiel: Der Ordner `House` wird synchronisiert. Auf dem Desktop liegt darin auch der ignorierte Ordner `build` mit eigenen Dateien von dir. Es gibt sie nur dort. Jetzt löschst du `House` auf dem Laptop.
 
-- Auf dem Desktop wird `House` gelöscht, **samt `build` und allem, was darin ist**.
-- Die synchronisierten Dateien aus `House` bleiben auf dem Desktop als frühere Versionen erhalten. **Die Dateien aus `build` nicht.** Sie sind endgültig weg.
-- Eine Warnung gibt es nicht, weder auf dem Laptop noch auf dem Desktop.
+- Auf dem Desktop verschwindet `House` ebenfalls, nach etwa einer Minute. Es kann bis zu etwa einer Stunde dauern, wenn sich einige Dateien dieses Pools schon länger nicht synchronisieren lassen.
+- Die synchronisierten Dateien aus `House` bleiben auf dem Desktop als [frühere Versionen](where-versions-come-from.de.md) erhalten.
+- Die Dateien aus `build` werden **auf dem Desktop beiseitegelegt**. Ein Hinweis unter "Meldungen" sagt auf dem Desktop, wo sie sind und bis wann.
 
-Dasselbe passiert, wenn du `House` auf dem Laptop **umbenennst oder verschiebst**. Für den Desktop heisst das: den alten Ordner löschen, einen neuen anlegen. Die synchronisierten Dateien ziehen mit um, `build` ist weg.
+Dasselbe passiert, wenn du `House` auf dem Laptop **umbenennst oder verschiebst**. Für den Desktop heisst das: den alten Ordner löschen, einen neuen anlegen. Die synchronisierten Dateien ziehen mit um, `build` wird beiseitegelegt.
+
+Ist ein Gerät pausiert, macht es das alles, sobald du fortsetzt.
+
+### Wo die Dateien sind und wie lange
+
+Sie bleiben auf demselben Gerät, im versteckten Ordner `.stversions` des Pools. Ein Beispiel:
+
+```
+/home/you/Documents/.stversions/.blackup-ignored/20261231-115229/House/build
+```
+
+Die Zahl ist das Datum und die Uhrzeit in UTC, sie kann also einige Stunden von deiner Uhr abweichen. Danach kommt der alte Pfad. Passiert das später noch einmal, liegen mehrere solche Ordner nebeneinander. Der Hinweis nennt nur den neuesten.
+
+Sie bleiben so viele Tage, wie auf diesem Gerät im Reiter "Einstellungen" des Pools bei "Lokale Versionen behalten (Tage)" steht: 7, wenn du nichts geändert hast, und auch 7, wenn dort 0 steht. Dann löscht blackup sie endgültig. Unter "Frühere Versionen" stehen sie nicht, sie werden nicht synchronisiert und sind in keinem Backup.
+
+### Die Dateien zurückholen
+
+1. Klicke auf dem Gerät, das den Hinweis zeigt, auf "Ordner öffnen". Auf der Kommandozeile zeigt `blackup notify status` den Pfad. Suchst du den Ordner selbst: Er ist versteckt, und in vielen Dateimanagern macht Strg+H ihn sichtbar.
+2. Kopiere, was du brauchst, dorthin, wo du es haben willst, zum Beispiel in den umbenannten Ordner.
+
+Endet ein Name auf `.kept`? Das hängt blackup an Namen, die wie eine frühere Version aussehen, zum Beispiel `a~20261231-115229.txt`. Sonst würde Syncthing die Datei dort löschen. Nimm die Endung weg, wenn du die Datei zurückkopierst.
+
+### Was weiterhin endgültig gelöscht wird
+
+- **Was in `node_modules` und unter den anderen Namen aus der Tabelle oben liegt.** Diese Zeilen hat blackup auf die Liste gesetzt, und es hält ihren Inhalt für Wegwerfdateien. Bei einer Zeile, die du selbst eingetippt hast, ist es anders: Ihre Dateien werden immer beiseitegelegt. Bewahrst du unter einem solchen Namen etwas Eigenes auf, lösche also die Zeile, speichere die Liste, tippe die Zeile neu ein und speichere noch einmal.
+- **Ignorierte Dateien auf einem Gerät mit Version 0.8.0 oder älter.** Jedes Gerät schützt nur seine eigenen Dateien. [Aktualisiere](updates.de.md) alle.
+- **Ignorierte Dateien auf dem Gerät, auf dem du den Ordner selbst löschst.** Dort bewahrt blackup nichts auf. Höchstens liegen sie im Papierkorb deines Dateimanagers.
 
 Bewahre also nichts Wichtiges in einer ignorierten Datei oder einem ignorierten Ordner auf, wenn sie in einem synchronisierten Ordner liegen. Lass sie entweder synchronisieren, oder lege sie ausserhalb des Pools ab.
 
-Der Grund ist das `(?d)` vor einer Zeile. Es erlaubt blackup, ignorierte Dateien zu löschen, wenn sie beim Entfernen eines Ordners im Weg sind. Die Zeilen, mit denen ein neuer Pool beginnt, haben es, und `blackup pool ignores … add` setzt es auch vor deine. Was du im Fenster oder mit `edit` eintippst, wird genau so gespeichert, wie du es schreibst.
-
-**Ohne `(?d)` bleiben die ignorierten Dateien da.** Willst du deine Ordner namens `build` schützen, ändere die Zeile `(?d)build` in `build`. Der Preis dafür: Wird `House` auf dem Laptop gelöscht, bleibt der Ordner mit `build` darin auf dem Desktop stehen, und der Desktop gilt als nicht aktuell, bis du `build` dort selbst wegräumst oder löschst.
+Vielleicht kennst du aus älteren Versionen das `(?d)` vor den Zeilen. blackup zeigt es nicht mehr, und du musst es nicht eintippen.
 
 ## Auf der Kommandozeile
 
 ```bash
 blackup pool ignores Projects                        # die Liste zeigen
 blackup pool ignores Projects add '*.tmp' /export
-blackup pool ignores Projects remove build
+blackup pool ignores Projects remove '*.tmp'
 blackup pool ignores Projects edit                   # die ganze Liste in einem Editor ändern
 ```
 
-Setze Muster mit `*` oder `!` in einfache Anführungszeichen, sonst verändert das Terminal sie. `add` hängt neue Zeilen unten an. Eine Ausnahme mit `!` muss weiter oben stehen, nimm dafür `edit`. `edit` öffnet das Programm, das in der Variable `VISUAL` oder `EDITOR` steht, sonst `vi`, und das ist für Anfänger schwierig. So öffnest du den einfachen Editor nano: `EDITOR=nano blackup pool ignores Projects edit`. Zeilen, die mit `#` beginnen, fallen dort weg.
+Setze Muster mit `*` oder `!` in einfache Anführungszeichen, sonst verändert das Terminal sie. `add` hängt neue Zeilen unten an. Eine Ausnahme mit `!` muss weiter oben stehen, nimm dafür `edit`. `edit` öffnet das Programm, das in der Variable `VISUAL` oder `EDITOR` steht, sonst `vi`, und das ist für Anfänger schwierig. So öffnest du den einfachen Editor nano: `EDITOR=nano blackup pool ignores Projects edit`. Die beiden Zeilen ganz oben, die mit `#` beginnen, sind von blackup und werden nicht gespeichert. Eigene Notizen beginnst du mit `//`.
 
 ## Was schiefgehen kann
 
 - **Eine Datei kommt nicht an.** Schau, ob ihr Name oder der Name eines Ordners darüber auf der Liste steht.
 - **Du fügst ein Muster hinzu, aber die Datei ist immer noch auf dem anderen Gerät.** Ein Muster löscht nichts. Die Datei bleibt überall, wo sie schon ist, und ab jetzt hat jedes Gerät seine eigene. Lösche sie von Hand, wo du sie nicht willst.
 - **"Diese Liste wurde anderswo geändert, während du geschrieben hast."** Ein anderes Gerät hat die Liste geändert. Klicke auf "Diese Liste übernehmen", oder speichere noch einmal, dann ersetzt deine sie.
+- **Ein Ordner wurde auf einem Gerät gelöscht, bleibt aber auf einem anderen.** blackup konnte die ignorierten Dateien darin nicht beiseitelegen. Siehe [Ein gelöschter Ordner bleibt stehen](states-and-messages.de.md#ein-gelöschter-ordner-bleibt-stehen).
 - **Eine Ausnahme wirkt nicht.** Die Zeile mit `!` steht zu weit unten.

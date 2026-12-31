@@ -55,6 +55,8 @@ Ausweichorte: `daemon.lock` verhindert schon einen zweiten Daemon.
 | `internal/stats` | Transferstatistik pro Gerät und "zuletzt vollständig synchron" pro Mitglied, eine lokale `stats.json` |
 | `internal/syncthing` | REST-Client (Interface + HTTP-Implementierung), Prozess-Supervisor für den Syncthing-Kindprozess |
 | `internal/pool` | Anwendungsfälle (create/join/leave/remove/close/open/ignores), Beitrittswächter, Sollzustand (`Desire`) und Reconciler; alles verdrahtet in `Manager.Tick` |
+| `internal/aside` | ignorierte Dateien aufbewahren, die einer Löschung im Weg waren: in einen Satz in `.stversions` verschieben, Sätze auflisten und löschen ([§7](#ignorierte-dateien-im-weg-einer-löschung)) |
+| `internal/realdir` | Ordner unter einem `os.Root` einzeln öffnen, durch keinen Link und über keinen Mount |
 | `internal/daemon` | verdrahtet Config, Syncthing, `pool.Manager` und die lokale API, Event-/Reconcile-Schleife, sauberes Herunterfahren |
 | `internal/api` | Unix-Socket-Server und typisierter Client (HTTP/JSON), `GET /v1/watch` (SSE) |
 | `internal/watch` | Änderungs-Broadcaster für die GUI: Zusammenfassung, Fingerabdrücke pro Thema, Revisionszähler, Abonnenten (§11) |
@@ -349,6 +351,66 @@ ausführt, was den Store-Eintrag löscht.
 - Der `.stfolder`-Marker stoppt einen Ordner, dessen Platte verschwindet,
   sodass es keine Massenlöschung in anderen Pools gibt.
 
+### Ignorierte Dateien im Weg einer Löschung
+
+Ein Ordner wird auf einem anderen Gerät gelöscht, umbenannt oder verschoben,
+und hier liegen Dateien darin, die der Pool ignoriert. Vielleicht gibt es
+sie nur hier.
+
+**Kein `(?d)`.** Vor einem Ignoriermuster erlaubt es Syncthing, solche Dateien
+mit dem Ordner zu löschen. Bis v0.8.0 hatte es fast jede Zeile. Jetzt steht es in
+`.stignore` nur noch vor 13 Wegwerfnamen (`node_modules`, `.cache` …; `throwaway`
+in `internal/pool/ignorelist.go`), und nur, wenn die gespeicherte Zeile es hat;
+eine Zeile, die ein Benutzer hinzufügt, wird ohne gespeichert. Die Liste im
+Ledger wird nicht umgeschrieben: Es gibt nichts zu migrieren, ein aktualisiertes
+Gerät ist geschützt, und ältere machen weiter wie bisher, löschen also
+auch. CLI, API und GUI zeigen die Zeilen ohne `(?d)`, und beim Speichern behalten
+die Zeilen, die noch da sind, ihre gespeicherte Form.
+
+**Meldung, Verschieben, neuer Versuch** (`internal/pool/clearway.go`, am Ende
+jedes `Manager.Tick`, ausserhalb seiner Sperre):
+
+1. Ohne `(?d)` behält Syncthing den Ordner und meldet in `folder/errors`
+   "contains ignored files". Die Meldung muss 5 s bestehen.
+2. Der Ordner wird gescannt, die Fehler werden neu gelesen, und jeder Eintrag
+   wird in Syncthings Datenbank nachgeschlagen. Verschoben wird nur, was
+   ignoriert oder dort unbekannt ist; eine geteilte Datei oder ein Eintrag mit
+   eigenem Fehler bleibt. Hat die Liste Ausnahmen (`!`), werden ignorierte Ordner
+   Datei für Datei geräumt.
+3. `internal/aside` verschiebt jeden Eintrag als Ganzes nach
+   `.stversions/.blackup-ignored/<UTC-Zeit>/<alter Pfad>`: eine Umbenennung, die
+   nichts ersetzt, die Grösse spielt also keine Rolle. Es folgt keinem Link und
+   verschiebt nichts, worin etwas eingehängt ist. Geht es nicht, bleibt alles, der
+   Pool zeigt den Grund, und nach 10 Minuten folgt ein neuer Versuch.
+4. Syncthing löscht den Ordner bei seinem eigenen nächsten Versuch. Dessen
+   Zeitgeber beginnt bei einer Minute und verdoppelt sich nach jedem Fehlschlag bis
+   auf etwa eine Stunde. Ein Scan beschleunigt das nicht, darum verlangt
+   blackup keinen.
+
+Nichts geschieht, während das Gerät pausiert ist, nachdem der Pool verlassen
+wurde oder ohne `.stfolder`.
+
+**In `.stversions`**, weil es auf demselben Dateisystem liegt, nicht
+synchronisiert wird und in keinem Backup ist. Syncthings stündliches Aufräumen
+kommt auch dort vorbei und löscht Dateien, deren Pfad wie der einer Version
+aussieht (`a~20261231-115229.txt`); diese erhalten die Endung `.kept`. Die
+Versionslisten lassen den Ordner aus. `<state>/aside.json` hält fest, zu
+welchen gelöschten Ordnern ein Satz gehört; der Hinweis `ignored:<pool-id>`
+nennt sie.
+
+**Aufräumen.** Einmal pro Stunde werden Sätze gelöscht, die älter sind als die
+Versionsaufbewahrung des Pools, oder als 7 Tage, wo diese 0 ist: Niemand hat
+sich entschieden, diese Dateien zu löschen. Beim ersten Blick nach einem Start
+wird nichts gelöscht.
+
+**Die Uhr-Regel** (`strictClock`). Springt die Uhr eines Geräts vor, sähe jeder
+Satz alt aus. Das Aufräumen liest sie darum nicht direkt: Es rechnet von seiner
+eigenen letzten Zeit weiter, mit der Zeit seit dem Systemstart, die auch den
+Standby zählt. Einer Uhr, die dem voraus ist, wird erst geglaubt, wenn
+sie es 24 Stunden lang um denselben Betrag war. Sätze mit einem Datum in der
+Zukunft bleiben. Die erste Zeit nach einem Start lässt sich mit nichts
+vergleichen und wird geglaubt.
+
 ## 8. Tests
 
 Die Tests sind in Ebenen aufgeteilt: Go-Unit-Tests ohne Syncthing (`pool`
@@ -574,7 +636,8 @@ Checker (Sync per key prefix)            Center (alarms.jsonl)         Outbox �
   backup.Manager       "backup:"  ─┐
   disk space (statfs)  "disk:"    ─┤→ new / resolved / reminder ─→ per channel in parallel:
   not seen             "stale:"   ─┤                                ntfy, mail (retry
-  own problems         "notify:"  ─┘                                1/5/15 min, hourly, 24 h)
+  ignored files kept   "ignored:" ─┤                                1/5/15 min, hourly, 24 h)
+  own problems         "notify:"  ─┘
                                      └→ oldest unresolved alarm ─→ Kuma up/down
                                                                      (every 10 min + on change)
 ```
