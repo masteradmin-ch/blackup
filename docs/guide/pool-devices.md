@@ -61,7 +61,7 @@ blackup pool remove Documents desktop
 blackup pool leave Documents
 ```
 
-`remove` and `leave` do not ask first.
+`remove` and `leave` ask first when you type them in a terminal. Answer `y` to go on; anything else, also just Enter, changes nothing. With `--yes` they do not ask, for example in a script. Without a terminal and with `--json` they never ask.
 
 ## What can go wrong
 

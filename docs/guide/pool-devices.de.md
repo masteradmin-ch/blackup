@@ -61,7 +61,7 @@ blackup pool remove Documents desktop
 blackup pool leave Documents
 ```
 
-`remove` und `leave` fragen nicht nach.
+`remove` und `leave` fragen nach, wenn du sie im Terminal eingibst. Antworte mit `y`, um weiterzumachen; alles andere, auch nur Enter, ändert nichts. Mit `--yes` fragen sie nicht, zum Beispiel in einem Skript. Ohne Terminal und mit `--json` fragen sie nie.
 
 ## Was schiefgehen kann
 

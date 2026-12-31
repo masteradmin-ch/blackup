@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
@@ -163,8 +164,10 @@ func (a *App) terminal() bool {
 	if !ok {
 		return false
 	}
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0
+	// not "is a character device": /dev/null, the input of cron jobs and
+	// services, is one too and nobody there can answer
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS)
+	return err == nil
 }
 
 func (a *App) resolveConflicts(cmd *cobra.Command, ref string, copies []string, keep, under string, all, yes bool) error {

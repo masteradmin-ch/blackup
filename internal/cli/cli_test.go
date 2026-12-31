@@ -28,6 +28,7 @@ type fake struct {
 	pools          []model.PoolSummary // replaces the default pool list if set
 	nilLists       bool                // Status/ListPools/ShowPool return nil slices
 	leaveNote      string
+	apiLevel       int      // Status' API level if set (default model.APILevel)
 	keepS          int      // SetPoolSettings reports this as the previous value
 	runState       string   // BackupRun's state (default PENDING)
 	versionNotes   []string // Versions' notes
@@ -70,7 +71,11 @@ func (f *fake) Status(context.Context) (model.StatusView, error) {
 		pools = []model.PoolSummary{{Name: "projects", Status: "member", State: "idle", Members: 3, Online: 2, Completion: 99.7,
 			MembersSynced: 1, OtherMembers: 2, Path: "/home/u/p"}}
 	}
-	return model.StatusView{PauseView: f.pause, APILevel: model.APILevel, Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
+	level := model.APILevel
+	if f.apiLevel != 0 {
+		level = f.apiLevel
+	}
+	return model.StatusView{PauseView: f.pause, APILevel: level, Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
 		Syncthing: model.SyncthingView{Running: true, PID: 42, Version: "v2.1.3"},
 		Pools:     pools}, f.rec("Status")
 }
@@ -101,8 +106,12 @@ func (f *fake) ListPools(ctx context.Context) ([]model.PoolSummary, error) {
 	s, _ := f.Status(ctx)
 	return s.Pools, f.rec("ListPools")
 }
-func (f *fake) CreatePool(_ context.Context, name, path string, _ bool) (model.CreateResult, error) {
-	return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-CODE"}, f.rec("CreatePool:" + name + ":" + path)
+func (f *fake) CreatePool(_ context.Context, name, path string, software bool) (model.CreateResult, error) {
+	call := "CreatePool:" + name + ":" + path
+	if software {
+		call += ":software"
+	}
+	return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-CODE"}, f.rec(call)
 }
 func (f *fake) JoinPool(_ context.Context, code, path, name string) (model.PoolSummary, error) {
 	return model.PoolSummary{Name: "projects", Path: path}, f.rec("JoinPool:" + code + ":" + path + ":" + name)
