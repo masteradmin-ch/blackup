@@ -81,7 +81,7 @@ if [ "$prefix_given" = 1 ]; then
 fi
 
 # report_missing: what keeps the installed blackup from working. Only says so;
-# these are the last lines of a successful installation.
+# these are the last lines, also when the daemon did not restart.
 report_missing() {
   local guide=https://blackup.app/install/ cfg st out major libc
   # the daemon takes the program its configuration names, else the one in PATH
@@ -205,7 +205,7 @@ elif systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user enable blackup >/dev/null
   fi
   systemctl --user restart blackup ||
-    { echo "daemon failed to start, see: journalctl --user -u blackup" >&2; exit 1; }
+    { echo "daemon failed to start, see: journalctl --user -u blackup" >&2; report_missing; exit 1; }
   echo "daemon restarted (systemd user unit blackup)"
 else
   echo "no systemd user session: restart the daemon yourself, e.g."

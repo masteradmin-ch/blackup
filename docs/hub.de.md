@@ -250,8 +250,7 @@ Der Pool landet in `<default_pool_dir>/<pool name>`, also standardmässig in
 2. `scripts/hub/setup.sh <hub>` mit denselben Optionen wie beim ersten Mal
    erneut ausführen (es setzt den Gerätenamen nur mit `--name`; ein neuer Hub
    heisst ohne die Option `hub` oder `hub-test`, ein bestehender behält seinen
-   Namen). Es
-   ersetzt die Binaries und die Unit und startet den Dienst neu;
+   Namen). Es ersetzt die Binaries und die Unit und startet den Dienst neu;
    Konfiguration und Pool-Daten bleiben. Änderungen an der Unit-Vorlage
    erreichen den Hub nur mit diesem Lauf.
 3. Danach die Clients nacheinander aktualisieren, dort mit "Jetzt aktualisieren" im

@@ -49,7 +49,9 @@ What it does, in this order:
 3. writes the systemd user unit from the release's template, enables it on the
    first install (an update leaves a unit you disabled disabled) and restarts
    the daemon. Without a systemd user session it prints the command
-   to restart the daemon yourself (see [section 4](#4-running-without-systemd)).
+   to restart the daemon yourself (see [section 4](#4-running-without-systemd));
+4. says in its last lines what is missing: Syncthing 2 and, with the GUI,
+   glibc 2.39. It installs all the same.
 
 Default locations (the menu entry and icon follow `$XDG_DATA_HOME`, the unit
 follows `$XDG_CONFIG_HOME`):

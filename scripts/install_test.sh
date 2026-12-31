@@ -190,6 +190,11 @@ out=$(FAKE_SYSTEMCTL_FAIL=restart run "$h10" --from "$rel" 2>&1) && rc=0 || rc=$
 [ "$rc" = 1 ] || fail "failed restart: exit $rc, want 1"
 echo "$out" | grep -q "journalctl --user -u blackup" || fail "failed restart: hint missing"
 
+# ... and still says what is missing, last: that is then the best hint
+out=$(FAKE_ST_OUT='syncthing v1.27.2' FAKE_SYSTEMCTL_FAIL=restart run "$h10" --from "$rel" 2>&1) && rc=0 || rc=$?
+[ "$rc" = 1 ] || fail "failed restart with old syncthing: exit $rc, want 1"
+[[ $(echo "$out" | tail -n 1) == "Missing: Syncthing 2 (this system has 1.27.2)."* ]] || fail "failed restart: Missing line not last: $out"
+
 # 9b. no systemd user session: a restart hint that says CLI and GUI find the
 # daemon either way (v0.5.1 spec 3.4); systemctl is only asked, never used
 h10b=$work/h10b

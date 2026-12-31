@@ -53,7 +53,9 @@ Was es tut, in dieser Reihenfolge:
    der ersten Installation (ein Update lässt eine von dir deaktivierte Unit
    deaktiviert) und startet den Daemon neu. Ohne systemd-User-Sitzung gibt es den Befehl
    aus, mit dem du den Daemon selbst neu startest (siehe
-   [Abschnitt 4](#4-betrieb-ohne-systemd)).
+   [Abschnitt 4](#4-betrieb-ohne-systemd));
+4. sagt in seinen letzten Zeilen, was fehlt: Syncthing 2 und, mit der GUI,
+   glibc 2.39. Installiert wird trotzdem.
 
 Standardorte (Menüeintrag und Symbol folgen `$XDG_DATA_HOME`, die Unit folgt
 `$XDG_CONFIG_HOME`):
