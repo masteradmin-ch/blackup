@@ -1,8 +1,10 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
@@ -34,7 +37,7 @@ func TestEveryConditionHasACode(t *testing.T) {
 	add(PauseConditions("desktop", model.PauseView{Paused: true, Since: &long}, time.Time{}, nil, now))
 	add(PauseConditions("desktop", model.PauseView{Change: model.PauseStarting}, short, nil, now))
 	add(IgnoredConditions([]model.AsideSet{{PoolID: "p1", Pool: "projects", Folder: "/p/.stversions/.blackup-ignored/20261231-115229",
-		Paths: []string{"House"}, At: now, Until: now.Add(7 * 24 * time.Hour)}}))
+		Paths: []string{"House"}, At: now, Until: now.Add(7 * 24 * time.Hour)}}, now))
 	add(newWith(t, func(dir string) { write(t, filepath.Join(dir, "notify.json"), "{broken") }).selfConds)
 	add(newWith(t, func(dir string) { // cannot be read: is moved aside
 		if err := os.Mkdir(filepath.Join(dir, "alarms.jsonl"), 0o700); err != nil {
@@ -153,6 +156,7 @@ type ignoredEnv struct {
 	dir, url string
 	c        *clock
 	sets     []model.AsideSet
+	unknown  []string
 	s        *Service
 }
 
@@ -160,7 +164,7 @@ func (e *ignoredEnv) restart(t *testing.T) {
 	t.Helper()
 	free := uint64(50)
 	e.s = serviceAt(t, e.dir, e.url, &free, &devs{}, e.c)
-	e.s.d.Aside = func(context.Context) []model.AsideSet { return e.sets }
+	e.s.d.Aside = func(context.Context) ([]model.AsideSet, []string) { return e.sets, e.unknown }
 }
 
 func (e *ignoredEnv) tick() {
@@ -281,21 +285,25 @@ func TestIgnoredHint(t *testing.T) {
 // the pool may have chosen.
 func TestIgnoredConditions(t *testing.T) {
 	e := &ignoredEnv{}
-	old, evil := e.set("20261008-120000", "Old"), e.set("20261009-120000", "a\r\nb\x1b[31m\u202e"+strings.Repeat("ä", 300), "c", "d")
+	old, evil := e.set("20261008-120000", "Old"), e.set("20261009-120000", "a\r\nb\x1b[31m\u202e\u2028\u2029"+strings.Repeat("ä", 2000), "c", "d")
 	evil.More = 4
-	evil.Folder = "/home/u/x\ny/20261009-120000"
+	evil.Folder = "/home/u/x\ny/" + strings.Repeat("漢", 1000) + "/20261009-120000"
 	other := e.set("20261001-120000")
 	other.PoolID = "p2"
-	got := IgnoredConditions([]model.AsideSet{old, evil, other})
+	got := IgnoredConditions([]model.AsideSet{old, evil, other}, evil.At)
 	if len(got) != 2 {
 		t.Fatalf("%+v", got)
 	}
 	c := got["ignored:p1"]
-	if !strings.HasPrefix(c.Args["path"], "a??b?[31m?ä") || len([]rune(c.Args["path"])) != 200 || c.Args["more"] != "6" {
+	if !strings.HasPrefix(c.Args["path"], "a??b?[31m???ä") || !strings.HasSuffix(c.Args["path"], "ä…") || c.Args["more"] != "6" {
 		t.Fatalf("%q", c.Args)
 	}
-	if strings.ContainsAny(c.Title+c.Text, "\r\n\x1b\u202e") || !strings.Contains(c.Text, "and 6 more were") {
+	if strings.ContainsAny(c.Title+c.Text, "\r\n\x1b\u202e\u2028\u2029") || !strings.Contains(c.Text, "and 6 more were") {
 		t.Fatalf("%q", c.Text)
+	}
+	// a line of a mail holds at most 998 bytes, and no character is cut in two
+	if text := IgnoredOnHub(c.Text); len(text) >= 998 || !utf8.ValidString(text) || strings.Contains(text, "\ufffd") {
+		t.Fatalf("%d bytes: %q", len(text), text)
 	}
 	if c.Args["folder"] != evil.Folder { // it is opened, so it stays exact
 		t.Fatalf("%q", c.Args["folder"])
@@ -315,7 +323,7 @@ func TestIgnoredHintWhileTheDiskHangs(t *testing.T) {
 	e.tick()
 	hang, calls := make(chan struct{}), atomic.Int32{}
 	defer close(hang)
-	e.s.d.Aside = func(context.Context) []model.AsideSet { calls.Add(1); <-hang; return nil }
+	e.s.d.Aside = func(context.Context) ([]model.AsideSet, []string) { calls.Add(1); <-hang; return nil, nil }
 	e.s.statTimeout = 10 * time.Millisecond
 	e.tick()
 	e.tick()
@@ -365,6 +373,133 @@ func TestHubAlarmsWithAndWithoutCodes(t *testing.T) {
 		}
 		if as := onHub(v.Alarms); len(as) != 1 || as[0].Code != c.code || as[0].Title != alarm.Title || !as[0].OnHub {
 			t.Fatalf("%s: %+v", name, as)
+		}
+	}
+}
+
+// hintEnv has one acknowledged hint, about the set of 20261008.
+func hintEnv(t *testing.T) (e *ignoredEnv, rec *recorder, hint func() model.AlarmView) {
+	t.Helper()
+	srv, rec := testServer(t)
+	e = &ignoredEnv{dir: t.TempDir(), url: srv.URL, c: newClock()}
+	e.sets = []model.AsideSet{e.set("20261008-120000", "House")}
+	e.restart(t)
+	e.tick()
+	hint = func() model.AlarmView {
+		t.Helper()
+		as := e.s.LocalAlarms()
+		if len(as) != 1 {
+			t.Fatalf("%+v", as)
+		}
+		return as[0]
+	}
+	if ok, err := e.s.Center().Ack(hint().ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	return e, rec, hint
+}
+
+// While the folder of a pool is away its hint stays, read or not.
+func TestIgnoredHintWhileThePoolIsAway(t *testing.T) {
+	e, rec, hint := hintEnv(t)
+	a, sets := hint(), e.sets
+	e.sets, e.unknown = nil, []string{"p1", "p2"}
+	e.tick()
+	if b := hint(); b.ID != a.ID || b.Acked == nil || b.Text != a.Text || !maps.Equal(b.Args, a.Args) {
+		t.Fatalf("away: %+v", b)
+	}
+	e.sets, e.unknown = sets, nil
+	e.tick()
+	if b := hint(); b.ID != a.ID || b.Acked == nil || len(rec.prefixed("ntfy:")) != 1 {
+		t.Fatalf("back: %+v", b)
+	}
+	// only a part could be read, but that has news
+	e.sets, e.unknown = []model.AsideSet{e.set("20261009-110000", "Garden")}, []string{"p1"}
+	e.tick()
+	if b := hint(); b.ID == a.ID || b.Args["path"] != "Garden" {
+		t.Fatalf("news: %+v", b)
+	}
+	// and only the older one, which is none
+	b := hint()
+	e.sets = sets
+	e.tick()
+	if c := hint(); c.ID != b.ID || c.Args["path"] != "Garden" {
+		t.Fatalf("a part: %+v", c)
+	}
+	e.sets, e.unknown = nil, nil
+	e.tick()
+	if as := e.s.LocalAlarms(); len(as) != 0 {
+		t.Fatalf("%+v", as)
+	}
+}
+
+// v0.8.0 rewrites its log now and then, without what it does not know.
+func TestIgnoredHintFromARewrittenLog(t *testing.T) {
+	e, rec, hint := hintEnv(t)
+	a := hint()
+	line := `{"op":"snapshot","alarm":{"id":"` + a.ID + `","key":"ignored:p1","severity":"hint","title":"t","text":"x","pool_id":"p1","raised":"2026-10-09T12:01:00Z","acked":"2026-10-09T12:01:00Z"}}`
+	write(t, filepath.Join(e.dir, "notify", "alarms.jsonl"), line+"\n")
+	e.restart(t)
+	if b := hint(); b.Args != nil || b.Text != "x" {
+		t.Fatalf("%+v", b)
+	}
+	sent := len(rec.prefixed("ntfy:")) // the rewritten log no longer says what was sent
+	e.tick()
+	if b := hint(); b.ID != a.ID || b.Acked == nil || b.Code != a.Code || b.Text != a.Text || !maps.Equal(b.Args, a.Args) || len(rec.prefixed("ntfy:")) > sent+1 {
+		t.Fatalf("%+v", b)
+	}
+}
+
+// A set made while the clock was ahead does not hide the later ones.
+func TestIgnoredHintWithASetFromTheFuture(t *testing.T) {
+	e, rec, hint := hintEnv(t)
+	first := e.sets[0]
+	right := e.c.Now()
+	e.c.t = right.Add(90 * 24 * time.Hour)
+	future := e.set(e.c.Now().Format("20060102-150405"), "Future")
+	e.sets = []model.AsideSet{future, first}
+	e.tick()
+	f := hint()
+	if f.Args["path"] != "Future" {
+		t.Fatalf("%+v", f)
+	}
+	if _, err := e.s.Center().Ack(f.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.c.t = right
+	e.tick()
+	if b := hint(); b.ID != f.ID || b.Acked == nil || b.Args["path"] != "House" { // was told before
+		t.Fatalf("clock right again: %+v", b)
+	}
+	next := e.set(e.c.Now().Format("20060102-150405"), "Garden")
+	e.sets = []model.AsideSet{future, next, first}
+	e.tick()
+	b := hint()
+	if b.ID == f.ID || b.Acked != nil || b.Args["path"] != "Garden" || len(rec.prefixed("ntfy:")) != 3 {
+		t.Fatalf("a new set: %+v", b)
+	}
+	if got := IgnoredConditions([]model.AsideSet{future}, right)["ignored:p1"]; got.Args["path"] != "Future" {
+		t.Fatalf("the only one: %+v", got)
+	}
+}
+
+// A daemon that stops says nothing about a disk.
+func TestAsideSetsLog(t *testing.T) {
+	for name, stop := range map[string]bool{"stops": true, "hangs": false} {
+		var log bytes.Buffer
+		s := newWith(t, func(string) {})
+		s.d.Log, s.statTimeout = slog.New(slog.NewTextHandler(&log, nil)), 10*time.Millisecond
+		hang := make(chan struct{})
+		s.d.Aside = func(context.Context) ([]model.AsideSet, []string) { <-hang; return nil, nil }
+		ctx, cancel := context.WithCancel(context.Background())
+		if stop {
+			cancel()
+		}
+		s.syncIgnored(ctx)
+		cancel()
+		close(hang)
+		if got := strings.Contains(log.String(), "hanging"); got == stop {
+			t.Errorf("%s: %q", name, log.String())
 		}
 	}
 }

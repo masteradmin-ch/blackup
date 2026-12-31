@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/notify"
 	"github.com/masteradmin-ch/blackup/internal/version"
 	"github.com/masteradmin-ch/blackup/internal/versions"
 )
@@ -530,12 +531,15 @@ func TestServerShowsThePausedHub(t *testing.T) {
 type ignoredHub struct{ *hub }
 
 func (h ignoredHub) NotifyStatus(context.Context) (model.NotifyStatusView, error) {
-	text := `"House" was deleted or renamed on another device. Files that are not synced were in it. They are kept here until 2027-01-07: /srv/p/.stversions/.blackup-ignored/20261231-115229.`
-	args := map[string]string{"pool": "p", "path": "House", "more": "0", "until": "2027-01-07T11:52:29Z", "folder": "/srv/p/.stversions/.blackup-ignored/20261231-115229"}
-	return model.NotifyStatusView{Alarms: []model.AlarmView{
-		{ID: "aaaa0020", Key: "ignored:abcd2345abcd2345", PoolID: "abcd2345abcd2345", Severity: model.SeverityHint, Text: text, Code: model.AlarmIgnoredKept, Args: args},
-		{ID: "aaaa0021", Key: "ignored:zzzz2345zzzz2345", PoolID: "zzzz2345zzzz2345", Severity: model.SeverityHint, Text: text, Code: model.AlarmIgnoredKept, Args: args},
-	}}, nil
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	var v model.NotifyStatusView
+	for i, pool := range []string{"abcd2345abcd2345", "zzzz2345zzzz2345"} {
+		set := model.AsideSet{PoolID: pool, Pool: "p", Folder: "/srv/p/.stversions/.blackup-ignored/20261231-120000", Paths: []string{"House"}, At: at, Until: at.Add(7 * 24 * time.Hour)}
+		for key, c := range notify.IgnoredConditions([]model.AsideSet{set}, at) {
+			v.Alarms = append(v.Alarms, model.AlarmView{ID: fmt.Sprintf("aaaa002%d", i), Key: key, PoolID: c.PoolID, Severity: c.Severity, Title: c.Title, Text: c.Text, Code: c.Code, Args: c.Args})
+		}
+	}
+	return v, nil
 }
 
 // Members of the pool see the hub's hint, with its code; "here" would be
@@ -551,7 +555,7 @@ func TestServerShowsFilesKeptOnTheHub(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil || len(st.Alarms) != 1 {
 		t.Fatalf("%s %v", out.String(), err)
 	}
-	if a := st.Alarms[0]; a.Code != model.AlarmIgnoredKept || a.Args["path"] != "House" || strings.Contains(a.Text, "here") || !strings.Contains(a.Text, "They are kept on the hub until 2027-01-07: /srv/p/") {
+	if a := st.Alarms[0]; a.Code != model.AlarmIgnoredKept || a.Args["path"] != "House" || strings.Contains(a.Text, "here") || !strings.Contains(a.Text, "They are kept on the hub until 2027-01-0") {
 		t.Fatalf("%+v", a)
 	}
 }

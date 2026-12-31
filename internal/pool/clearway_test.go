@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -125,6 +126,15 @@ func (c *clearEnv) error(t *testing.T) string {
 	return d.Error
 }
 
+// sets are the sets of the pool, which must be known.
+func (c *clearEnv) sets() []model.AsideSet {
+	sets, unknown := c.m.AsideSets(context.Background())
+	if len(unknown) != 0 {
+		panic("the pool could not be judged")
+	}
+	return sets
+}
+
 func inSet(at time.Time, rel string) string { return aside.SetName(at) + ":" + rel }
 
 func TestClearWay(t *testing.T) {
@@ -148,7 +158,7 @@ func TestClearWay(t *testing.T) {
 		}
 		until := at.Add(time.Duration(DefaultKeepVersionsS) * time.Second)
 		want := []model.AsideSet{{PoolID: c.id, Pool: "p", Folder: filepath.Join(c.dir, aside.Dir, aside.SetName(at)), Paths: []string{"House"}, At: at, Until: until}}
-		if got := c.m.AsideSets(context.Background()); !reflect.DeepEqual(got, want) {
+		if got := c.sets(); !reflect.DeepEqual(got, want) {
 			t.Errorf("sets = %+v\nwant   %+v", got, want)
 		}
 		if c.error(t) != "" {
@@ -273,7 +283,7 @@ func TestClearWaySets(t *testing.T) {
 	c.want(t, inSet(first, "House/build/x"), inSet(first, "Shed/a/build/x"), inSet(second, "House/build/x"), inSet(third, "Shed/build/x"))
 
 	var paths [][]string
-	for _, s := range c.m.AsideSets(context.Background()) {
+	for _, s := range c.sets() {
 		paths = append(paths, s.Paths)
 	}
 	if want := [][]string{{"Shed"}, {"House"}, {"House", "Shed/a"}}; !reflect.DeepEqual(paths, want) {
@@ -341,7 +351,7 @@ func TestClearWayBounded(t *testing.T) {
 			if len(left) != 5 || n < 5 {
 				t.Fatalf("after %d ticks there is %q", n, left)
 			}
-			if s := c.m.AsideSets(context.Background()); len(s) != 1 || len(s[0].Paths) != 3 || s[0].More != 2 {
+			if s := c.sets(); len(s) != 1 || len(s[0].Paths) != 3 || s[0].More != 2 {
 				t.Errorf("sets = %+v", s)
 			}
 		})
@@ -369,7 +379,7 @@ func TestClearWayStays(t *testing.T) {
 	if n := strings.Count(c.log.String(), "cannot move ignored files aside"); n != 1 {
 		t.Errorf("%d log lines:\n%s", n, c.log)
 	}
-	if s := c.m.AsideSets(context.Background()); len(s) != 1 || !slices.Equal(s[0].Paths, []string{"Shed"}) {
+	if s := c.sets(); len(s) != 1 || !slices.Equal(s[0].Paths, []string{"Shed"}) {
 		t.Errorf("sets = %+v", s)
 	}
 
@@ -413,7 +423,7 @@ func TestClearWayPaused(t *testing.T) {
 	c.pass(t)
 	c.want(t, inSet(c.clock.Now(), "House/build/x"))
 	paused = true
-	if s := c.m.AsideSets(context.Background()); len(s) != 1 {
+	if s := c.sets(); len(s) != 1 {
 		t.Errorf("sets while paused = %+v", s)
 	}
 }
@@ -472,7 +482,7 @@ func TestSweepDays(t *testing.T) {
 			start := c.clock.Now()
 			old := c.putSet(t, start.Add(time.Hour-keep))
 			young := c.putSet(t, start.Add(time.Hour-keep+time.Second))
-			sets := c.m.AsideSets(context.Background())
+			sets := c.sets()
 			if len(sets) != 2 || !sets[1].Until.Equal(start.Add(time.Hour)) {
 				t.Errorf("sets = %+v", sets)
 			}
@@ -633,7 +643,7 @@ func TestFinishAsideSets(t *testing.T) {
 		tick(t, c.env)
 		c.pass(t)
 		c.want(t, inSet(c.clock.Now(), "House/build/x"))
-		if s := c.m.AsideSets(context.Background()); len(s) != 1 || !slices.Equal(s[0].Paths, []string{"House"}) {
+		if s := c.sets(); len(s) != 1 || !slices.Equal(s[0].Paths, []string{"House"}) {
 			t.Errorf("sets = %+v", s)
 		}
 		c.report()
@@ -664,7 +674,7 @@ func TestAsideRecords(t *testing.T) {
 	at := c.clock.Now()
 	paths := func() []string {
 		t.Helper()
-		sets := c.m.AsideSets(context.Background())
+		sets := c.sets()
 		if len(sets) != 1 {
 			t.Fatalf("sets = %+v", sets)
 		}
@@ -735,7 +745,7 @@ func TestClearWayWrittenAgain(t *testing.T) {
 		tick(t, c.env)
 	}
 	// 0.5, 1, 2, 4, 8 and then 10 minutes apart
-	if sets := c.m.AsideSets(context.Background()); len(sets) < 6 || len(sets) > 10 {
+	if sets := c.sets(); len(sets) < 6 || len(sets) > 10 {
 		t.Errorf("%d sets in an hour", len(sets))
 	} else {
 		for _, s := range sets {
@@ -760,7 +770,7 @@ func TestClearWayTwoSets(t *testing.T) {
 	c.write(t, filepath.Join(aside.Dir, taken, "House/b"))
 	noErr(t, os.WriteFile(filepath.Join(c.dir, aside.Dir, taken, "House/b"), []byte("content of House/b"), 0o600))
 	tick(t, c.env)
-	sets := c.m.AsideSets(context.Background())
+	sets := c.sets()
 	if len(sets) != 2 || !slices.Equal(sets[0].Paths, []string{"House"}) || !slices.Equal(sets[1].Paths, []string{"House"}) {
 		t.Fatalf("sets = %+v", sets)
 	}
@@ -851,7 +861,7 @@ func TestAsideSetsWithoutFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(c.dir, "House/build")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal("not moved")
 	}
-	if s := c.m.AsideSets(context.Background()); len(s) != 0 {
+	if s := c.sets(); len(s) != 0 {
 		t.Errorf("sets = %+v", s)
 	}
 }
@@ -862,4 +872,58 @@ func TestHasExceptions(t *testing.T) {
 			t.Errorf("%q = %v", line, got)
 		}
 	}
+}
+
+// A pool whose folder is not there now is no pool without sets.
+func TestAsideSetsUnknown(t *testing.T) {
+	setup := func(t *testing.T) (c *clearEnv, set string) {
+		c = newClearEnv(t, "build")
+		rel := path.Join(aside.Dir, aside.SetName(c.clock.Now()))
+		c.write(t, rel+"/House/build/a")
+		if s := c.sets(); len(s) != 1 {
+			t.Fatalf("sets = %+v", s)
+		}
+		return c, filepath.Join(c.dir, rel)
+	}
+	for name, away := range map[string]func(t *testing.T, c *clearEnv, set string){
+		"no folder": func(t *testing.T, c *clearEnv, _ string) { noErr(t, os.Rename(c.dir, c.dir+".away")) },
+		"empty mount point": func(t *testing.T, c *clearEnv, _ string) {
+			noErr(t, os.Rename(c.dir, c.dir+".away"))
+			noErr(t, os.Mkdir(c.dir, 0o755))
+		},
+		"list not readable": func(t *testing.T, c *clearEnv, set string) { lock(t, filepath.Dir(set)) },
+		"set not readable":  func(t *testing.T, c *clearEnv, set string) { lock(t, set) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, set := setup(t)
+			away(t, c, set)
+			if sets, unknown := c.m.AsideSets(context.Background()); len(sets) != 0 || !slices.Equal(unknown, []string{c.id}) {
+				t.Errorf("sets %+v, unknown %q", sets, unknown)
+			}
+		})
+	}
+	t.Run("no time left", func(t *testing.T) {
+		c, _ := setup(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, unknown := c.m.AsideSets(ctx); !slices.Equal(unknown, []string{c.id}) {
+			t.Errorf("unknown %q", unknown)
+		}
+	})
+	t.Run("gone for good", func(t *testing.T) {
+		c, set := setup(t)
+		noErr(t, os.RemoveAll(filepath.Dir(set)))
+		if s := c.sets(); len(s) != 0 {
+			t.Errorf("sets = %+v", s)
+		}
+	})
+}
+
+func lock(t *testing.T, dir string) {
+	t.Helper()
+	if os.Getuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	noErr(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 }

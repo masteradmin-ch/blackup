@@ -2,44 +2,63 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
 const ignoredPrefix = "ignored:"
 
-// maxShownPath caps a path in a hint (runes): it comes from another device, and a
-// mail cannot carry a line of any length.
-const maxShownPath = 200
+// maxShownPath caps a path in a hint (bytes). It comes from another device, and a
+// line of a mail holds 998 bytes: two paths and the words around them.
+const maxShownPath = 300
+
+// clockSlack is how far ahead of now a set may be dated without being taken for
+// one that was made while the clock was wrong.
+const clockSlack = time.Hour
+
+const (
+	keptHere  = "They are kept here until "
+	keptOnHub = "They are kept on the hub until "
+)
 
 // plainPath is a path for a text: anybody in the pool may have chosen it, so
-// control and format characters become "?", and a long one is cut.
+// control, format and line separating characters become "?", and a long one is cut.
 func plainPath(p string) string {
 	p = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			return '?'
 		}
 		return r
 	}, p)
-	if r := []rune(p); len(r) > maxShownPath {
-		return string(r[:maxShownPath-1]) + "…"
+	if len(p) <= maxShownPath {
+		return p
 	}
-	return p
+	end := maxShownPath - len("…")
+	for !utf8.RuneStart(p[end]) {
+		end--
+	}
+	return p[:end] + "…"
 }
 
 // IgnoredConditions hints at the newest set of each pool that holds ignored files
 // from folders deleted or renamed on another device. The title goes to ntfy and so
-// names the pool only (security review L3).
-func IgnoredConditions(sets []model.AsideSet) map[string]model.AlarmCondition {
+// names the pool only (security review L3). A set dated after now would hide all
+// that follow; it counts only if there is no other.
+func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.AlarmCondition {
+	future := func(s model.AsideSet) bool { return s.At.After(now.Add(clockSlack)) }
 	newest := map[string]model.AsideSet{}
 	for _, s := range sets {
-		if n, ok := newest[s.PoolID]; !ok || s.At.After(n.At) {
+		n, ok := newest[s.PoolID]
+		if !ok || (future(s) == future(n) && s.At.After(n.At)) || (future(n) && !future(s)) {
 			newest[s.PoolID] = s
 		}
 	}
@@ -58,8 +77,8 @@ func IgnoredConditions(sets []model.AsideSet) map[string]model.AlarmCondition {
 		}
 		out[ignoredPrefix+id] = model.AlarmCondition{Severity: model.SeverityHint, PoolID: id,
 			Title: "Files of " + s.Pool + " that are not synced were kept",
-			Text: fmt.Sprintf("%s deleted or renamed on another device. Files that are not synced were in %s. They are kept here until %s: %s.",
-				what, in, s.Until.Local().Format("2006-01-02"), plainPath(s.Folder)),
+			Text: fmt.Sprintf("%s deleted or renamed on another device. Files that are not synced were in %s. %s%s: %s.",
+				what, in, keptHere, s.Until.Local().Format("2006-01-02"), plainPath(s.Folder)),
 			Code: model.AlarmIgnoredKept,
 			// folder stays exact, because the window opens it
 			Args: map[string]string{"pool": s.Pool, "path": path, "more": strconv.Itoa(more), "until": s.Until.UTC().Format(time.RFC3339), "folder": s.Folder}}
@@ -67,22 +86,42 @@ func IgnoredConditions(sets []model.AsideSet) map[string]model.AlarmCondition {
 	return out
 }
 
-// syncIgnored updates the hints about files that were kept. A newer set than the
-// one a hint is about is news, also if that hint was marked as read: the hint is
-// resolved and raised again, which every version can read in the alarm log.
+// IgnoredOnHub is the text of such a hint for a client of the hub it is from: to
+// that reader, "here" would be the own device.
+func IgnoredOnHub(text string) string { return strings.Replace(text, keptHere, keptOnHub, 1) }
+
+// syncIgnored updates the hints about files that were kept. A set that no hint has
+// named yet is news, also if the hint before it was marked as read: that one is
+// resolved and a new one raised, which every version can read in the alarm log.
 func (s *Service) syncIgnored(ctx context.Context) {
 	if s.d.Aside == nil {
 		return
 	}
-	sets, ok := s.asideSets(ctx)
+	sets, unknown, ok := s.asideSets(ctx)
 	if !ok {
 		return // unknown: the hints stay as they are
 	}
-	conds := IgnoredConditions(sets)
+	conds := IgnoredConditions(sets, s.d.Now())
+	told := map[string]bool{}
+	for _, a := range s.center.History(time.Time{}) {
+		told[a.Key+"/"+setOf(a.Args)] = true
+	}
 	known := map[string]model.AlarmCondition{}
 	for _, a := range s.center.Active() {
-		// the name of a set is the time it was made, so names compare like times
-		if c, ok := conds[a.Key]; ok && filepath.Base(c.Args["folder"]) <= filepath.Base(a.Args["folder"]) {
+		id, ours := strings.CutPrefix(a.Key, ignoredPrefix)
+		if !ours {
+			continue
+		}
+		c, ok := conds[a.Key]
+		// a hint whose arguments v0.8.0 dropped counts as one about this set
+		if ok && setOf(a.Args) != "" && !told[a.Key+"/"+setOf(c.Args)] {
+			continue // news
+		}
+		if slices.Contains(unknown, id) {
+			c, ok = a.Condition(), true // the folder of the pool is away: nothing is known to be gone
+			conds[a.Key] = c
+		}
+		if ok {
 			known[a.Key] = c
 		}
 	}
@@ -90,27 +129,39 @@ func (s *Service) syncIgnored(ctx context.Context) {
 	s.center.Sync(ignoredPrefix, conds)
 }
 
+// setOf is the name of the set a hint is about, "" if it does not say.
+func setOf(args map[string]string) string {
+	if args["folder"] == "" {
+		return ""
+	}
+	return filepath.Base(args["folder"])
+}
+
 // asideSets asks for the sets with a bounded wait, like statDisk: they are on the
 // disks of the pools, and one that hangs must not hold up the alarms. While it
 // hangs it is not asked again.
-func (s *Service) asideSets(ctx context.Context) (sets []model.AsideSet, ok bool) {
+func (s *Service) asideSets(ctx context.Context) (sets []model.AsideSet, unknown []string, ok bool) {
 	if !s.asideBusy.CompareAndSwap(false, true) {
-		return nil, false
+		return nil, nil, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.statTimeout)
 	defer cancel()
-	ch := make(chan []model.AsideSet, 1)
+	done := make(chan struct{})
 	ask := s.d.Aside
+	var gotSets []model.AsideSet // read only after done
+	var gotUnknown []string
 	go func() {
-		sets := ask(ctx)
+		gotSets, gotUnknown = ask(ctx)
 		s.asideBusy.Store(false) // before the answer: the next look may follow at once
-		ch <- sets
+		close(done)
 	}()
 	select {
-	case sets = <-ch:
-		return sets, ctx.Err() == nil // cut short, the list may lack some
+	case <-done:
+		return gotSets, gotUnknown, ctx.Err() == nil // cut short, the list may lack some
 	case <-ctx.Done():
-		s.d.Log.Warn("cannot list the files that were moved aside; is a filesystem hanging?", "err", ctx.Err())
-		return nil, false
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) { // else the daemon stops
+			s.d.Log.Warn("cannot list the files that were moved aside; is a filesystem hanging?")
+		}
+		return nil, nil, false
 	}
 }

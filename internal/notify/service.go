@@ -26,17 +26,17 @@ type Devices interface {
 }
 
 type Deps struct {
-	Dir        string                                 // notify/: notify.json, alarms.jsonl (0700)
-	DeviceName string                                 // this device, in alarm titles
-	Devices    Devices                                // nil: no "not seen" hints
-	Pause      func() model.PauseView                 // nil: never paused
-	ResumedAt  func() time.Time                       // since when this device can hear the others again after a pause; nil: never paused
-	DiskPaths  func(ctx context.Context) []string     // nil: no disk check
-	Aside      func(context.Context) []model.AsideSet // nil: no hints about ignored files that were kept
-	StatDisk   func(string) (Disk, error)             // nil: StatDisk
-	ReadSecret func(string) ([]byte, error)           // nil: ReadSecret
-	HTTP       *http.Client                           // nil: 30s default client
-	MailTLS    *tls.Config                            // nil: system roots
+	Dir        string                                                          // notify/: notify.json, alarms.jsonl (0700)
+	DeviceName string                                                          // this device, in alarm titles
+	Devices    Devices                                                         // nil: no "not seen" hints
+	Pause      func() model.PauseView                                          // nil: never paused
+	ResumedAt  func() time.Time                                                // since when this device can hear the others again after a pause; nil: never paused
+	DiskPaths  func(ctx context.Context) []string                              // nil: no disk check
+	Aside      func(context.Context) (sets []model.AsideSet, unknown []string) // files that were kept, and the IDs of pools nobody can tell it of now; nil: no hints
+	StatDisk   func(string) (Disk, error)                                      // nil: StatDisk
+	ReadSecret func(string) ([]byte, error)                                    // nil: ReadSecret
+	HTTP       *http.Client                                                    // nil: 30s default client
+	MailTLS    *tls.Config                                                     // nil: system roots
 	Now        func() time.Time
 	Log        *slog.Logger
 	// Hub asks this device's hub (spec §6.4 "Vom Client"); configured is

@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/notify"
 	"github.com/masteradmin-ch/blackup/internal/version"
 	"github.com/masteradmin-ch/blackup/internal/versions"
 )
@@ -104,8 +105,8 @@ func (s *Server) visible(device string, as []model.AlarmView) []model.AlarmView 
 		case a.OnHub:
 		case a.PoolID != "":
 			if slices.Contains(pools, a.PoolID) {
-				if a.Code == model.AlarmIgnoredKept { // "here" is the hub, not the client
-					a.Text = strings.Replace(a.Text, "They are kept here until ", "They are kept on the hub until ", 1)
+				if a.Code == model.AlarmIgnoredKept {
+					a.Text = notify.IgnoredOnHub(a.Text)
 				}
 				out = append(out, a)
 			}

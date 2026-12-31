@@ -183,41 +183,62 @@ func unfinishedIssue(err error) string {
 }
 
 // AsideSets lists the sets of files moved aside in all pools, also while paused:
-// by name of the pool, the newest first.
-func (m *Manager) AsideSets(ctx context.Context) []model.AsideSet {
-	out := []model.AsideSet{}
+// by name of the pool, the newest first. unknown are the IDs of pools that cannot be
+// judged now, so that sets may be missing: the folder is not there or cannot be read.
+func (m *Manager) AsideSets(ctx context.Context) (out []model.AsideSet, unknown []string) {
+	out = []model.AsideSet{}
 	for _, p := range m.d.Store.Pools() {
-		if ctx.Err() != nil || p.Status != store.StatusMember {
+		if p.Status != store.StatusMember {
 			continue
 		}
-		root, err := os.OpenRoot(p.Path)
-		if err != nil {
-			continue
+		known := ctx.Err() == nil
+		if known {
+			var sets []model.AsideSet
+			sets, known = m.asideSetsOf(p)
+			out = append(out, sets...)
 		}
-		sets, _ := aside.Sets(root)
-		for _, s := range sets {
-			dir, _, err := realdir.Open(root, path.Join(aside.Dir, s.Name), realdir.Fail, 0)
-			if err != nil {
-				continue
-			}
-			files, top := hasFile(dir), namesIn(dir)
-			dir.Close()
-			if !files {
-				continue // Syncthing removes empty folders
-			}
-			paths := m.clear.records.get(p.ID, s.Name)
-			if len(paths) == 0 {
-				paths = top
-			}
-			n := min(len(paths), shownPaths)
-			out = append(out, model.AsideSet{
-				PoolID: p.ID, Pool: p.Name, Folder: filepath.Join(p.Path, aside.Dir, s.Name),
-				Paths: paths[:n], More: len(paths) - n, At: s.At, Until: s.At.Add(keepAside(p)),
-			})
+		if !known {
+			unknown = append(unknown, p.ID)
 		}
-		root.Close()
 	}
-	return out
+	return out, unknown
+}
+
+// asideSetsOf is AsideSets for one pool; known is false if sets may be missing.
+func (m *Manager) asideSetsOf(p store.Pool) (out []model.AsideSet, known bool) {
+	root, err := os.OpenRoot(p.Path)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	// without the marker this may be the empty mount point of a disk
+	if _, err := root.Stat(".stfolder"); err != nil {
+		return nil, false
+	}
+	sets, err := aside.Sets(root)
+	known = err == nil
+	for _, s := range sets {
+		dir, _, err := realdir.Open(root, path.Join(aside.Dir, s.Name), realdir.Fail, 0)
+		if err != nil {
+			known = false
+			continue
+		}
+		files, top := hasFile(dir), namesIn(dir)
+		dir.Close()
+		if !files {
+			continue // Syncthing removes empty folders
+		}
+		paths := m.clear.records.get(p.ID, s.Name)
+		if len(paths) == 0 {
+			paths = top
+		}
+		n := min(len(paths), shownPaths)
+		out = append(out, model.AsideSet{
+			PoolID: p.ID, Pool: p.Name, Folder: filepath.Join(p.Path, aside.Dir, s.Name),
+			Paths: paths[:n], More: len(paths) - n, At: s.At, Until: s.At.Add(keepAside(p)),
+		})
+	}
+	return out, known
 }
 
 // hasFile reports whether there is anything but folders in dir. What cannot be
