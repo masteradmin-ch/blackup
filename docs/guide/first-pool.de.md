@@ -6,7 +6,7 @@ Das brauchst du, wenn blackup [installiert](install.de.md) ist und du den ersten
 
 [Film: Den ersten Pool anlegen](https://blackup.app/films/de/first-pool.mp4)
 
-Im Film sagt die Übersicht "Noch keine Pools." Nach einem Klick auf "Pool anlegen" werden zwei Felder ausgefüllt: der Name Documents und der Ordner. Gleich darauf erscheint der Einladungscode für die anderen Geräte.
+Im Film sagt die Übersicht "Noch keine Pools." Nach einem Klick auf "Pool anlegen" werden zwei Felder ausgefüllt: der Name Documents und der Ordner. Das Häkchen bei "Dieser Ordner enthält Softwareprojekte" bleibt weg, weil keine darin liegen. Ein zweiter Klick auf "Pool anlegen", und es erscheint der Einladungscode für die anderen Geräte.
 
 ## Im Fenster
 

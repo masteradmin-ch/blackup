@@ -120,7 +120,7 @@ const running = new Set<() => Promise<void>>();
 export const endAll = () => Promise.all([...running].map((end) => end()));
 
 /** Says that it is the release before, for the film about the update; record.ts builds it from the present code. */
-export const BEFORE = { version: 'v0.7.0', path: join(REPO, 'bin/blackup-before') };
+export const BEFORE = { version: 'v0.8.0', path: join(REPO, 'bin/blackup-before') };
 export function startBefore(n: E2ENode): void {
   const log = openSync(join(n.home, 'daemon.log'), 'a');
   // under the name of the usual one, by which stopDaemon finds it

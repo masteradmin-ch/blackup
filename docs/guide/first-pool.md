@@ -6,7 +6,7 @@ You need this when blackup is [installed](install.md) and you want to share the 
 
 [Film: Create the first pool](https://blackup.app/films/en/first-pool.mp4)
 
-In the film the overview says "No pools yet." After a click on "Create pool" two fields are filled in: the name Documents and the folder. A moment later the invite code for the other devices appears.
+In the film the overview says "No pools yet." After a click on "Create pool" two fields are filled in: the name Documents and the folder. "This folder contains software projects" is left unticked, because there are none in it. A second click on "Create pool", and the invite code for the other devices appears.
 
 ## In the window
 
