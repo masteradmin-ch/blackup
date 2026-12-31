@@ -544,7 +544,7 @@ func TestSweepGoesOn(t *testing.T) {
 	}
 	sameMount = func(_ *os.Root, name string, _ *os.Root) (bool, error) { return name != "d2", nil }
 	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, always)
-	if err == nil || !reflect.DeepEqual(removed, []string{"20260103-000000", "20260101-000000"}) {
+	if err == nil || !reflect.DeepEqual(removed, []string{"20260101-000000", "20260103-000000"}) {
 		t.Fatalf("%q %v", removed, err)
 	}
 }
@@ -636,10 +636,53 @@ func TestSetName(t *testing.T) {
 func TestSweepStops(t *testing.T) {
 	dir, root := newPool(t)
 	write(t, dir, Dir+"/20260101-000000/a", Dir+"/20260102-000000/a", Dir+"/20260103-000000/a")
-	n := 0
-	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, func() bool { n++; return n <= 2 })
-	if err != nil || len(removed) != 2 {
+	last := filepath.Join(dir, Dir, "20260102-000000")
+	goOn := func() bool { _, err := os.Lstat(last); return err == nil }
+	removed, err := Sweep(root, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), time.Hour, goOn)
+	if err != nil || !reflect.DeepEqual(removed, []string{"20260101-000000", "20260102-000000"}) { // the oldest first
 		t.Fatalf("%q %v", removed, err)
+	}
+}
+
+// One set can be so large that deleting it takes minutes.
+func TestSweepStopsInASet(t *testing.T) {
+	dir, root := newPool(t)
+	in := Dir + "/20260101-000000/"
+	for i := range 2500 {
+		write(t, dir, fmt.Sprintf("%sflat/%d", in, i))
+	}
+	for i := range 20 {
+		write(t, dir, fmt.Sprintf("%sdeep/%d/x", in, i))
+	}
+	now := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	files := func() (n int) {
+		for p := range tree(t, dir) {
+			if fi, err := os.Lstat(filepath.Join(dir, p)); err == nil && !fi.IsDir() {
+				n++
+			}
+		}
+		return n
+	}
+	for want, rounds := files(), 0; ; rounds++ {
+		asked := 0
+		removed, err := Sweep(root, now, time.Hour, func() bool { asked++; return asked <= 4 })
+		if err != nil || rounds > 50 {
+			t.Fatalf("round %d: %v", rounds, err)
+		}
+		if len(removed) == 1 {
+			if rounds < 3 {
+				t.Errorf("done after %d stops", rounds)
+			}
+			break
+		}
+		left := files()
+		if left >= want || want-left > 3000 {
+			t.Fatalf("round %d: %d files, then %d", rounds, want, left)
+		}
+		want = left
+	}
+	if n := files(); n != 0 {
+		t.Errorf("%d files left", n)
 	}
 }
 

@@ -399,6 +399,86 @@ func hintEnv(t *testing.T) (e *ignoredEnv, rec *recorder, hint func() model.Alar
 	return e, rec, hint
 }
 
+// A program goes on writing into a deleted folder: a new set every few minutes, but
+// one message a day.
+func TestIgnoredHintSameFolderAgain(t *testing.T) {
+	e, rec, hint := hintEnv(t)
+	first := hint()
+	sent := func() int { return len(rec.prefixed("ntfy:")) }
+	add := func(paths ...string) model.AsideSet {
+		t.Helper()
+		e.c.Advance(10 * time.Minute)
+		s := e.set(e.c.Now().UTC().Format("20060102-150405"), paths...)
+		e.sets = append([]model.AsideSet{s}, e.sets...)
+		e.tick()
+		return s
+	}
+	for range 20 {
+		s := add("House")
+		if b := hint(); b.ID != first.ID || b.Acked == nil || b.Args["folder"] != s.Folder || b.Args["until"] != s.Until.UTC().Format(time.RFC3339) ||
+			!strings.Contains(b.Text, s.Folder) || sent() != 1 {
+			t.Fatalf("%+v, %d sent", b, sent())
+		}
+	}
+	e.restart(t)
+	add("House")
+	if b := hint(); b.ID != first.ID || b.Acked == nil {
+		t.Fatalf("after a restart: %+v", b)
+	}
+	// the newest one is deleted by hand
+	e.sets = e.sets[1:]
+	e.tick()
+	if b := hint(); b.ID != first.ID || b.Acked == nil {
+		t.Fatalf("an older one: %+v", b)
+	}
+
+	// another folder is news, but not again when the two take turns
+	add("Garden")
+	garden := hint()
+	if garden.ID == first.ID || garden.Acked != nil || garden.Args["path"] != "Garden" || sent() != 2 {
+		t.Fatalf("%+v, %d sent", garden, sent())
+	}
+	for _, paths := range [][]string{{"House"}, {"Garden", "House"}, {"Garden"}} {
+		add(paths...)
+		if b := hint(); b.ID != garden.ID || b.Args["path"] != paths[0] || sent() != 2 {
+			t.Fatalf("%q: %+v, %d sent", paths, b, sent())
+		}
+	}
+	add("Garden", "Shed")
+	if b := hint(); b.ID == garden.ID || sent() != 3 {
+		t.Fatalf("a new one beside a known one: %+v", b)
+	}
+
+	// a day after the last message
+	last := hint()
+	e.c.Advance(23 * time.Hour)
+	add("Shed")
+	if b := hint(); b.ID != last.ID {
+		t.Fatalf("within a day: %+v", b)
+	}
+	e.c.Advance(time.Hour)
+	e.tick()
+	if b := hint(); b.ID != last.ID {
+		t.Fatalf("nothing new: %+v", b)
+	}
+	add("Shed")
+	if b := hint(); b.ID == last.ID || b.Acked != nil || sent() != 4 {
+		t.Fatalf("a day later: %+v, %d sent", b, sent())
+	}
+
+	// v0.8.0 reads every line
+	raw, err := os.ReadFile(filepath.Join(e.dir, "notify", "alarms.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		var r oldRecord
+		if err := json.Unmarshal([]byte(line), &r); err != nil || !slices.Contains([]string{"raise", "update", "resolve", "ack", "notified"}, r.Op) {
+			t.Fatalf("%q: %v", line, err)
+		}
+	}
+}
+
 // While the folder of a pool is away its hint stays, read or not.
 func TestIgnoredHintWhileThePoolIsAway(t *testing.T) {
 	e, rec, hint := hintEnv(t)

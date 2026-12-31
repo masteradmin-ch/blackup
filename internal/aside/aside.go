@@ -279,8 +279,11 @@ func Sets(root *os.Root) ([]Set, error) {
 
 // Sweep deletes the sets that are at least keep old and returns their names. A
 // set from after now stays: the clock was wrong then or is now. What cannot be
-// deleted is in the error and does not keep the other sets. Before each set goOn
-// is asked whether to go on.
+// deleted is in the error and does not keep the other sets.
+//
+// goOn is asked again and again whether to go on, also within a set, which can be
+// very large. What is left of a set is deleted the next time. The oldest set goes
+// first, so that the newest one, which the user is told about, stays until last.
 //
 // The caller must not simply pass time.Now: now must be a time that a clock which
 // jumps ahead does not push ahead, too. Otherwise sets are deleted early, and
@@ -302,14 +305,18 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration, goOn func() bool) (
 		return removed, errors.Join(err, oerr)
 	}
 	defer dir.Close()
-	for _, s := range sets {
+	for _, s := range slices.Backward(sets) {
 		if s.At.After(now) || now.Sub(s.At) < keep {
 			continue
 		}
 		if !goOn() {
 			break
 		}
-		if rerr := removeFolder(dir, s.Name, dir); rerr != nil {
+		rerr := removeFolder(dir, s.Name, dir, goOn)
+		if errors.Is(rerr, errStopped) {
+			break
+		}
+		if rerr != nil {
 			err = errors.Join(err, fmt.Errorf("deleting the set %s: %w", s.Name, rerr))
 			continue
 		}
@@ -318,11 +325,18 @@ func Sweep(root *os.Root, now time.Time, keep time.Duration, goOn func() bool) (
 	return removed, err
 }
 
+// errStopped is for what goOn has ended.
+var errStopped = errors.New("stopped")
+
+// askEvery is after how many entries of a folder goOn is asked again.
+const askEvery = 1000
+
 // removeFolder deletes the folder name in at with all that is in it. It goes on
-// after an error, follows no link and enters nothing that is mounted below top.
-// What is gone already is fine: Syncthing removes empty folders here, too.
-func removeFolder(at *os.Root, name string, top *os.Root) error {
-	err := clearFolder(at, name, top)
+// after an error, but not after errStopped, follows no link and enters nothing that
+// is mounted below top. What is gone already is fine: Syncthing removes empty
+// folders here, too.
+func removeFolder(at *os.Root, name string, top *os.Root, goOn func() bool) error {
+	err := clearFolder(at, name, top, goOn)
 	if err == nil {
 		err = at.Remove(name)
 	}
@@ -334,7 +348,7 @@ func removeFolder(at *os.Root, name string, top *os.Root) error {
 
 // clearFolder deletes what is in the folder. Its error matches fs.ErrNotExist
 // only if the folder itself is gone.
-func clearFolder(at *os.Root, name string, top *os.Root) error {
+func clearFolder(at *os.Root, name string, top *os.Root, goOn func() bool) error {
 	fi, err := at.Lstat(name)
 	if err != nil {
 		return err
@@ -354,10 +368,15 @@ func clearFolder(at *os.Root, name string, top *os.Root) error {
 		return err
 	}
 	defer folder.Close()
-	for _, e := range entries {
+	for i, e := range entries {
+		if i%askEvery == 0 && !goOn() {
+			return errStopped
+		}
 		var rerr error
 		if e.IsDir() {
-			rerr = removeFolder(folder, e.Name(), top)
+			if rerr = removeFolder(folder, e.Name(), top, goOn); errors.Is(rerr, errStopped) {
+				return errStopped
+			}
 		} else if rerr = folder.Remove(e.Name()); errors.Is(rerr, fs.ErrNotExist) {
 			rerr = nil
 		}

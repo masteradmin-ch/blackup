@@ -612,8 +612,8 @@ func TestSweepSkippedPool(t *testing.T) {
 // A pause that begins between two sets ends the sweep; it goes on afterwards.
 func TestSweepPaused(t *testing.T) {
 	c := newClearEnv(t)
-	c.putSet(t, c.clock.Now().AddDate(0, 0, -8))
-	second := c.putSet(t, c.clock.Now().AddDate(0, 0, -9))
+	c.putSet(t, c.clock.Now().AddDate(0, 0, -9))
+	second := c.putSet(t, c.clock.Now().AddDate(0, 0, -8)) // the hint names the newest
 	paused := false
 	c.m.d.Paused = func() bool {
 		entries, _ := os.ReadDir(filepath.Join(c.dir, aside.Dir))
@@ -622,6 +622,40 @@ func TestSweepPaused(t *testing.T) {
 	paused = true
 	c.later(t, time.Hour)
 	c.want(t, second)
+	paused = false
+	c.later(t, time.Second)
+	c.want(t)
+}
+
+// A pause in the middle of a set: the rest goes at the next tick, and what is said
+// about the set stays the same meanwhile.
+func TestSweepPausedInASet(t *testing.T) {
+	c := newClearEnv(t)
+	at := c.clock.Now().AddDate(0, 0, -8)
+	in := path.Join(aside.Dir, aside.SetName(at))
+	c.write(t, in+"/House/a/x", in+"/House/b/x", in+"/House/c/x")
+	c.m.clear.records.add(c.id, aside.SetName(at), "House")
+	before := c.sets()
+	left := func() (n int) {
+		for _, d := range []string{"a", "b", "c"} {
+			if _, err := os.Stat(filepath.Join(c.dir, in, "House", d, "x")); err == nil {
+				n++
+			}
+		}
+		return n
+	}
+	paused := true
+	c.m.d.Paused = func() bool { return paused && left() < 3 }
+	c.later(t, time.Hour)
+	if n := left(); n != 2 {
+		t.Fatalf("%d files left, want 2", n)
+	}
+	if got := c.sets(); !reflect.DeepEqual(got, before) {
+		t.Errorf("sets = %+v, before %+v", got, before)
+	}
+	if strings.Contains(c.log.String(), "cannot delete") {
+		t.Errorf("log: %s", c.log)
+	}
 	paused = false
 	c.later(t, time.Second)
 	c.want(t)
@@ -898,6 +932,49 @@ func TestClearWaySlowScans(t *testing.T) {
 	}
 	c.later(t, time.Second)
 	c.want(t, first, "Shed/build/x", strings.Replace(first, "House", "Yard", 1))
+}
+
+// Four folders, with time for the scan of one in each tick: the first is due again
+// before the last had its turn.
+func TestClearWaySlowScansTakeTurns(t *testing.T) {
+	shortScans(t, time.Second)
+	c := newClearEnv(t, "build")
+	folders, takes := []string{"A", "B", "C", "D"}, map[string]time.Duration{}
+	for _, f := range folders {
+		c.write(t, f+"/build/x")
+		takes[f] = 800 * time.Millisecond
+	}
+	c.report(folders...)
+	tick(t, c.env)
+	c.m.d.API = slowScan{c.fake, takes}
+	for range folders {
+		c.clock.Advance(40 * time.Second)
+		tick(t, c.env)
+	}
+	var want []string
+	for _, f := range folders {
+		want = append(want, c.folder()+"/"+f)
+	}
+	if !slices.Equal(c.fake.SubScans, want) {
+		t.Errorf("scanned %q, want %q", c.fake.SubScans, want)
+	}
+}
+
+// The same for the number of folders in a tick.
+func TestClearWayFoldersTakeTurns(t *testing.T) {
+	defer func(f int) { maxClearFolders = f }(maxClearFolders)
+	maxClearFolders = 1
+	c := newClearEnv(t, "build")
+	c.write(t, "A/build/x", "B/build/x", "C/build/x")
+	c.report("A", "B", "C")
+	tick(t, c.env)
+	for range 3 {
+		c.clock.Advance(40 * time.Second)
+		tick(t, c.env)
+	}
+	if left := slices.DeleteFunc(c.files(t), func(f string) bool { return strings.Contains(f, ":") }); len(left) != 0 {
+		t.Errorf("left: %q", left)
+	}
 }
 
 // After a long pause the pass that is due comes before any complaint.

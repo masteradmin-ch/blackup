@@ -49,11 +49,9 @@ func plainPath(p string) string {
 	return p[:end] + "…"
 }
 
-// IgnoredConditions hints at the newest set of each pool that holds ignored files
-// from folders deleted or renamed on another device. The title goes to ntfy and so
-// names the pool only (security review L3). A set dated after now would hide all
+// newestSets are the newest sets by pool ID. A set dated after now would hide all
 // that follow; it counts only if there is no other.
-func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.AlarmCondition {
+func newestSets(sets []model.AsideSet, now time.Time) map[string]model.AsideSet {
 	future := func(s model.AsideSet) bool { return s.At.After(now.Add(clockSlack)) }
 	newest := map[string]model.AsideSet{}
 	for _, s := range sets {
@@ -62,8 +60,15 @@ func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.Al
 			newest[s.PoolID] = s
 		}
 	}
+	return newest
+}
+
+// IgnoredConditions hints at the newest set of each pool that holds ignored files
+// from folders deleted or renamed on another device. The title goes to ntfy and so
+// names the pool only (security review L3).
+func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.AlarmCondition {
 	out := map[string]model.AlarmCondition{}
-	for id, s := range newest {
+	for id, s := range newestSets(sets, now) {
 		path, more := "", s.More
 		if len(s.Paths) > 0 {
 			path, more = plainPath(s.Paths[0]), more+len(s.Paths)-1
@@ -90,9 +95,15 @@ func IgnoredConditions(sets []model.AsideSet, now time.Time) map[string]model.Al
 // that reader, "here" would be the own device.
 func IgnoredOnHub(text string) string { return strings.Replace(text, keptHere, keptOnHub, 1) }
 
-// syncIgnored updates the hints about files that were kept. A set that no hint has
-// named yet is news, also if the hint before it was marked as read: that one is
-// resolved and a new one raised, which every version can read in the alarm log.
+// newsAgain is after what time a new set is news although it is about a folder that
+// a hint has named. A program that goes on writing into a folder deleted elsewhere
+// makes a new set every few minutes.
+const newsAgain = 24 * time.Hour
+
+// syncIgnored updates the hints about files that were kept. A set with news, see
+// ignoredNews, resolves the hint before it, also if that was marked as read, and
+// raises a new one, which every version can read in the alarm log. Any other set
+// only changes the text of the hint.
 func (s *Service) syncIgnored(ctx context.Context) {
 	if s.d.Aside == nil {
 		return
@@ -101,11 +112,9 @@ func (s *Service) syncIgnored(ctx context.Context) {
 	if !ok {
 		return // unknown: the hints stay as they are
 	}
-	conds := IgnoredConditions(sets, s.d.Now())
-	told := map[string]bool{}
-	for _, a := range s.center.History(time.Time{}) {
-		told[a.Key+"/"+setOf(a.Args)] = true
-	}
+	now, history := s.d.Now(), s.center.History(time.Time{})
+	s.noteHinted(history, sets)
+	conds, newest := IgnoredConditions(sets, now), newestSets(sets, now)
 	known := map[string]model.AlarmCondition{}
 	for _, a := range s.center.Active() {
 		id, ours := strings.CutPrefix(a.Key, ignoredPrefix)
@@ -114,8 +123,8 @@ func (s *Service) syncIgnored(ctx context.Context) {
 		}
 		c, ok := conds[a.Key]
 		// a hint whose arguments v0.8.0 dropped counts as one about this set
-		if ok && setOf(a.Args) != "" && !told[a.Key+"/"+setOf(c.Args)] {
-			continue // news
+		if ok && setOf(a.Args) != "" && s.ignoredNews(history, newest[id]) {
+			continue
 		}
 		if slices.Contains(unknown, id) {
 			c, ok = a.Condition(), true // the folder of the pool is away: nothing is known to be gone
@@ -127,6 +136,58 @@ func (s *Service) syncIgnored(ctx context.Context) {
 	}
 	s.center.Sync(ignoredPrefix, known)
 	s.center.Sync(ignoredPrefix, conds)
+}
+
+// noteHinted remembers for every hint, also those that are over, the set that it was
+// raised for: later the hint is about others, and the log keeps only the last one.
+// After a restart that one has to do.
+func (s *Service) noteHinted(history []Alarm, sets []model.AsideSet) {
+	hinted := map[string]model.AsideSet{}
+	for _, a := range history {
+		if !strings.HasPrefix(a.Key, ignoredPrefix) {
+			continue
+		}
+		set, noted := s.hinted[a.ID]
+		if !noted {
+			i := slices.IndexFunc(sets, func(x model.AsideSet) bool {
+				return ignoredPrefix+x.PoolID == a.Key && filepath.Base(x.Folder) == setOf(a.Args)
+			})
+			if i >= 0 {
+				set = sets[i]
+			} else if a.Args["more"] == "0" && a.Args["path"] != "" { // the set is gone
+				set = model.AsideSet{Folder: a.Args["folder"], Paths: []string{a.Args["path"]}}
+			}
+		}
+		hinted[a.ID] = set
+	}
+	s.hinted = hinted
+}
+
+// ignoredNews reports whether set is news to the user: no hint in history was about
+// it, and those raised in the last day did not name all of its folders. They may have
+// done so together, as two folders can take turns. If more folders are in a set than
+// its list holds, only a set with the same list counts.
+func (s *Service) ignoredNews(history []Alarm, set model.AsideSet) bool {
+	name, folders := filepath.Base(set.Folder), map[string]bool{}
+	for _, a := range history {
+		if a.Key != ignoredPrefix+set.PoolID {
+			continue
+		}
+		told := s.hinted[a.ID]
+		if setOf(a.Args) == name || filepath.Base(told.Folder) == name {
+			return false
+		}
+		if age := s.d.Now().Sub(a.Raised); age < -clockSlack || age > newsAgain {
+			continue
+		}
+		if len(set.Paths) > 0 && slices.Equal(told.Paths, set.Paths) && told.More == set.More {
+			return false
+		}
+		for _, p := range told.Paths {
+			folders[p] = true
+		}
+	}
+	return set.More > 0 || len(set.Paths) == 0 || slices.ContainsFunc(set.Paths, func(p string) bool { return !folders[p] })
 }
 
 // setOf is the name of the set a hint is about, "" if it does not say.

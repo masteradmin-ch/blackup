@@ -86,7 +86,8 @@ type Service struct {
 
 	waiting time.Time // when Tick first saw Syncthing not back after a pause; zero: it is
 
-	asideBusy atomic.Bool // still asking for the sets of files that were moved aside
+	asideBusy atomic.Bool               // still asking for the sets of files that were moved aside
+	hinted    map[string]model.AsideSet // alarm ID -> set, see noteHinted; only for Tick
 
 	statTimeout time.Duration
 	diskMu      sync.Mutex

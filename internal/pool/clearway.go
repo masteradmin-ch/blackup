@@ -242,7 +242,8 @@ func (c *poolClearing) clear(ctx context.Context, folders []string) (done bool, 
 }
 
 // dueReports brings the reports of a pool up to date and returns the folders to
-// be cleared now, sorted.
+// be cleared now: first the one that has been due for longest. A folder is due
+// again soon after it was cleared, and must not take the turn of the others.
 func (m *Manager) dueReports(p store.Pool, reported []string) []string {
 	now, old := m.d.Now(), m.clear.reports[p.ID]
 	reps, due, wait := map[string]*report{}, []string{}, false
@@ -269,6 +270,7 @@ func (m *Manager) dueReports(p store.Pool, reported []string) []string {
 		}
 	}
 	m.showAsideIssues(p.ID)
+	slices.SortStableFunc(due, func(a, b string) int { return reps[a].next.Compare(reps[b].next) })
 	return due
 }
 
@@ -547,7 +549,8 @@ func reportedFolders(errs map[string]string) []string {
 	return out
 }
 
-// topmost leaves out the folders that are in another one of them.
+// topmost leaves out the folders that are in another one of them, and keeps the
+// order.
 func topmost(folders []string) []string {
 	in := map[string]bool{}
 	for _, f := range folders {
