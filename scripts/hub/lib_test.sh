@@ -229,5 +229,24 @@ dry() { PATH=$T/tools:$PATH XDG_CACHE_HOME=$T/cache bash "scripts/hub/$1.sh" bla
 check "setup.sh leaves the mark" 1 "$(dry setup | grep -cF 'echo scripts/hub/setup.sh >"$(dirname "$cfg")/managed-by"')"
 check "remove.sh removes the mark" 1 "$(dry remove | grep -c '\.config/blackup/managed-by')"
 
+# setup.sh and the device name: only --name renames an existing hub. The
+# Python part of the dry run runs here on a config of our own.
+named() { # <config or empty> [setup.sh options…]: device_name afterwards
+  local cfg=$T/named.json
+  rm -f "$cfg"
+  [ -z "$1" ] || printf '%s\n' "$1" >"$cfg"
+  shift
+  PATH=$T/tools:$PATH XDG_CACHE_HOME=$T/cache bash scripts/hub/setup.sh blackup@hub.invalid --dry-run "$@" 2>&1 |
+    sed -n "/<<'__PY__'\$/,/^__PY__\$/p" | sed '1d;$d' >"$T/config.py"
+  python3 "$T/config.py" "$cfg" /x/syncthing
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["device_name"])' "$cfg"
+}
+check "new config: default name" hub "$(named '')"
+check "new test config: default name" hub-test "$(named '' --instance test)"
+check "existing config keeps its name" home-server "$(named '{"device_name": "home-server"}')"
+check "existing config without a name: default" hub "$(named '{"restore_dir": "/x"}')"
+check "--name renames" desktop "$(named '{"device_name": "home-server"}' --name desktop)"
+check "--name on a new config" desktop "$(named '' --name desktop)"
+
 echo "lib_test.sh: $pass passed, $fails failed"
 [ "$fails" = 0 ]

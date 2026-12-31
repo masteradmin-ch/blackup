@@ -145,7 +145,8 @@ that `create-service-user.sh` rejects).
 `setup.sh <hub>` runs as the service user. More options: `--address <ip>`
 (otherwise the IPv4 with which the hub goes to the internet; an IPv6 address
 is put into `[…]` in the URLs automatically) and `--name <device-name>`
-(default `hub` or `hub-test`).
+(a new hub without it is called `hub` or `hub-test`; an existing one keeps
+its name).
 
 The script builds blackup (linux/amd64) from your checkout, downloads
 Syncthing v2.1.3 with a pinned SHA256 sum (cache `~/.cache/blackup-hub`),
@@ -234,8 +235,8 @@ The pool lands in `<default_pool_dir>/<pool name>`, so by default
    git checkout vX.Y.Z`). `setup.sh` builds from the working tree, and the
    version the hub shows comes from `git describe`.
 2. Run `scripts/hub/setup.sh <hub>` again with the same options as the first
-   time (it writes the device name into `config.json` on every run, the
-   default `hub` or `hub-test` if `--name` is missing). It
+   time (it sets the device name only with `--name`; a new hub without it is
+   called `hub` or `hub-test`, an existing one keeps its name). It
    replaces the binaries and the unit and restarts the service;
    configuration and pool data stay. Changes to the unit template reach the
    hub only with this run.

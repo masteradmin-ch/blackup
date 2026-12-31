@@ -155,8 +155,9 @@ ablehnt).
 
 `setup.sh <hub>` läuft als Dienstbenutzer. Weitere Optionen: `--address <ip>`
 (sonst die IPv4, mit der der Hub ins Internet geht; eine IPv6-Adresse wird in
-den URLs automatisch in `[…]` gesetzt) und `--name <device-name>` (Standard
-`hub` oder `hub-test`).
+den URLs automatisch in `[…]` gesetzt) und `--name <device-name>` (ein
+neuer Hub heisst ohne die Option `hub` oder `hub-test`; ein bestehender behält
+seinen Namen).
 
 Das Skript baut blackup (linux/amd64) aus deinem Checkout, lädt Syncthing
 v2.1.3 mit einer festgenagelten SHA256-Summe herunter (Cache
@@ -247,9 +248,9 @@ Der Pool landet in `<default_pool_dir>/<pool name>`, also standardmässig in
    git checkout vX.Y.Z`). `setup.sh` baut aus dem Arbeitsverzeichnis, und die
    Version, die der Hub zeigt, kommt aus `git describe`.
 2. `scripts/hub/setup.sh <hub>` mit denselben Optionen wie beim ersten Mal
-   erneut ausführen (es schreibt den Gerätenamen bei jedem Lauf in
-   `config.json`, den Standard `hub` oder `hub-test`, wenn `--name` fehlt). Es
-   ersetzt die Binaries und die Unit und startet den Dienst neu;
+   erneut ausführen (es setzt den Gerätenamen nur mit `--name`; ein neuer Hub
+   heisst ohne die Option `hub` oder `hub-test`, ein bestehender behält seinen
+   Namen). Es ersetzt die Binaries und die Unit und startet den Dienst neu;
    Konfiguration und Pool-Daten bleiben. Änderungen an der Unit-Vorlage
    erreichen den Hub nur mit diesem Lauf.
 3. Danach die Clients nacheinander aktualisieren, dort mit "Jetzt aktualisieren" im

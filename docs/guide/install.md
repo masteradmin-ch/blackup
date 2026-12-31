@@ -67,6 +67,8 @@ installed /home/you/.local/bin/blackup-gui (menu entry: blackup; it adds its own
 daemon restarted (systemd user unit blackup)
 ```
 
+If something is missing, the last lines say what: `Missing: Syncthing 2 …` means step 1, and `The window needs glibc 2.39 …` means that this system is too old for the window. blackup is installed in both cases.
+
 The "daemon" is the part of blackup that works in the background. From now on it starts when you log in, and it runs while you are logged in.
 
 **Without the window**, for example on a server or an older system:
@@ -102,9 +104,9 @@ Next: [Your first pool](first-pool.md)
 ## What can go wrong
 
 - **`blackup: command not found`.** Your terminal does not look into the folder `~/.local/bin` yet. Log out and in again. If that does not help, run `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile` and log in once more.
-- **`blackup daemon is not running`.** Most often Syncthing is missing or too old. The install script does not check this. Run `syncthing --version`, then repeat step 1. blackup tries again every few seconds, so it then starts by itself. The reason is in `journalctl --user -u blackup -n 20`. More: [blackup does not start](does-not-start.md).
+- **`blackup daemon is not running`.** Most often Syncthing is missing or too old. The install script says so in its last lines. Run `syncthing --version`, then repeat step 1. blackup tries again every few seconds, so it then starts by itself. The reason is in `journalctl --user -u blackup -n 20`. More: [blackup does not start](does-not-start.md).
 - **`curl: command not found`.** Install it: `sudo apt-get install curl` or `sudo dnf install curl`.
-- **The window does not open.** Start it from the terminal to see the message: `~/.local/bin/blackup-gui`. `GLIBC_2.39 not found` means that your system is too old for the window. The command line works anyway. More: [Tray icon and window](tray-and-window.md).
+- **The window does not open.** Start it from the terminal to see the message: `~/.local/bin/blackup-gui`. `GLIBC_2.39 not found` means that your system is too old for the window (the install script says so too). The command line works anyway. More: [Tray icon and window](tray-and-window.md).
 - **You see no icon on GNOME.** GNOME shows such icons only with an extension, see [The tray icon](tray-icon.md).
 - **`no systemd user session`.** Your system starts programs in another way, for example in a container. Then start blackup with "Start blackup" in the window, or as described in [Without systemd](other-ways-to-install.md#without-systemd).
 - **You already run Syncthing yourself.** Both want port 22000 (a port is a numbered entrance for network connections). They can run side by side, but give blackup another one: [Devices do not find each other](devices-do-not-connect.md).
