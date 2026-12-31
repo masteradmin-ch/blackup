@@ -307,13 +307,27 @@ func (m *Manager) SetIgnores(ctx context.Context, ref string, patterns []string)
 	if err != nil {
 		return nil, err
 	}
-	return m.setIgnores(ctx, p, st, mergePatterns(st.Ignores, patterns))
+	next := mergePatterns(st.Ignores, patterns)
+	if !slices.Equal(next, st.Ignores) {
+		if err := checkEscape(next); err != nil {
+			return nil, err
+		}
+	}
+	return m.setIgnores(ctx, p, st, next)
 }
 
 // AddIgnores appends patterns that are not in the list yet, without "(?d)", and
 // returns the new list.
 func (m *Manager) AddIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
 	if err := checkPatterns(patterns); err != nil {
+		return nil, err
+	}
+	for _, pat := range patterns {
+		if s := shownPattern(pat); setsEscape(s) { // added at the end it can never hold
+			return nil, model.Errorf(model.KindUsage, "%q must stand before all patterns; put it at the top of the whole list instead", s)
+		}
+	}
+	if err := checkEscape(shownList(patterns)); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
@@ -373,7 +387,7 @@ func checkPatterns(patterns []string) error {
 		if strings.ContainsAny(p, "\r\n") {
 			return model.Errorf(model.KindUsage, "ignore pattern must be a single line: %q", p)
 		}
-		if strings.HasPrefix(shownPattern(p), "#include") {
+		if strings.HasPrefix(shownPattern(p), includeLine) {
 			return model.Errorf(model.KindUsage, "#include is not allowed in pool ignore patterns: %q", p)
 		}
 	}

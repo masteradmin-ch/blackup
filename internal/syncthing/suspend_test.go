@@ -322,3 +322,24 @@ trap 'exit 0' TERM; while true; do sleep 0.02; done`)
 	s.Resume()
 	eventually(t, "the start after the resume", func() bool { return starts() == "yes\nyes\nyes\n" })
 }
+
+// A pause that comes while Before is still at work starts nothing.
+func TestSupervisorSuspendDuringBefore(t *testing.T) {
+	bin, starts := startsBin(t)
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	s := &Supervisor{Bin: bin, Home: t.TempDir(), Log: quietLog(), Before: func() { entered <- struct{}{}; <-release }}
+	runSupervisor(t, s)
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.Suspend(ctx) // wanted from here on; it cannot be done yet
+	close(release)
+	if err := s.Suspend(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if key := s.APIKey(); key != "" || starts() != 0 {
+		t.Fatalf("started %d times, key made: %v", starts(), key != "")
+	}
+	s.Resume()
+	eventually(t, "the start after the resume", func() bool { return starts() == 1 })
+}

@@ -301,6 +301,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		}
 		if s.Before != nil {
 			s.Before()
+			if child.Err() != nil { // suspended or stopped meanwhile
+				backoff = minB
+				continue
+			}
 		}
 		started := time.Now()
 		err := s.runOnce(child)

@@ -254,7 +254,14 @@ func (a *App) editIgnores(cmd *cobra.Command, s api.Service, ref string) ([]stri
 		return nil, err
 	}
 	defer os.Remove(f.Name())
-	fmt.Fprintf(f, "# Ignore patterns for pool %s - one per line.\n# Lines starting with # are skipped. Save and close to apply.\n", ref)
+	// Only these two lines are skipped below: the name of a file may begin with
+	// "#", and a line that vanished would let it sync.
+	header := fmt.Sprintf("# Ignore patterns for pool %s - one per line. Save and close to apply.\n# These two lines are skipped. Your own comments begin with //.\n", ref)
+	fmt.Fprint(f, header)
+	skip := map[string]bool{}
+	for l := range strings.Lines(header) {
+		skip[strings.TrimSpace(l)] = true
+	}
 	for _, p := range cur {
 		fmt.Fprintln(f, p)
 	}
@@ -272,7 +279,7 @@ func (a *App) editIgnores(cmd *cobra.Command, s api.Service, ref string) ([]stri
 	sc.Buffer(make([]byte, 0, 64<<10), ledger.MaxLineBytes)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
+		if line != "" && !skip[line] {
 			next = append(next, line)
 		}
 	}

@@ -3,6 +3,9 @@ package pool
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
 // A line of the ignore list has up to three forms: as the pool's log stores it,
@@ -21,7 +24,13 @@ var throwaway = map[string]bool{
 	".gradle": true, ".next": true, ".venv": true, "venv": true, ".DS_Store": true, "Thumbs.db": true, "*.swp": true,
 }
 
-const deletable = "(?d)"
+const (
+	deletable = "(?d)"
+	// Syncthing reads a line that begins like this, in just this spelling, as
+	// an order and not as a pattern. Behind a "(?d)" it is a pattern.
+	includeLine = "#include"
+	escapeLine  = "#escape"
+)
 
 // cutDeletable takes every "(?d)" away that stands among the leading "!" and
 // "(?x)" of a line, and reports whether there was one. A second one is no flag
@@ -50,24 +59,65 @@ func shownPattern(stored string) string {
 }
 
 // diskPattern is a stored line as it stands in .stignore: "(?d)" stays only in
-// front of a throwaway name. It leaves its own result as it is.
+// front of a throwaway name. It leaves its own result as it is. "" is for a line
+// that must not get there: without its "(?d)" it would become an order.
 func diskPattern(stored string) string {
 	line, had := cutDeletable(stored)
-	if had && throwaway[line] {
+	switch {
+	case !had:
+		return line
+	case throwaway[line]:
 		return deletable + line
+	case strings.HasPrefix(line, includeLine) || setsEscape(line):
+		return ""
+	case strings.HasPrefix(line, escapeLine): // a name, such as "#escapes"
+		return "**/" + line // means the same
 	}
 	return line
+}
+
+// setsEscape reports whether Syncthing takes line as a valid "#escape=" line.
+func setsEscape(line string) bool {
+	rest, ok := strings.CutPrefix(line, escapeLine)
+	if !ok {
+		return false
+	}
+	char, ok := strings.CutPrefix(strings.TrimSpace(rest), "=")
+	return ok && utf8.RuneCountInString(strings.TrimSpace(char)) == 1
+}
+
+// checkEscape refuses a list, in stored form, with an "#escape" line for which
+// Syncthing would refuse the whole file, on every device of the pool.
+func checkEscape(stored []string) error {
+	patterns, seen := false, false
+	for _, l := range stored {
+		disk := diskPattern(l)
+		switch {
+		case disk == "", strings.HasPrefix(disk, "//"), strings.HasPrefix(disk, includeLine):
+		case !strings.HasPrefix(disk, escapeLine):
+			patterns = true
+		case !setsEscape(disk):
+			return model.Errorf(model.KindUsage, "a line that begins with #escape must read #escape= and one character: %q; for a file of that name write **/ in front of it", disk)
+		case patterns || seen:
+			return model.Errorf(model.KindUsage, "%q must stand before all patterns, and only once", disk)
+		default:
+			seen = true
+		}
+	}
+	return nil
 }
 
 // diskContent is the content of an ignore file with every line in the form of
 // today. For a file that v0.8.0 wrote, this is what is written now for the same
 // list.
 func diskContent(content string) string {
-	lines := strings.Split(content, "\n")
-	for i, l := range lines {
-		lines[i] = diskPattern(l)
+	var out []string
+	for l := range strings.SplitSeq(content, "\n") {
+		if d := diskPattern(l); d != "" || strings.TrimSpace(l) == "" {
+			out = append(out, d)
+		}
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(out, "\n")
 }
 
 // shownList is a list as the user sees it. Lines that show the same are there

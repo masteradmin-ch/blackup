@@ -45,6 +45,17 @@ func TestPatternForms(t *testing.T) {
 		{" (?d) (?d)build ", "build", "build"},
 		{"a(?d)b", "a(?d)b", "a(?d)b"},
 		{"(?d)", "", ""},
+
+		// Syncthing reads what begins with #escape or #include as an order, but
+		// not behind a "(?d)"; it must not become one
+		{"(?d)#escape=|", "#escape=|", ""},
+		{"(?d) #escape = | ", "#escape = |", ""},
+		{"(?d)#include x", "#include x", ""},
+		{"(?d)#escapes", "#escapes", "**/#escapes"}, // was a name, and still is
+		{"(?d)#escape=ab", "#escape=ab", "**/#escape=ab"},
+		{"(?d)#Escape=|", "#Escape=|", "#Escape=|"},
+		{"(?d)# escape=|", "# escape=|", "# escape=|"},
+		{"(?d)#recycle", "#recycle", "#recycle"},
 	} {
 		if got := shownPattern(c.stored); got != c.shown {
 			t.Errorf("shownPattern(%q) = %q, want %q", c.stored, got, c.shown)
@@ -217,5 +228,87 @@ func TestTickSetsNewForm(t *testing.T) {
 	tick(t, e)
 	if slices.Contains(e.fake.Calls, "SetIgnores") {
 		t.Fatal("set again")
+	}
+}
+
+// v0.8.0 stored a typed "#escape=|" with "(?d)", where it did nothing. Without it
+// Syncthing would refuse the whole file.
+func TestEscapeBehindFlag(t *testing.T) {
+	self := testDevice(1)
+	e := newEnv(t, self)
+	id := createWithPeer(t, e, self, testDevice(2))
+	ctx := context.Background()
+	stored := []string{"a", "(?d)#escape=|", "(?d)#escapes"}
+	appendAs(t, e, id, testDevice(2), ledger.TypeIgnoresSet, ledger.IgnoresData{Patterns: stored})
+	tick(t, e)
+	file := filepath.Join(e.home, "p", ".stignore")
+	if got := readFile(t, file); got != "a\n**/#escapes\n" {
+		t.Fatalf(".stignore = %q", got)
+	}
+	// it does not keep the user from changing other lines
+	_, err := e.m.SetIgnores(ctx, "p", []string{"a", "#escape=|", "#escapes", "b"})
+	noErr(t, err)
+	if got := state(t, e, id).Ignores; !slices.Equal(got, append(stored, "b")) {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestEscapeLine(t *testing.T) {
+	self := testDevice(1)
+	e := newEnv(t, self)
+	id := createWithPeer(t, e, self, "")
+	ctx := context.Background()
+	before := state(t, e, id).MaxLamport
+	for _, l := range []string{"#escape=|", " #escape = |", "(?d)#escape=|", "#escapes"} {
+		if _, err := e.m.AddIgnores(ctx, "p", []string{"x", l}); model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "#escape") {
+			t.Errorf("add %q: %v", l, err)
+		}
+	}
+	for _, list := range [][]string{
+		{"a", "#escape=|"}, {"a", "  #escape = |"}, {"!a", "(?d)#escape=|"}, {"#recycle", "#escape=|"},
+		{"#escape=|", "#escape=^"}, {"#escape"}, {"#escape="}, {"#escape=ab"}, {"#escapes"}, {"#escape x=|"},
+	} {
+		if _, err := e.m.SetIgnores(ctx, "p", list); model.KindOf(err) != model.KindUsage || !strings.Contains(err.Error(), "#escape") {
+			t.Errorf("set %q: %v", list, err)
+		}
+	}
+	if state(t, e, id).MaxLamport != before {
+		t.Fatal("event written")
+	}
+	for _, list := range [][]string{
+		{"#escape=|", "a"}, {"#escape = ü", "a"}, {"// note", "#escape=|", "a"}, {"a", "#ESCAPE=|"}, {"a", "# escape=|"}, {"a", "**/#escapes"},
+	} {
+		got, err := e.m.SetIgnores(ctx, "p", list)
+		if err != nil || !slices.Equal(got, list) {
+			t.Errorf("set %q: %q %v", list, got, err)
+		}
+	}
+}
+
+// Without the pool's log nobody knows the list, but the file from before the
+// update must not let Syncthing delete ignored files either.
+func TestWriteIgnoresWithoutLog(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		self := testDevice(1)
+		e := newEnv(t, self)
+		id := createWithPeer(t, e, self, testDevice(2))
+		dir := filepath.Join(e.home, "p")
+		file := filepath.Join(dir, ".stignore")
+		noErr(t, os.MkdirAll(filepath.Join(dir, ".stfolder"), 0o700))
+		noErr(t, os.WriteFile(file, []byte("(?d)node_modules\n(?d)build\n(?d)#include x\n(?d)#escape=|\n!keep\n"), 0o644))
+		if gone {
+			noErr(t, os.RemoveAll(filepath.Join(CtlDir(e.paths.PoolsDir, id), ledger.LogDirName)))
+		} else {
+			breakLedger(t, e, id)
+		}
+		e.m.WriteIgnores()
+		if got := readFile(t, file); got != "(?d)node_modules\nbuild\n!keep\n" {
+			t.Fatalf("gone %v: %q", gone, got)
+		}
+		noErr(t, os.Remove(file))
+		e.m.WriteIgnores() // no file: nothing to change
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatalf("made a file: %v", err)
+		}
 	}
 }

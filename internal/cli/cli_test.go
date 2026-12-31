@@ -580,7 +580,7 @@ func TestIgnores(t *testing.T) {
 	run(t, f, "pool", "ignores", "p", "add", "coverage", "tmp")
 	run(t, f, "pool", "ignores", "p", "remove", "tmp")
 	run(t, f, "pool", "ignores", "p", "edit")
-	for _, want := range []string{"AddIgnores:coverage,tmp", "RemoveIgnores:tmp", "SetIgnores:(?d)node_modules,new"} {
+	for _, want := range []string{"AddIgnores:coverage,tmp", "RemoveIgnores:tmp", "SetIgnores:# comment,(?d)node_modules,new"} {
 		if !slices.Contains(f.calls, want) {
 			t.Errorf("missing %s in %v", want, f.calls)
 		}
@@ -590,6 +590,27 @@ func TestIgnores(t *testing.T) {
 	}
 	if code, _, _ := run(t, f, "pool", "ignores", "p", "add"); code != 2 {
 		t.Fatalf("add without pattern: code %d", code)
+	}
+}
+
+// A name may begin with "#". Only blackup's own two lines at the top are left
+// out of what comes back from the editor.
+func TestIgnoresEditKeepsHashNames(t *testing.T) {
+	f := &fake{ignores: []string{"#recycle", "tmp"}}
+	var out, errb bytes.Buffer
+	a := &App{Stdout: &out, Stderr: &errb, Connect: func() (api.Full, error) { return f, nil },
+		Editor: func(path string) error {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(b), "starting with # are skipped") {
+				t.Errorf("the text is not true: %s", b)
+			}
+			return os.WriteFile(path, append(b, "#snapshot\n"...), 0o600)
+		}}
+	if code := a.Run([]string{"pool", "ignores", "p", "edit"}); code != 0 || !slices.Contains(f.calls, "SetIgnores:#recycle,tmp,#snapshot") {
+		t.Fatalf("code %d %s, calls %v", code, errb.String(), f.calls)
 	}
 }
 

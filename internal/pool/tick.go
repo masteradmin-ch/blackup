@@ -453,21 +453,26 @@ func (m *Manager) forgetLogged(p store.Pool) bool {
 
 // safeIgnores is a pool's shared ignore list as it goes to the disk (see
 // diskPattern), without "#include" lines: any member could otherwise make this
-// device read an arbitrary local file into its ignores. The CLI already refuses them; this catches other members'
-// logs. Patterns with embedded line breaks are split into their lines first
-// (each line becomes one line of .stignore), so an "#include" cannot hide
-// behind one. Each dropped line is logged once per pool.
+// device read an arbitrary local file into its ignores. The CLI already refuses
+// them; this catches other members' logs. Patterns with embedded line breaks
+// are split into their lines first (each line becomes one line of .stignore),
+// so an "#include" cannot hide behind one. Each dropped line is logged once per
+// pool.
 func (m *Manager) safeIgnores(p store.Pool, patterns []string) []string {
 	var out []string
 	for _, pat := range patterns {
 		for l := range strings.FieldsFuncSeq(pat, func(r rune) bool { return r == '\r' || r == '\n' }) {
-			l = diskPattern(l) // first: an "#include" may come out from behind a "(?d)"
-			if strings.HasPrefix(l, "#include") {
-				m.warnOnce(p.ID+"\x00include\x00"+l, "ignoring #include line in the pool's ignore list", "pool", p.Name, "line", l)
+			disk := diskPattern(l)
+			if s := shownPattern(l); s != "" && (disk == "" || strings.HasPrefix(disk, includeLine)) {
+				msg := "ignoring #include line in the pool's ignore list"
+				if disk == "" && strings.HasPrefix(s, escapeLine) {
+					msg = "ignoring #escape line in the pool's ignore list that never had an effect"
+				}
+				m.warnOnce(p.ID+"\x00include\x00"+l, msg, "pool", p.Name, "line", s)
 				continue
 			}
-			if l != "" {
-				out = append(out, l)
+			if disk != "" {
+				out = append(out, disk)
 			}
 		}
 	}
