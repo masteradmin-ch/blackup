@@ -30,6 +30,22 @@ exit 0
 EOF
 chmod +x "$work/fakebin/systemctl"
 
+# stand-ins for the checks at the end of an installation, so that no test
+# depends on what this machine has
+cat >"$work/fakebin/syncthing" <<'EOF'
+#!/bin/sh
+echo "${FAKE_ST_OUT-syncthing v2.1.3 \"Hafnium Hornet\" (go1.26 linux-amd64)}"
+EOF
+cat >"$work/fakebin/ldd" <<'EOF'
+#!/bin/sh
+case "${FAKE_LDD_OUT-}" in
+  musl) printf 'musl libc (x86_64)\nVersion 1.2.5\n' >&2; exit 1 ;;
+  '') echo "ldd (GNU libc) 2.39" ;;
+  *) echo "$FAKE_LDD_OUT" ;;
+esac
+EOF
+chmod +x "$work/fakebin/syncthing" "$work/fakebin/ldd"
+
 run() { # <home> <args…>
   local h=$1
   shift
@@ -242,5 +258,65 @@ for c in bash mktemp rm; do ln -s "$(command -v "$c")" "$work/nocurl/$c"; done
 out=$(HOME=$work/h13 PATH=$work/nocurl bash "$script" 2>&1) && rc=0 || rc=$?
 [ "$rc" = 1 ] || fail "curl missing: exit $rc, want 1"
 echo "$out" | grep -q "curl is needed" || fail "curl missing: message missing in: $out"
+
+# 11. the last lines say what is missing; the installation succeeds all the same
+guide=https://blackup.app/install/
+# a PATH without any syncthing: only what the script needs
+mkdir -p "$work/bare"
+for c in bash cat cp grep sed sha256sum install mv rm mktemp dirname; do ln -s "$(command -v "$c")" "$work/bare/$c"; done
+cp "$work/fakebin/ldd" "$work/fakebin/systemctl" "$work/bare/"
+
+n=0
+says() { # <name> <wanted last lines, empty: nothing to report> [args…]; H = home, PATHDIR = PATH
+  local name=$1 want=$2 h out got
+  shift 2
+  n=$((n + 1))
+  h=${H:-$work/says$n}
+  mkdir -p "$h"
+  out=$(HOME=$h XDG_CONFIG_HOME=$h/.config XDG_DATA_HOME=$h/.local/share PATH=${PATHDIR:-$work/fakebin:$PATH} \
+    FAKE_SYSTEMCTL_LOG=$h/systemctl.log bash "$script" --from "$rel" "$@" 2>&1) || fail "$name: exit $?, want 0: $out"
+  [ -x "$h/.local/bin/blackup" ] || fail "$name: not installed"
+  got=$(echo "$out" | grep -E '^(Missing|Syncthing|The window)' || true)
+  [ "$got" = "$want" ] || fail "$name: want '$want', got '$got' in: $out"
+  [ -z "$want" ] || [ "$(echo "$out" | tail -n "$(echo "$want" | wc -l)")" = "$want" ] || fail "$name: not the last lines: $out"
+}
+
+none="Missing: Syncthing 2 (blackup does not start without it). See $guide"
+old="Missing: Syncthing 2 (this system has 1.27.2). See $guide"
+unread="Syncthing: its version could not be read; blackup needs Syncthing 2. See $guide"
+says st-ok ''
+PATHDIR=$work/bare says st-missing "$none"
+FAKE_ST_OUT='syncthing v1.27.2 "Gold Grasshopper"' says st-old "$old"
+FAKE_ST_OUT='something else' says st-unreadable "$unread"
+FAKE_ST_OUT='' says st-silent "$unread"
+FAKE_ST_OUT='syncthing v10.0.0' says st-newer ''
+
+# the program named in the configuration counts, as for the daemon
+configured() { # <home> <syncthing_path>
+  mkdir -p "$1/.config/blackup"
+  printf '{\n  "device_name": "desktop",\n  "syncthing_path": "%s"\n}\n' "$2" >"$1/.config/blackup/config.json"
+}
+printf '#!/bin/sh\necho "syncthing v1.27.2"\n' >"$work/st1"
+printf '#!/bin/sh\necho "syncthing v2.1.3"\n' >"$work/st2"
+chmod +x "$work/st1" "$work/st2"
+configured "$work/cfg-new" "$work/st2"
+H=$work/cfg-new PATHDIR=$work/bare says configured-only ''
+configured "$work/cfg-old" "$work/st1"
+H=$work/cfg-old says configured-before-path "$old"
+configured "$work/cfg-gone" "$work/nowhere/syncthing"
+H=$work/cfg-gone says configured-gone "$none"
+
+window='The window needs glibc 2.39, this system has'
+FAKE_LDD_OUT='ldd (Debian GLIBC 2.36-9+deb12u9) 2.36' says glibc-old "$window 2.36. The command line works."
+FAKE_LDD_OUT='ldd (Ubuntu GLIBC 2.39-0ubuntu8.3) 2.39' says glibc-enough ''
+FAKE_LDD_OUT='ldd (GNU libc) 2.41' says glibc-newer ''
+FAKE_LDD_OUT=musl says musl "$window musl. The command line works."
+FAKE_LDD_OUT='what' says glibc-unreadable "The window needs glibc 2.39; the version of this system could not be read. The command line works."
+FAKE_LDD_OUT=musl says no-window '' --no-gui
+FAKE_LDD_OUT=musl FAKE_ST_OUT='syncthing v1.27.2' says both "$old
+$window musl. The command line works."
+mkdir -p "$work/masked/.config/systemd/user"
+ln -s /dev/null "$work/masked/.config/systemd/user/blackup.service"
+H=$work/masked FAKE_SYSTEMCTL_STATE=masked FAKE_ST_OUT='syncthing v1.27.2' says masked "$old"
 
 echo "install_test.sh: OK"

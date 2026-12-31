@@ -30,7 +30,7 @@ git checkout v0.8.0            # die gewünschte Version
 scripts/hub/setup.sh blackup@hub.example.org --name home-server
 ```
 
-**Gib immer denselben `--name` an wie beim ersten Mal.** Sonst heisst der Hub wieder `hub`. Dateien und Einstellungen bleiben, wie sie sind.
+Seit Version 0.8.1 behält der Hub seinen Namen, wenn du `--name` weglässt. Mit einer älteren Version **gib immer denselben `--name` an wie beim ersten Mal**: Sonst heisst der Hub wieder `hub`. Dateien und Einstellungen bleiben, wie sie sind.
 
 Danach kommen die anderen Geräte, siehe [Updates](updates.de.md). Um das Betriebssystem des Hubs kümmerst du dich selbst.
 
@@ -87,7 +87,7 @@ Wenn du unsicher bist, schau zuerst mit `--dry-run`.
 
 ## Was schiefgehen kann
 
-- **Der Hub heisst plötzlich `hub`.** Ein Update lief ohne `--name`. Führe `setup.sh` noch einmal mit dem richtigen Namen aus.
+- **Der Hub heisst plötzlich `hub`.** Ein Update mit einer Version vor 0.8.1 lief ohne `--name`. Führe `setup.sh` noch einmal mit dem richtigen Namen aus.
 - **Der Hub zeigt nach dem Update eine alte Version.** Die Skripte installieren, was im Ordner ausgecheckt ist. Schau mit `git describe` nach und checke die gewünschte Version aus.
 - **Der Hub kommt nicht zurück.** Auf dem Hub: `systemctl --user status blackup` und `journalctl --user -u blackup`. Siehe [blackup startet nicht](does-not-start.de.md).
 - **Die Platte ist voll.** Der Hub hört auf zu synchronisieren, gelöscht wird nichts. Schaff Platz oder nimm einen Pool vom Hub.

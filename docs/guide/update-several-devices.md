@@ -22,7 +22,7 @@ scripts/hub/setup.sh blackup@hub.example.org --name home-server
 git checkout main
 ```
 
-Use the same address and options as the first time. If you leave out `--name` now, the hub is called `hub` again. The settings and the pools of the hub stay.
+Use the same address and options as the first time. Since version 0.8.1 you may leave out `--name`: the hub keeps its name. An older version calls it `hub` again. The settings and the pools of the hub stay.
 
 More: [Look after the hub](look-after-the-hub.md).
 
