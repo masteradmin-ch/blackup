@@ -41,6 +41,9 @@ import (
 // hasIgnoredText is in Syncthing's error for such a folder (2.1.3 and 2.2.0).
 const hasIgnoredText = "contains ignored files"
 
+// notSynced is before each error that is not from a scan (2.1.3 and 2.2.0).
+const notSynced = "syncing: "
+
 const (
 	clearSettle = 5 * time.Second  // from the first report to the first move
 	clearAgain  = 30 * time.Second // to the next look for files written since; doubles after each move
@@ -215,6 +218,12 @@ func (r *clearRun) pool(ctx context.Context, p store.Pool) error {
 			}
 			return err
 		}
+		// The scan takes a while. After a change, for example a new exception, the
+		// next Tick begins again.
+		if now, err := m.d.API.Ignores(ctx, folder); err != nil || !slices.Equal(now, lines) {
+			r.more = r.more || err == nil
+			return err
+		}
 		if done, err := c.clear(ctx, in); err != nil || !done {
 			r.more = r.more || err == nil
 			return err
@@ -325,13 +334,13 @@ func (c *poolClearing) clear(ctx context.Context, folders []string) (done bool, 
 	return true, nil
 }
 
-// scanError is an error of Syncthing for the folder f, or one that it is in, other
-// than the report. It may not have looked into f then, and that it has no record of
-// something in it says nothing.
+// scanError is an error of Syncthing from a scan of the folder f, or of one that it
+// is in. It may not have looked into f then, and that it has no record of something
+// in it says nothing.
 func (c *poolClearing) scanError(f string) error {
 	for d := f; d != "."; d = path.Dir(d) {
 		for _, text := range c.errs[d] {
-			if !strings.Contains(text, hasIgnoredText) {
+			if !strings.HasPrefix(text, notSynced) {
 				return fmt.Errorf("error from Syncthing for %q: %s", d, text)
 			}
 		}

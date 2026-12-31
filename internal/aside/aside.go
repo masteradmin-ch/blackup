@@ -176,7 +176,9 @@ func addSuffixes(root, to *os.Root, set, rel string) error {
 var errAtRisk = errors.New("files in it that look like versions may be deleted by Syncthing")
 
 // FinishSet does what Move could not finish in the set, or a crash prevented: it
-// gives the suffix to all files that need it. A set that is gone needs nothing.
+// gives the suffix to all files that need it. A set that is gone needs nothing. If a
+// folder of the pool is itself called .blackup-ignored/<time of a set>, its versions
+// are in the same place and can get the suffix, too, after a start of the daemon.
 func FinishSet(root *os.Root, set string) error {
 	if _, ok := setTime(set); !ok {
 		return fmt.Errorf("%q is not the name of a set", set)
