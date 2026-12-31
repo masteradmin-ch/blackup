@@ -18,7 +18,8 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-// TestPoolDetailJSONUnchanged: the golden file was written by v0.6.0. The
+// TestPoolDetailJSONUnchanged: the golden file was written by v0.6.0 (since
+// v0.8.1 the ignore list is shorter and shown without "(?d)"). The
 // member list moving into PoolSummary must not change GET /v1/pools/{ref}.
 func TestPoolDetailJSONUnchanged(t *testing.T) {
 	e, id, x, y := syncEnv(t)

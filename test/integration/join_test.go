@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,8 +32,12 @@ func TestJoinEmptyFolder(t *testing.T) {
 		if got := n.MemberIDs("proj"); !slices.Equal(got, want) {
 			t.Fatalf("%s: members %v, want %v", n.Name, got, want)
 		}
-		if got := n.Pool("proj").Ignores; !slices.Equal(got, pool.DefaultIgnores) {
-			t.Fatalf("%s: ignores %v, want defaults %v", n.Name, got, pool.DefaultIgnores)
+		var shown []string // without the flag they are stored with
+		for _, l := range pool.DefaultIgnores {
+			shown = append(shown, strings.TrimPrefix(l, "(?d)"))
+		}
+		if got := n.Pool("proj").Ignores; !slices.Equal(got, shown) {
+			t.Fatalf("%s: ignores %v, want defaults %v", n.Name, got, shown)
 		}
 	}
 

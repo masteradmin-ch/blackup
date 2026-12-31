@@ -115,18 +115,18 @@ func TestMultiplePools(t *testing.T) {
 	A.MustCLI("pool", "ignores", "one", "add", "only-in-one")
 	Eventually(t, 30*time.Second, "B: pattern one propagated to pool one", func() (bool, string) {
 		shown := B.Pool("one").Ignores
-		return slices.Contains(shown, "(?d)only-in-one"), fmt.Sprintf("ignores=%v", shown)
+		return slices.Contains(shown, "only-in-one"), fmt.Sprintf("ignores=%v", shown)
 	})
 	B.MustCLI("pool", "ignores", "two", "add", "only-in-two")
 	Eventually(t, 30*time.Second, "A: pattern two propagated to pool two", func() (bool, string) {
 		shown := A.Pool("two").Ignores
-		return slices.Contains(shown, "(?d)only-in-two"), fmt.Sprintf("ignores=%v", shown)
+		return slices.Contains(shown, "only-in-two"), fmt.Sprintf("ignores=%v", shown)
 	})
 	for _, n := range []*Node{A, B} {
-		if shown := n.Pool("two").Ignores; slices.Contains(shown, "(?d)only-in-one") {
+		if shown := n.Pool("two").Ignores; slices.Contains(shown, "only-in-one") {
 			t.Errorf("%s: pool two's ignores leaked pool one's pattern: %v", n.Name, shown)
 		}
-		if shown := n.Pool("one").Ignores; slices.Contains(shown, "(?d)only-in-two") {
+		if shown := n.Pool("one").Ignores; slices.Contains(shown, "only-in-two") {
 			t.Errorf("%s: pool one's ignores leaked pool two's pattern: %v", n.Name, shown)
 		}
 	}
@@ -248,9 +248,9 @@ func TestIgnoresDistributed(t *testing.T) {
 	// the whole list per change (last writer wins), so each edit waits for
 	// the previous one to arrive; concurrent edits would drop one of them.
 	A.MustCLI("pool", "ignores", "proj", "add", "private")
-	waitIgnores(t, c, dirs, "(?d)private", true)
+	waitIgnores(t, c, dirs, "private", true)
 	B.MustCLIRetry(60*time.Second, "pool", "ignores", "proj", "add", "*.log")
-	waitIgnores(t, c, dirs, "(?d)*.log", true)
+	waitIgnores(t, c, dirs, "*.log", true)
 
 	// Excluded paths (at the root and nested, since the pattern has no
 	// leading slash) stay local in both directions.
@@ -276,9 +276,9 @@ func TestIgnoresDistributed(t *testing.T) {
 
 	// Removing the patterns makes the files sync again, in both directions.
 	A.MustCLI("pool", "ignores", "proj", "remove", "private")
-	waitIgnores(t, c, dirs, "(?d)private", false)
+	waitIgnores(t, c, dirs, "private", false)
 	B.MustCLI("pool", "ignores", "proj", "remove", "*.log")
-	waitIgnores(t, c, dirs, "(?d)*.log", false)
+	waitIgnores(t, c, dirs, "*.log", false)
 	WaitConverged(t, 90*time.Second, nil, dirA, dirB)
 	all := map[string]string{}
 	for _, m := range []map[string]string{shared, aOnly, bOnly} {

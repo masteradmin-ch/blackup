@@ -64,10 +64,10 @@ func (m *Manager) SyncthingStarted() {
 	m.guard.Restart()
 }
 
-// WriteIgnores is called before Syncthing starts again after a pause: what
-// was excluded shortly before the pause may not have reached it, and it
-// scans before the first tick. A failure shows at the pool until a tick has
-// set the ignores.
+// WriteIgnores is called before every start of Syncthing, which scans before
+// the first tick: what was excluded shortly before it stopped may not have
+// reached it, and after an update the file may still have the lines of the older
+// version. A failure shows at the pool until a tick has set the ignores.
 func (m *Manager) WriteIgnores() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -89,8 +89,9 @@ func (m *Manager) WriteIgnores() {
 // writeIgnores puts lines into the pool folder's ignore file while Syncthing
 // is not ready. It scans as soon as it starts, before a tick could give it
 // the new ignores, and would send what they leave out. A file that is not
-// blackup's own list, old, is kept as for a new folder. The caller holds
-// m.mu. After a failure the tick still sets the ignores.
+// blackup's own list, old, also in the form of v0.8.0, is kept as for a new
+// folder. The caller holds m.mu. After a failure the tick still sets the
+// ignores.
 func (m *Manager) writeIgnores(p store.Pool, old, lines []string) error {
 	// without the marker the folder's disk may not be there, and Syncthing
 	// does not scan either
@@ -103,7 +104,7 @@ func (m *Manager) writeIgnores(p store.Pool, old, lines []string) error {
 	if string(have) == content && (err == nil || missing) {
 		return nil
 	}
-	if err == nil && string(have) != ignoreFile(m.safeIgnores(p, old)) {
+	if err == nil && diskContent(string(have)) != ignoreFile(m.safeIgnores(p, old)) {
 		var bak string
 		if bak, err = backupIgnoreFile(file, content, filepath.Join(m.settings().IgnoreBackupDir, p.ID+".stignore")); bak != "" && err == nil {
 			m.d.Log.Info("kept the folder's own ignore file", "pool", p.Name, "copy", bak)

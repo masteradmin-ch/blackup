@@ -134,12 +134,12 @@ func TestIgnoresEditing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append(slices.Clone(DefaultIgnores), "(?d)coverage", "!keep", "(?i)*.LOG")
-	if !slices.Equal(got, want) || !slices.Equal(state(t, e, id).Ignores, want) {
+	want := append(slices.Clone(DefaultIgnores), "coverage", "!keep", "(?i)*.LOG")
+	if !slices.Equal(got, noD(want)) || !slices.Equal(state(t, e, id).Ignores, want) {
 		t.Fatalf("after add: %v", got)
 	}
-	got, err = e.m.RemoveIgnores(ctx, "p", []string{"coverage", "(?d)build"})
-	if err != nil || slices.Contains(got, "(?d)coverage") || slices.Contains(got, "(?d)build") {
+	got, err = e.m.RemoveIgnores(ctx, "p", []string{"coverage", "(?d)venv"})
+	if err != nil || slices.Contains(got, "coverage") || slices.Contains(got, "venv") {
 		t.Fatalf("after remove: %v %v", got, err)
 	}
 	if _, err := e.m.RemoveIgnores(ctx, "p", []string{"nope"}); model.KindOf(err) != model.KindUsage {
@@ -169,14 +169,6 @@ func TestIgnoresEditing(t *testing.T) {
 	breakLedger(t, e, id)
 	if s := settings(); s.Ignores != nil || s.Error == "" {
 		t.Fatalf("not known must not read as empty: %+v", s)
-	}
-}
-
-func TestNormalizePattern(t *testing.T) {
-	for in, want := range map[string]string{"node_modules": "(?d)node_modules", "(?d)x": "(?d)x", "(?i)X": "(?i)X", "!keep": "!keep", "// c": "// c"} {
-		if got := NormalizePattern(in); got != want {
-			t.Errorf("NormalizePattern(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 
@@ -436,7 +428,7 @@ func TestAddIgnoresSkipsBlankPatterns(t *testing.T) {
 	e := newEnv(t, self)
 	createWithPeer(t, e, self, "")
 	got, err := e.m.AddIgnores(context.Background(), "p", []string{"", "  "})
-	if err != nil || !slices.Equal(got, DefaultIgnores) {
+	if err != nil || !slices.Equal(got, noD(DefaultIgnores)) {
 		t.Fatalf("got %v %v", got, err)
 	}
 }
@@ -446,7 +438,7 @@ func TestIgnoresReturnsCopy(t *testing.T) {
 	e := newEnv(t, self)
 	createWithPeer(t, e, self, "")
 	got, err := e.m.Ignores(context.Background(), "p")
-	if err != nil || !slices.Equal(got, DefaultIgnores) {
+	if err != nil || !slices.Equal(got, noD(DefaultIgnores)) {
 		t.Fatalf("got %v %v", got, err)
 	}
 }
@@ -562,8 +554,8 @@ func TestRemoveIgnoresDuplicateInput(t *testing.T) {
 	self := testDevice(1)
 	e := newEnv(t, self)
 	createWithPeer(t, e, self, "")
-	got, err := e.m.RemoveIgnores(context.Background(), "p", []string{"build", "(?d)build", " build "})
-	if err != nil || slices.Contains(got, "(?d)build") || len(got) != len(DefaultIgnores)-1 {
+	got, err := e.m.RemoveIgnores(context.Background(), "p", []string{"venv", "(?d)venv", " venv "})
+	if err != nil || slices.Contains(got, "venv") || len(got) != len(DefaultIgnores)-1 {
 		t.Fatalf("got %v %v", got, err)
 	}
 }

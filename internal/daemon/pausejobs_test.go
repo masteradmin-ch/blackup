@@ -372,10 +372,11 @@ func TestRunLeavingWaitsAfterAPause(t *testing.T) {
 	d.stop(t, borgStopTimeout)
 }
 
-// The pause ran out while the daemon was off: Syncthing's first scan must
-// already see what was excluded, as after a resume. A list that cannot be
-// written does not stop the daemon.
-func TestRunPauseEndedWhileOff(t *testing.T) {
+// Syncthing's first scan must already see the list as it is now: at a normal
+// start, as after an update that writes it in another form, and after a pause
+// that ran out while the daemon was off. A list that cannot be written does not
+// stop the daemon.
+func TestRunWritesIgnoresFirst(t *testing.T) {
 	dir := t.TempDir()
 	watched, seen := filepath.Join(dir, "watched"), filepath.Join(dir, "seen")
 	d := startDaemon(t, func(paths config.Paths) {
@@ -414,22 +415,31 @@ func TestRunPauseEndedWhileOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for f, content := range map[string]string{ignore: "old\n", watched: ignore} {
-		if err := os.WriteFile(f, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(watched, []byte(ignore), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	firstSeen := func(when string) {
+		t.Helper()
+		if err := os.WriteFile(ignore, []byte("old\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d.restart(t)
+		waitFor(t, "syncthing", func() bool { s := mustStatus(t, d.c); return !s.Paused && s.Change == "" && s.Syncthing.Running })
+		if got, err := os.ReadFile(seen); err != nil || string(got) != string(want) {
+			t.Fatalf("%s: %q %v, want %q", when, got, err, want)
+		}
+		d.stop(t, borgStopTimeout)
+		if err := os.Remove(seen); err != nil {
 			t.Fatal(err)
 		}
 	}
+	firstSeen("normal start")
 	ended := func() string {
 		at := func(ago time.Duration) string { return time.Now().Add(-ago).UTC().Format(time.RFC3339) }
 		return `{"since":"` + at(2*time.Hour) + `","until":"` + at(time.Hour) + `"}`
 	}
 	writePause(t, d.paths, ended())
-	d.restart(t)
-	waitFor(t, "syncthing", func() bool { s := mustStatus(t, d.c); return !s.Paused && s.Change == "" && s.Syncthing.Running })
-	if got, err := os.ReadFile(seen); err != nil || string(got) != string(want) {
-		t.Fatalf("at the start: %q %v, want %q", got, err, want)
-	}
-	d.stop(t, borgStopTimeout)
+	firstSeen("after the pause")
 
 	if err := os.Remove(ignore); err != nil {
 		t.Fatal(err)
@@ -437,8 +447,10 @@ func TestRunPauseEndedWhileOff(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(ignore, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writePause(t, d.paths, ended())
-	d.restart(t)
-	waitFor(t, "syncthing", func() bool { s := mustStatus(t, d.c); return s.Change == "" && s.Syncthing.Running })
-	d.stop(t, borgStopTimeout)
+	for _, pause := range []string{ended(), `{}`} {
+		writePause(t, d.paths, pause)
+		d.restart(t)
+		waitFor(t, "syncthing", func() bool { s := mustStatus(t, d.c); return s.Change == "" && s.Syncthing.Running })
+		d.stop(t, borgStopTimeout)
+	}
 }

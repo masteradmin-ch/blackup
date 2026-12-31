@@ -692,7 +692,7 @@ func (m *Manager) summarize(ctx context.Context, p store.Pool, st ledger.PoolSta
 	if stErr != nil {
 		s.Error = stErr.Error()
 	} else {
-		s.Ignores = append([]string{}, st.Ignores...)
+		s.Ignores = shownList(st.Ignores)
 	}
 	if issues := m.issues[p.ID]; len(issues) > 0 {
 		s.Error = joinErrors(issues...) // includes the ledger error when that is the cause

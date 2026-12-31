@@ -244,8 +244,9 @@ func ignoreFile(lines []string) string {
 }
 
 // backupIgnoreFile copies an existing ignore file whose content differs
-// from content to the first free "<dest>[.N]" and returns that name ("" if
-// there was nothing to keep, an earlier copy has it or dest is ""). The copy
+// from content, by more than the form in which v0.8.0 wrote the same list, to
+// the first free "<dest>[.N]" and returns that name ("" if there was nothing to
+// keep, an earlier copy has it or dest is ""). The copy
 // lives outside the data folder, so it never syncs to the other members;
 // copying (not renaming) works across filesystems.
 func backupIgnoreFile(file, content, dest string) (string, error) {
@@ -253,7 +254,7 @@ func backupIgnoreFile(file, content, dest string) (string, error) {
 		return "", nil
 	}
 	old, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) || (err == nil && string(old) == content) {
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && (string(old) == content || diskContent(string(old)) == content)) {
 		return "", nil
 	}
 	if err != nil {
