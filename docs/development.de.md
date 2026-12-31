@@ -135,7 +135,7 @@ flattern und drosseln kann, ohne root-Rechte.
 
 **GUI-WebDriver-Tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
 `stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`, `stage5-explorer.e2e.ts`,
-`stage6-explorer-window.e2e.ts`)
+`stage6-explorer-window.e2e.ts`, `stage7-layout.e2e.ts`)
 starten zwei Test-Daemons auf freien Loopback-Ports (nie 22000) unter einem
 gemeinsamen Temp-Ordner, der am Ende gelöscht wird, und steuern die Debug-App
 über `tauri-driver`: Übersicht, Pool erstellen und beitreten mit
@@ -144,7 +144,10 @@ Ausschlussliste, eine Version wiederherstellen, ändern, wann etwas gemeldet wir
 Hub, der nicht erreichbar ist, Links älterer Versionen, die jetzt zu einem Abschnitt der
 Einstellungen führen, Sprache und Farbschema wechseln, bei drei
 Dateien auf einmal die gültige Version behalten, bei einer nach einem
-Blick auf die Unterschiede die andere verwenden, pausieren und fortsetzen.
+Blick auf die Unterschiede die andere verwenden, pausieren und fortsetzen, frühere
+Versionen mit einem Hub finden und zurückholen, dasselbe mit der Tastatur, mit langen
+Listen, ohne den Hub und mit einem älteren Daemon, und dass die Tabs eines Pools beim
+Öffnen an ihrem Platz bleiben und Texte zwischen Wörtern umbrechen.
 
 ## Desktop-Ende-zu-Ende-Suite
 

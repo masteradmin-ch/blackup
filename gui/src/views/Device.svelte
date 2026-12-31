@@ -41,6 +41,10 @@
     if (now !== undefined) untrack(() => { if (addrText === addrFilled) addrText = addrFilled = now; });
   });
 
+  // without an address there is nothing to announce, and yet a pool without one counts as announced:
+  // that says only that it has the same as this device. One that has not still has older ones.
+  const announces = $derived(!!view && (view.addresses.length > 0 || view.pools.some((p) => !p.announced)));
+
   type Action = 'name' | 'addresses';
   let busy = $state<Action | null>(null);
   // each field keeps its own answer until it is saved again
@@ -116,7 +120,7 @@
     <div class="part" oninput={() => (saved.addresses = false)}>
       <Field id="addrs" label={t('device.addresses')} hint={t('device.addressesHelp')} error={failure.addresses} bind:value={addrText} multiline mono />
     </div>
-    {#if view && up && !addresses.error && view.pools.length > 0}
+    {#if view && up && !addresses.error && announces && view.pools.length > 0}
       <ul class="muted">
         {#each view.pools as p (p.pool)}
           <li>{p.announced ? t('device.announced', { pool: p.pool }) : t('device.notAnnounced', { pool: p.pool })}</li>

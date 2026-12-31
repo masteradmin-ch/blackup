@@ -61,7 +61,7 @@ describe('the daemon', () => {
     connection.daemonVersion = '0.7.0';
     await show();
     expect(screen.getByTestId('explorer-old-daemon')).toHaveTextContent('blackup 0.7.0 is too old for this window');
-    expect(screen.getByRole('link', { name: 'Go to Updates' })).toHaveAttribute('href', '#/settings');
+    expect(screen.getByRole('link', { name: 'Go to Updates' })).toHaveAttribute('href', '#/updates');
     expect(api.fake.calls).toEqual([]);
     connection.apiLevel = 6; // updated meanwhile
     await tick();

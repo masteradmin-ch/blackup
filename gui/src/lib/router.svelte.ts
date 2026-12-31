@@ -1,5 +1,5 @@
 // Hash router. The hashes are those of v0.6.0 plus /add, /pool/<ref>/conflicts, /pool/<ref>/activity/<part>,
-// /pool/<ref>/versions?path=<file> and /notifications/<tab>:
+// /pool/<ref>/versions?path=<file>, /notifications/<tab> and /updates:
 // notifications, the tray and links in texts lead to them.
 export type Way = 'create' | 'join';
 export type PoolTab = 'devices' | 'conflicts' | 'activity' | 'versions' | 'settings';
@@ -9,7 +9,7 @@ export type Part = (typeof PARTS)[number];
 /** The tabs of "Messages". */
 export const MESSAGE_TABS = ['now', 'earlier', 'channels'] as const;
 export type MessagesTab = (typeof MESSAGE_TABS)[number];
-export type Section = 'device' | 'traffic';
+export type Section = 'device' | 'updates' | 'traffic';
 
 export type Route =
   | { name: 'overview' }
@@ -30,6 +30,7 @@ function page(name: string): Route {
     case 'notifications': return { name: 'messages', tab: 'now' };
     case 'settings': return { name: 'settings' };
     case 'device':
+    case 'updates':
     case 'traffic': return { name: 'settings', section: name };
     default: return { name: 'notfound' };
   }
@@ -97,6 +98,11 @@ function arrive(): void {
 
 export function navigate(path: string): void {
   location.hash = href(path);
+}
+
+/** For a click on a link: to the address that is open already it would change nothing, and the person has moved on from there. */
+export function reopen(path: string): void {
+  if (location.hash === href(path)) arrive();
 }
 
 if (typeof window !== 'undefined') {

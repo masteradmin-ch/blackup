@@ -1,7 +1,7 @@
 <!-- The tab "Earlier versions": the explorer, for a daemon that knows it. -->
 <script lang="ts">
   import { t } from '../lib/i18n/index.svelte';
-  import { href, route } from '../lib/router.svelte';
+  import { route } from '../lib/router.svelte';
   import { connection } from '../lib/stores/connection.svelte';
   import ExplorerView from './parts/explorer/ExplorerView.svelte';
   import TooOldText from './parts/TooOldText.svelte';
@@ -17,13 +17,13 @@
 {:else if connection.apiLevel < EXPLORER_LEVEL}
   <div class="old" data-testid="explorer-old-daemon">
     <TooOldText />
-    <p><a href={href('/settings')}>{t('versions.toUpdates')}</a></p>
   </div>
 {:else}
   {#key JSON.stringify([id, path, route.visits])}<ExplorerView {id} {path} />{/key}
 {/if}
 
 <style>
-  .old p { margin: 8px 0 0; }
+  .old { display: flex; flex-direction: column; gap: 8px; }
+  .old :global(p) { margin: 0; }
   .muted { margin: 0; color: var(--mut); }
 </style>

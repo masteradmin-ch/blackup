@@ -241,6 +241,8 @@ export const en = {
   'create.name': 'Name',
   'create.folder': 'Folder',
   'create.hint': 'The folder is shared with every device that joins with the invite code.',
+  'create.software': 'This folder contains software projects',
+  'create.softwareHint': 'Then folders named build, dist and target are not synced.',
   'create.submit': 'Create pool',
 
   'join.code': 'Invite code',

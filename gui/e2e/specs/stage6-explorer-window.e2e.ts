@@ -431,6 +431,11 @@ describe('the explorer in the window', () => {
       await expect(byId('explorer')).not.toBeExisting();
       await expect(byId('explorer-old-daemon')).toHaveText(expect.stringMatching(/\S{3}/));
       await shot('old-daemon');
+      await byId('explorer-old-daemon').$('a').click();
+      await browser.waitUntil(() => browser.execute(() => document.activeElement?.matches('[data-section="updates"] h2')), { timeoutMsg: 'the link does not lead to the updates' });
+      await expect($('[data-section="updates"] h2')).toBeDisplayedInViewport();
+      await browser.back();
+      await byId('explorer-old-daemon').waitForDisplayed();
     } finally {
       await end();
       startDaemon(A);

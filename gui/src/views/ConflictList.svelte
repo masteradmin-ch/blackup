@@ -234,6 +234,7 @@
   .controls :global(.field) { flex: 1 1 220px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .all { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
-  .mono { unicode-bidi: isolate; overflow-wrap: anywhere; }
+  /* it is also the font of a whole sentence: only a name that is too long for a line breaks */
+  .mono { unicode-bidi: isolate; overflow-wrap: anywhere; word-break: normal; }
   .muted { color: var(--mut); }
 </style>

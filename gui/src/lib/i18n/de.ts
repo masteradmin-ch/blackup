@@ -242,6 +242,8 @@ export const de: Record<Key, string> = {
   'create.name': 'Name',
   'create.folder': 'Ordner',
   'create.hint': 'Der Ordner wird mit jedem Gerät geteilt, das mit dem Einladungscode beitritt.',
+  'create.software': 'Dieser Ordner enthält Softwareprojekte',
+  'create.softwareHint': 'Dann werden Ordner namens build, dist und target nicht synchronisiert.',
   'create.submit': 'Pool anlegen',
 
   'join.code': 'Einladungscode',

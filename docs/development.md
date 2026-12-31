@@ -133,7 +133,7 @@ and throttle, without root privileges.
 
 **GUI WebDriver tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
 `stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`, `stage5-explorer.e2e.ts`,
-`stage6-explorer-window.e2e.ts`)
+`stage6-explorer-window.e2e.ts`, `stage7-layout.e2e.ts`)
 start two test daemons on free loopback ports (never 22000) under one temp
 root, which is removed at the end, and drive the debug app through
 `tauri-driver`: overview, creating and joining a pool with push updates,
@@ -142,7 +142,8 @@ changing when something is reported, a hub that cannot be reached, links of olde
 that now lead to a section of the settings, switching the language and the theme, keeping the one in use for three files at once,
 using the other version of one after looking at the differences, pausing and resuming, finding and bringing back earlier
 versions with a hub, and the same tab by keyboard, with long lists, without the hub and
-with an older daemon.
+with an older daemon, and that the tabs of a pool stay in their place when it opens and texts break
+between words.
 
 ## Desktop end-to-end suite
 

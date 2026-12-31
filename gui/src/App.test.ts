@@ -53,6 +53,7 @@ describe('App', () => {
       ['/notifications', () => screen.getByRole('heading', { level: 1, name: 'Messages' })],
       ['/device', () => screen.getByRole('heading', { level: 2, name: 'This device' })],
       ['/traffic', () => screen.getByRole('heading', { level: 2, name: 'Traffic' })],
+      ['/updates', () => screen.getByRole('heading', { level: 2, name: 'Updates' })],
       ['/settings', () => screen.getByRole('heading', { level: 1, name: 'Settings' })],
       ['/nope', () => screen.getByText(/Not found/)],
     ];
@@ -113,13 +114,32 @@ describe('App', () => {
     expect(screen.getByTestId('join-code')).toHaveValue('');
   });
 
-  it.each([['/device', 'This device'], ['/traffic', 'Traffic']])('%s leads to its section of the settings, from elsewhere and from the page itself', async (path, name) => {
+  it.each([['/device', 'This device'], ['/updates', 'Updates'], ['/traffic', 'Traffic']])('%s leads to its section of the settings, from elsewhere and from the page itself', async (path, name) => {
     render(App);
     for (const from of ['/pool/p1', '/settings']) {
       await go(from);
       await go(path);
       expect(screen.getByRole('heading', { level: 2, name })).toHaveFocus();
     }
+  });
+
+  it('"Go to Updates" of the banner works again while its section is open, and "back" leads to where it was clicked', async () => {
+    connection.apiLevel = 1;
+    render(App);
+    await go('/backup');
+    const link = () => within(screen.getByTestId('daemon-too-old')).getByRole('link', { name: 'Go to Updates' });
+    const updates = () => screen.getByRole('heading', { level: 2, name: 'Updates' });
+    link().click();
+    await settle();
+    expect(updates()).toHaveFocus();
+    link().focus();
+    link().click(); // the address stays the same
+    await settle();
+    expect(updates()).toHaveFocus();
+    history.back();
+    await vi.waitFor(() => expect(location.hash).toBe('#/backup'));
+    await settle();
+    expect(screen.getByRole('heading', { level: 1, name: 'Hub & backup' })).toBeInTheDocument();
   });
 
   it('a new page gets the focus and starts at the top, the first one does not take it', async () => {

@@ -16,7 +16,7 @@ export async function openExplorer(pool: string): Promise<void> {
   await go('#/');
   await byId('overview').waitForDisplayed();
   await go(`#/pool/${pool}`);
-  await byId('pool-state').waitForDisplayed(); // it comes with the pool's data, and moves the tabs down
+  await byId('pool-state').waitForDisplayed(); // it comes with the pool's data, as the tabs do
   await byId('pool-versions').click();
   await loaded();
 }

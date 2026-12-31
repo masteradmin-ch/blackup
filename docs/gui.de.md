@@ -135,7 +135,10 @@ und die Kommandozeile: [operation.de.md, Abschnitt 6](operation.de.md#6-pausiere
 
 ### Pool hinzufügen
 
-- **Neuen Pool anlegen:** Name und Ordner; danach wird der Einladungscode angezeigt.
+- **Neuen Pool anlegen:** Name und Ordner; danach wird der Einladungscode angezeigt. Setze
+  das Häkchen bei "Dieser Ordner enthält Softwareprojekte", wenn das stimmt: Dann werden
+  Ordner namens `build`, `dist` und `target` nicht synchronisiert (ab blackup 0.8.1 auf
+  diesem Gerät).
 - **Mit einem Code beitreten:** den Einladungscode einfügen; Zielordner und lokaler
   Name sind optional.
 
@@ -391,8 +394,8 @@ Der Tab "Einstellungen" hat:
 - **Dieses Gerät:** der Gerätename, der dieses Gerät in allen Pools umbenennt (solange der
   Steuerordner eines Pools noch nicht synchronisiert ist, lehnt blackup
   ab, und das Fenster zeigt dessen Text), und feste Adressen, eine pro Zeile, für ein
-  Gerät, das andere nicht von selbst finden (zum Beispiel ein Server mit fester IP). Das
-  Fenster zeigt pro Pool, ob die Adressen schon bekannt gemacht sind.
+  Gerät, das andere nicht von selbst finden (zum Beispiel ein Server mit fester IP). Gibt es
+  welche, zeigt das Fenster pro Pool, ob sie schon bekannt gemacht sind.
 - **Darstellung:** Sprache ("Systemsprache" oder eine der mitgelieferten Sprachen) und
   Farbschema (wie das System, hell oder dunkel). Beides wirkt sofort; die Sprache ändert
   auch das Tray-Menü.

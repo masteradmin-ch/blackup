@@ -77,6 +77,32 @@ describe('PoolSettings', () => {
     expect(await screen.findByText(t('ignores.saved'))).toBeTruthy();
   });
 
+  // From v0.8.1 on the daemon shows the lines without "(?d)" and stores what it needs; older ones show and store what they are told.
+  it.each([
+    ['shows the lines without "(?d)"', ['node_modules', 'build'], (l: string) => l.replace(/^\(\?d\)/, ''), ['node_modules', 'build', '*.log']],
+    ['answers with "(?d)"', ['(?d)node_modules', '(?d)build'], (l: string) => l, ['(?d)node_modules', '(?d)build', '(?d)*.log']],
+  ])('a daemon that %s: a line is added, the others go back as they came', async (_, lines, stored, after) => {
+    let list = lines;
+    const fake = setup({
+      'GET /v1/pools/p1': () => ({ ...detail, ignores: list }),
+      'GET /v1/pools/p1/ignores': () => ({ patterns: list }),
+      'PUT /v1/pools/p1/ignores': (b) => ({ patterns: (list = (b as { patterns: string[] }).patterns.map(stored)) }),
+    });
+    renderSettings();
+    const area = await screen.findByLabelText(t('ignores.label'));
+    expect(area).toHaveValue(lines.join('\n'));
+    await fireEvent.input(area, { target: { value: `${lines.join('\n')}\n(?d)*.log` } });
+    await fireEvent.click(screen.getByRole('button', { name: t('ignores.save') }));
+    expect(await screen.findByText(t('ignores.saved'))).toBeInTheDocument();
+    expect(fake.calls.find((c) => c.method === 'PUT')?.body).toEqual({ patterns: [...lines, '(?d)*.log'] });
+    expect(area).toHaveValue(after.join('\n'));
+    // nothing changed elsewhere: it can be saved again
+    await fireEvent.click(screen.getByRole('button', { name: t('ignores.save') }));
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fake.count('PUT', '/v1/pools/p1/ignores')).toBe(2);
+  });
+
   it('shows a usage error from the daemon at the ignore field', async () => {
     setup({ 'PUT /v1/pools/p1/ignores': () => { throw { kind: 'usage', message: 'invalid pattern "["' }; } });
     renderSettings();

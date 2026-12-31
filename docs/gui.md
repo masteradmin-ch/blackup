@@ -133,7 +133,9 @@ goes on, and the command line: [operation.md, section 6](operation.md#6-pausing)
 
 ### Add pool
 
-- **Create a new pool:** name and folder; afterwards the invite code is shown.
+- **Create a new pool:** name and folder; afterwards the invite code is shown. Tick "This
+  folder contains software projects" if that is so: then folders named `build`, `dist` and
+  `target` are not synced (from blackup 0.8.1 on this device).
 - **Join with a code:** paste the invite code; target folder and local name are
   optional.
 
@@ -373,8 +375,8 @@ The tab "Settings" has:
 - **This device:** the device name, which renames this device in all pools (while a
   pool's control folder is not synced yet blackup refuses, and the window shows its
   text), and fixed addresses, one per line, for a device that others cannot find
-  themselves (for example a server with a fixed IP). The window shows per
-  pool whether the addresses are announced yet.
+  themselves (for example a server with a fixed IP). If there
+  are any, the window shows per pool whether they are announced yet.
 - **Appearance:** language ("System language" or one of the included languages) and theme
   (like the system, light or dark). Both apply at once; the language also changes the
   tray menu.
