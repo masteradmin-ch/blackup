@@ -105,7 +105,11 @@ On Fedora `WebKitWebDriver` comes from `webkitgtk6.0`; it drives the app's
 
 **Unit tests** need no Syncthing: `pool` depends only on the Syncthing
 interface, so reconciler, join guard and use cases run against a fake;
-`internal/borg` has an in-memory `borgfake` with real prune semantics.
+`internal/borg` has an in-memory `borgfake` with real prune semantics. Tests of the
+restore in place need files without a name (`O_TMPFILE`) and are skipped where
+the temp folder has none, as on the overlay of a container; then set `TMPDIR` to a
+folder on ext4, btrfs or tmpfs. With `BLACKUP_TEST_NEED_TMPFILE=1`, as in CI, they fail
+instead of being skipped.
 
 **Integration tests** (`test/integration/`) start complete nodes, each with its
 own `BLACKUP_HOME` in temp folders. Every connection runs through a
@@ -126,13 +130,14 @@ and throttle, without root privileges.
 | `update_test.go` | `blackup update`: installing and restarting, going back when the new daemon exits, stays silent or changed the configuration |
 | `join_status_test.go` | a new member does not count as in sync before the list of files is here; an empty pool |
 | `conflict_resolve_test.go` | which device a conflict names, keeping the version in use, taking the other one, a file that changes meanwhile, kept copies survive the cleanup |
+| `ignored_test.go` | ignored files in a folder that is deleted, renamed or moved on another device: moved aside, also while a program writes, after a pause, with an exception in the list; Syncthing's cleanup leaves them alone; together with the release before (`make integration-prev`) |
 | `prev_test.go` (`make integration-prev`) | together with the release before: new client and old hub, old client and new hub, going back and returning |
 | `watch_test.go` | **W1–W2**: the watch stream pushes changes, ends on shutdown and gets a new `boot` |
 | `remotesettings_test.go` | **R1–R2**: remote backup settings denied, allowed within limits |
 
 **GUI WebDriver tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
 `stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`, `stage5-explorer.e2e.ts`,
-`stage6-explorer-window.e2e.ts`)
+`stage6-explorer-window.e2e.ts`, `stage7-layout.e2e.ts`, `stage8-messages.e2e.ts`)
 start two test daemons on free loopback ports (never 22000) under one temp
 root, which is removed at the end, and drive the debug app through
 `tauri-driver`: overview, creating and joining a pool with push updates,
@@ -141,7 +146,9 @@ changing when something is reported, a hub that cannot be reached, links of olde
 that now lead to a section of the settings, switching the language and the theme, keeping the one in use for three files at once,
 using the other version of one after looking at the differences, pausing and resuming, finding and bringing back earlier
 versions with a hub, and the same tab by keyboard, with long lists, without the hub and
-with an older daemon.
+with an older daemon, that the tabs of a pool stay in their place when it opens and texts break
+between words, the message about ignored files that were kept, and a new pool with and
+without the checkbox for software projects.
 
 ## Desktop end-to-end suite
 
@@ -216,6 +223,7 @@ marked "Fedora" run only in the Fedora run; all others run in both.
 | `test_stage1.py::test_07` | switch to German, tray and "blackup is not running" in German, back to the system language |
 | `test_stage1.py::test_08` | the clipboard is cleared 60 s after copying the code |
 | `test_stage1.py::test_09` | a conflict copy from concurrent edits (daemon on `peer` stopped meanwhile) turns the tray to "One thing needs you"; "Keep the one in use for all" and confirming in the window turn it back to "Everything is fine" within 15 s, and the copy is gone on `peer` too |
+| `test_stage1.py::test_10` | ignored files that were kept: "Open folder" starts `xdg-open` (a stand-in) with exactly their folder and without the variables of the AppImage; if it fails, the window says so |
 | `test_hub_network.py::test_00` | fixture: pool on `gui`, `peer` and `hub`, hub backup with one archive, a local version on `gui` |
 | `test_hub_network.py::test_01` | set up the hub on the page "Hub & backup", copy the `authorized_keys` line; hub versions become visible |
 | `test_hub_network.py::test_02` | versions from this device, the hub and the backup; restore into a folder chosen in the GTK file dialog |

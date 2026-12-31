@@ -34,7 +34,7 @@ scripts/install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--
 | Option | Wirkung |
 |---|---|
 | (keine) | neuestes Release, Daemon und GUI |
-| `--version v0.8.0` | ein bestimmtes Release-Tag |
+| `--version v0.8.1` | ein bestimmtes Release-Tag |
 | `--no-gui` | nur der Daemon (Client ohne Bildschirm) |
 | `--no-service` | die systemd-Unit nicht anfassen und den Daemon nicht neu starten |
 | `--from DIR` | die Release-Dateien aus `DIR` nehmen statt herunterladen (offline, siehe 1.4) |
@@ -53,7 +53,9 @@ Was es tut, in dieser Reihenfolge:
    der ersten Installation (ein Update lässt eine von dir deaktivierte Unit
    deaktiviert) und startet den Daemon neu. Ohne systemd-User-Sitzung gibt es den Befehl
    aus, mit dem du den Daemon selbst neu startest (siehe
-   [Abschnitt 4](#4-betrieb-ohne-systemd)).
+   [Abschnitt 4](#4-betrieb-ohne-systemd));
+4. sagt in seinen letzten Zeilen, was fehlt: Syncthing 2 und, mit der GUI,
+   glibc 2.39. Installiert wird trotzdem.
 
 Standardorte (Menüeintrag und Symbol folgen `$XDG_DATA_HOME`, die Unit folgt
 `$XDG_CONFIG_HOME`):
@@ -101,15 +103,15 @@ Jedes Release (Tag `v*`) enthält diese Dateien:
 Ohne Checkout kannst du `install.sh` selbst holen und wie in 1.1 verwenden:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.8.0/scripts/install.sh
-bash install.sh --version v0.8.0
+curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/v0.8.1/scripts/install.sh
+bash install.sh --version v0.8.1
 ```
 
 Oder seine Schritte von Hand ausführen (nur der Daemon):
 
 ```bash
 mkdir -p ~/blackup-release && cd ~/blackup-release
-gh release download v0.8.0 -R masteradmin-ch/blackup
+gh release download v0.8.1 -R masteradmin-ch/blackup
 sha256sum -c SHA256SUMS                              # every line must say OK
 install -Dm755 blackup-linux-amd64 ~/.local/bin/blackup
 mkdir -p ~/.config/systemd/user
@@ -204,7 +206,7 @@ letzte Ergebnis. Abschalten mit `blackup update --auto-check off`.
    Tag ausgecheckt sein:
 
    ```bash
-   git fetch --tags && git checkout v0.8.0
+   git fetch --tags && git checkout v0.8.1
    scripts/hub/setup.sh <service-user>@<hub> [--jump <host>]
    git checkout main
    ```
@@ -497,6 +499,9 @@ verschwindet.
 | `cannot read pool ledger; leaving its Syncthing folders as they are: …` oder `stored invite is unreadable; …` (der Pool wird *gehalten*) | die Steuerdaten des Pools (Ledger oder Einladungscode) sind nicht lesbar, oft weil der Steuerordner noch nicht synchronisiert ist. blackup lässt die Syncthing-Ordner des Pools unverändert, bis sie wieder lesbar sind, so geht nichts verloren | meist erledigt es sich, sobald ein Mitglied online ist und der Steuerordner synchronisiert hat. Bleibt es, im Log nach dem Grund schauen |
 | `own pool log is missing or behind, appends are refused: …` | die eigene Ledger-Datei dieses Geräts in `pools/<pool-id>/log/<device-id>.jsonl` wurde gelöscht oder gekürzt. blackup schreibt nicht mehr hinein, weil ein neu begonnenes Log die vollständige Kopie auf allen Mitgliedern ersetzen würde | die Datei vom Mitglied mit der vollständigsten Kopie (höchstes `seq` in der letzten Zeile) kopieren, bei gestopptem Daemon, oder den Pool verlassen. Nie eine ältere Sicherung davon verwenden. Hintergrund: [architecture.de.md, Abschnitt 4](architecture.de.md#4-der-beitritt-als-ablauf) |
 | `pool paused: …` | der Pool-Ordner überschneidet sich jetzt mit einem anderen Pool oder einem geschützten Ordner (zum Beispiel wurde ein Symlink umgebogen), deshalb hat blackup nur diesen Ordner pausiert | die Überschneidung aufheben; der Ordner läuft von selbst weiter |
+| `cannot keep ignored files of "…": …` | ein Ordner wurde auf einem anderen Gerät gelöscht, umbenannt oder verschoben, und die ignorierten Dateien darin lassen sich hier nicht beiseitelegen; der Grund steht dahinter. Der Ordner bleibt, der Rest des Pools synchronisiert weiter | den Grund beheben (meist Rechte oder etwas, das im Ordner eingehängt ist); blackup versucht es alle 10 Minuten wieder. Oder herausnehmen, was du brauchst, und den Ordner hier löschen. Einzelheiten: [Ein gelöschter Ordner bleibt stehen](guide/states-and-messages.de.md#ein-gelöschter-ordner-bleibt-stehen) |
+| `"…" was deleted on another device but stays here: …` | Syncthing meldet ignorierte Dateien im Ordner, und blackup findet keine zum Verschieben | aus dem Ordner herausnehmen, was du brauchst, und ihn hier löschen |
+| `files that were moved aside are not safe yet: …` | einige davon heissen wie Versionen, weshalb Syncthings Aufräumen sie löschen kann, und liessen sich nicht umbenennen; blackup versucht es alle 10 Minuten wieder | `.stversions/.blackup-ignored` an einen Ort ausserhalb des Pools kopieren |
 | Zustand `removed (provisional)` | ein anderes Mitglied hat gemeldet, dass dieses Gerät entfernt wurde; das Pool-Log hat es noch nicht bestätigt, und die Synchronisation bleibt gestoppt | abwarten: Es wird endgültig oder wieder Mitglied, falls die Entfernung gegen eine gleichzeitige Änderung verloren hat. `blackup pool leave <pool>` würde den Pool vergessen, ohne die anderen Mitglieder zu benachrichtigen; die Dateien bleiben |
 
 ### 5.6 Konflikte
@@ -623,7 +628,11 @@ Pool verlässt.
 In einem Pool-Ordner sind `.stversions/.blackup-restore-*` die Arbeitsordner
 einer laufenden Wiederherstellung mit `--beside`. blackup entfernt sie selbst;
 was nach einem Absturz liegen bleibt, verschwindet beim nächsten Start des
-Daemons.
+Daemons. In `.stversions/.blackup-ignored` liegen ignorierte Dateien, deren
+Ordner auf einem anderen Gerät gelöscht wurde. Lass ihn in Ruhe: Vielleicht gibt
+es sie nur dort, und blackup löscht sie nach der Frist von `--keep-versions` des
+Pools, oder nach 7 Tagen, wenn diese aus ist
+([Dateien, die nicht synchronisiert werden](guide/ignored-files.de.md#wo-die-dateien-sind-und-wie-lange)).
 
 ## 6. Pausieren
 
@@ -651,7 +660,7 @@ Paused until 14:30.
 Resume with: blackup resume
 
 Device:    desktop (…)
-Version:   blackup v0.8.0
+Version:   blackup v0.8.1
 Syncthing: v2.2.0 stopped while paused
 
 NAME      STATUS  STATE   MEMBERS  ONLINE  SYNCED  UP-TO-DATE  PATH

@@ -285,6 +285,17 @@ describe('Hub & backup', () => {
     expect(within(r).getByRole('link', { name: 'Earlier versions of projects' })).toHaveAttribute('href', '#/pool/p1/versions');
   });
 
+  it('an alarm about a pool the hub says nothing of is in the language of the window', async () => {
+    setup({ 'GET /v1/backup/hub-settings': unreachable, 'GET /v1/notify/status': notify([hubAlarm({ code: 'backup-failing', args: { pool: 'projects' } })]) });
+    setLanguage('de', '');
+    try {
+      render(HubBackup);
+      expect(await screen.findByText('Das Backup von projects schlägt fehl')).toBeInTheDocument();
+    } finally {
+      setLanguage('en', '');
+    }
+  });
+
   it('shows errors, doubts and warnings of a backup', async () => {
     setup({ 'GET /v1/backup/hub-settings': hubWith({ state: 'FAILING', last_error: 'borg: connection closed', suspicious: 'far fewer files', last_warning: 'a file changed' }) });
     render(HubBackup);

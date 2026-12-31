@@ -1,7 +1,8 @@
 // What needs the user: the problems of the watch summary plus the hub's open
 // alarms, which only the notify call knows. Overview, sidebar and tray read
 // it; initDesktop passes on what it loads.
-import { alarmText, isOpen } from './alarms';
+import { isOpen } from './alarms';
+import { alarmText, alarmTitle } from './alarmText';
 import { untrack } from 'svelte';
 import type { AlarmsView } from './stores/alarms.svelte';
 import type { AlarmView, PoolSummary, WatchProblem } from './gen/model';
@@ -107,9 +108,9 @@ function conflictText(poolId: string, pool: string, count: number): { text: stri
 function alarmsText(alarms: AlarmView[], count: number, pool: string, onHub: boolean): { text: string; hint: string } {
   const [a] = alarms;
   if (a?.title && count === 1 && alarms.length === 1) {
-    return { text: onHub ? t('needs.alarm.titleHub', { title: a.title }) : a.title, hint: alarmText(a) };
+    return { text: onHub ? t('needs.alarm.titleHub', { title: alarmTitle(a) }) : alarmTitle(a), hint: alarmText(a) };
   }
-  const hint = alarms.length === count ? alarms.map((x) => x.title).join(', ') : '';
+  const hint = alarms.length === count ? alarms.map(alarmTitle).join(', ') : '';
   if (onHub) return { text: pool ? t('needs.alarm.poolHub', { pool, count }) : t('needs.alarm.hub', { count }), hint };
   return { text: pool ? t('needs.alarm.pool', { pool, count }) : t('needs.alarm.device', { count }), hint };
 }

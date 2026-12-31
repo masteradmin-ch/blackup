@@ -16,6 +16,9 @@
 # The hub is installed and updated with scripts/hub/setup.sh, never with
 # this script.
 #
+# At the end it says what is missing (Syncthing 2; glibc for the window); it
+# installs all the same.
+#
 # Needs: curl, sha256sum. No login, no root.
 set -euo pipefail
 
@@ -76,6 +79,43 @@ if [ "$prefix_given" = 1 ]; then
       exit 2 ;;
   esac
 fi
+
+# report_missing: what keeps the installed blackup from working. Only says so;
+# these are the last lines, also when the daemon did not restart.
+report_missing() {
+  local guide=https://blackup.app/install/ cfg st out major libc
+  # the daemon takes the program its configuration names, else the one in PATH
+  cfg=${XDG_CONFIG_HOME:-$HOME/.config}/blackup/config.json
+  st=$(sed -n 's/.*"syncthing_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$cfg" 2>/dev/null) || st=''
+  st=${st:-syncthing}
+  if ! command -v "$st" >/dev/null 2>&1; then
+    echo "Missing: Syncthing 2 (blackup does not start without it). See $guide"
+  else
+    out=$("$st" --version 2>/dev/null </dev/null) || out=''
+    if [[ $out =~ v([0-9]+)\.[0-9]+\.[0-9]+ ]]; then
+      major=${BASH_REMATCH[1]}
+      [ "$((10#$major))" -ge 2 ] ||
+        echo "Missing: Syncthing 2 (this system has ${BASH_REMATCH[0]#v}). See $guide"
+    else
+      echo "Syncthing: its version could not be read; blackup needs Syncthing 2. See $guide"
+    fi
+  fi
+
+  [ "$gui" = 1 ] || return 0
+  # glibc ends its first line with the version; musl says its name (exit 1)
+  libc=$(ldd --version 2>&1) || true
+  libc=${libc%%$'\n'*}
+  if [[ $libc == *musl* ]]; then
+    echo "The window needs glibc 2.39, this system has musl. The command line works."
+  elif [[ $libc =~ \ ([0-9]+)\.([0-9]+)$ ]]; then
+    major=$((10#${BASH_REMATCH[1]}))
+    if [ "$major" -lt 2 ] || { [ "$major" = 2 ] && [ "$((10#${BASH_REMATCH[2]}))" -lt 39 ]; }; then
+      echo "The window needs glibc 2.39, this system has ${libc##* }. The command line works."
+    fi
+  else
+    echo "The window needs glibc 2.39; the version of this system could not be read. The command line works."
+  fi
+}
 
 files=(blackup-linux-amd64 blackup.service.in)
 if [ "$gui" = 1 ]; then
@@ -153,6 +193,7 @@ elif systemctl --user show-environment >/dev/null 2>&1; then
   case $state in
     masked*)
       echo "unit blackup is masked: left alone, the daemon was not restarted (unmask it with: systemctl --user unmask blackup)"
+      report_missing
       exit 0 ;;
   esac
   sed "s|@BINDIR@|$bindir|" "$tmp/blackup.service.in" >"$tmp/blackup.service"
@@ -164,7 +205,7 @@ elif systemctl --user show-environment >/dev/null 2>&1; then
     systemctl --user enable blackup >/dev/null
   fi
   systemctl --user restart blackup ||
-    { echo "daemon failed to start, see: journalctl --user -u blackup" >&2; exit 1; }
+    { echo "daemon failed to start, see: journalctl --user -u blackup" >&2; report_missing; exit 1; }
   echo "daemon restarted (systemd user unit blackup)"
 else
   echo "no systemd user session: restart the daemon yourself, e.g."
@@ -172,3 +213,4 @@ else
   echo "or start it from the GUI (\"Start blackup\")."
   echo "CLI and GUI find the daemon with or without XDG_RUNTIME_DIR."
 fi
+report_missing

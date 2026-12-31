@@ -282,7 +282,8 @@ func resolveMember(st ledger.PoolState, ref string) (string, error) {
 	return "", model.Errorf(model.KindNotFound, "no member %q in this pool", ref)
 }
 
-// Ignores returns the ignore patterns of the pool ref.
+// Ignores returns the ignore patterns of the pool ref as the user sees them
+// (see shownPattern), as the other methods here do.
 func (m *Manager) Ignores(ctx context.Context, ref string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -290,50 +291,62 @@ func (m *Manager) Ignores(ctx context.Context, ref string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{}, st.Ignores...), nil
+	return shownList(st.Ignores), nil
 }
 
-// SetIgnores replaces the ignore patterns verbatim (trimmed, blanks and
-// duplicates dropped) and returns the new list.
+// SetIgnores replaces the ignore patterns (trimmed, blanks and duplicates
+// dropped) and returns the new list. Lines that are there already stay as they
+// are stored.
 func (m *Manager) SetIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
-	if err := checkPatterns(patterns); err != nil {
-		return nil, err
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, _, st, err := m.memberPool(ref)
 	if err != nil {
 		return nil, err
 	}
-	return m.setIgnores(ctx, p, st, patterns)
-}
-
-// AddIgnores appends patterns (normalized, see NormalizePattern) that are not
-// in the list yet and returns the new list.
-func (m *Manager) AddIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
-	if err := checkPatterns(patterns); err != nil {
+	if err := checkPatterns(patterns, shownList(st.Ignores)); err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p, _, st, err := m.memberPool(ref)
-	if err != nil {
-		return nil, err
-	}
-	next := slices.Clone(st.Ignores)
-	for _, pat := range patterns {
-		if strings.TrimSpace(pat) == "" {
-			continue
-		}
-		if n := NormalizePattern(pat); !slices.Contains(next, n) {
-			next = append(next, n)
+	next := mergePatterns(st.Ignores, patterns)
+	if !slices.Equal(next, st.Ignores) {
+		if err := checkEscape(next); err != nil {
+			return nil, err
 		}
 	}
 	return m.setIgnores(ctx, p, st, next)
 }
 
-// RemoveIgnores drops patterns, given as stored or in the short form that
-// AddIgnores normalizes. Unknown patterns are a usage error and change nothing.
+// AddIgnores appends patterns that are not in the list yet, without "(?d)", and
+// returns the new list.
+func (m *Manager) AddIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
+	if err := checkPatterns(patterns, nil); err != nil {
+		return nil, err
+	}
+	for _, pat := range patterns {
+		if s := shownPattern(pat); setsEscape(s) { // added at the end it can never hold
+			return nil, model.Errorf(model.KindUsage, "%q must stand before all patterns; put it at the top of the whole list instead", s)
+		}
+	}
+	if err := checkEscape(shownList(patterns)); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, _, st, err := m.memberPool(ref)
+	if err != nil {
+		return nil, err
+	}
+	next, have := slices.Clone(st.Ignores), shownList(st.Ignores)
+	for _, pat := range shownList(patterns) {
+		if !slices.Contains(have, pat) {
+			next = append(next, pat)
+		}
+	}
+	return m.setIgnores(ctx, p, st, next)
+}
+
+// RemoveIgnores drops every line that shows the same as one of patterns, which
+// may have "(?d)" or not. Unknown patterns are a usage error and change nothing.
 func (m *Manager) RemoveIgnores(ctx context.Context, ref string, patterns []string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -343,20 +356,20 @@ func (m *Manager) RemoveIgnores(ctx context.Context, ref string, patterns []stri
 	}
 	// Match against the current list, so naming a pattern twice (or in both
 	// its short and stored form) is fine.
-	drop := map[string]bool{}
+	have, drop := shownList(st.Ignores), map[string]bool{}
 	var unknown []string
 	for _, pat := range patterns {
-		i := slices.IndexFunc(st.Ignores, func(x string) bool { return x == strings.TrimSpace(pat) || x == NormalizePattern(pat) })
-		if i < 0 {
+		s := shownPattern(pat)
+		if !slices.Contains(have, s) {
 			unknown = append(unknown, pat)
 			continue
 		}
-		drop[st.Ignores[i]] = true
+		drop[s] = true
 	}
 	if len(unknown) > 0 {
 		return nil, model.Errorf(model.KindUsage, "not in the ignore list: %s", strings.Join(unknown, ", "))
 	}
-	next := slices.DeleteFunc(slices.Clone(st.Ignores), func(x string) bool { return drop[x] })
+	next := slices.DeleteFunc(slices.Clone(st.Ignores), func(x string) bool { return drop[shownPattern(x)] })
 	return m.setIgnores(ctx, p, st, next)
 }
 
@@ -364,24 +377,25 @@ func (m *Manager) RemoveIgnores(ctx context.Context, ref string, patterns []stri
 // the shared ignore list:
 //   - multi-line patterns (each entry becomes one line of .stignore),
 //   - "#include" directives: any member could make every device read an
-//     arbitrary local file into its ignore list.
+//     arbitrary local file into its ignore list. Also behind a "(?d)", which
+//     is taken away. One of the shown lines may come back: it stays as it is
+//     stored, where it does nothing or is the name of a file.
 //
-// Other lines starting with "#" (such as the "#escape=" directive) are
-// passed to Syncthing unchanged.
-func checkPatterns(patterns []string) error {
+// checkEscape is for "#escape"; any other line that begins with "#" is a pattern.
+func checkPatterns(patterns, shown []string) error {
 	for _, p := range patterns {
 		if strings.ContainsAny(p, "\r\n") {
 			return model.Errorf(model.KindUsage, "ignore pattern must be a single line: %q", p)
 		}
-		if strings.HasPrefix(strings.TrimSpace(p), "#include") {
+		if s := shownPattern(p); strings.HasPrefix(s, includeLine) && !slices.Contains(shown, s) {
 			return model.Errorf(model.KindUsage, "#include is not allowed in pool ignore patterns: %q", p)
 		}
 	}
 	return nil
 }
 
-// setIgnores cleans patterns and records them if they differ from the
-// current list. The caller must hold m.mu.
+// setIgnores cleans patterns, in stored form, records them if they differ from
+// the current list and returns them as shown. The caller must hold m.mu.
 func (m *Manager) setIgnores(ctx context.Context, p store.Pool, st ledger.PoolState, patterns []string) ([]string, error) {
 	clean := []string{}
 	for _, pat := range patterns {
@@ -402,7 +416,7 @@ func (m *Manager) setIgnores(ctx context.Context, p store.Pool, st ledger.PoolSt
 				return nil, err
 			}
 		}
-		return clean, nil
+		return shownList(clean), nil
 	}
 	_, err := m.appendOwn(ctx, p.ID, ledger.TypeIgnoresSet, ledger.IgnoresData{Patterns: clean})
 	if errors.Is(err, ledger.ErrLineTooLong) {
@@ -423,17 +437,7 @@ func (m *Manager) setIgnores(ctx context.Context, p store.Pool, st ledger.PoolSt
 		return nil, err
 	}
 	m.d.Kick()
-	return clean, nil
-}
-
-// NormalizePattern prefixes "(?d)" so ignored files never block deleting their
-// parent folder, unless the pattern already has flags, is a negation or a comment.
-func NormalizePattern(p string) string {
-	p = strings.TrimSpace(p)
-	if strings.HasPrefix(p, "(?") || strings.HasPrefix(p, "!") || strings.HasPrefix(p, "//") {
-		return p
-	}
-	return "(?d)" + p
+	return shownList(clean), nil
 }
 
 // SetDeviceName stores the device name and announces it in every pool this

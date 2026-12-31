@@ -107,7 +107,7 @@ func checkRefusals(t *testing.T, e *env, id, peer, wantCode, wantText string) {
 	cfgFile, _ := os.ReadFile(e.paths.ConfigFile)
 	calls, kicks := len(e.fake.Calls), e.kicks.Load()
 	for name, call := range map[string]func() error{
-		"CreatePool": func() error { _, err := e.m.CreatePool(ctx, "new", filepath.Join(e.home, "new")); return err },
+		"CreatePool": func() error { _, err := e.m.CreatePool(ctx, "new", filepath.Join(e.home, "new"), false); return err },
 		"JoinPool":   func() error { _, err := e.m.JoinPool(ctx, code, filepath.Join(e.home, "far"), ""); return err },
 		"Invite":     func() error { _, err := e.m.Invite(ctx, "docs"); return err },
 		"OpenPool":   func() error { return e.m.OpenPool(ctx, "docs") },
@@ -439,8 +439,9 @@ func TestPausedIgnores(t *testing.T) {
 		t.Fatal("written into a folder without Syncthing's marker, such as an empty mount point")
 	}
 	noErr(t, os.Mkdir(filepath.Join(dir, ".stfolder"), 0o700))
-	want, err := e.m.AddIgnores(ctx, "docs", []string{"huge"})
+	_, err := e.m.AddIgnores(ctx, "docs", []string{"huge"})
 	noErr(t, err)
+	want := append(slices.Clone(DefaultIgnores), "big", "huge")
 	if got := strings.Split(strings.TrimSuffix(readFile(t, filepath.Join(dir, ".stignore")), "\n"), "\n"); !slices.Equal(got, want) {
 		t.Fatalf("%q, want %q", got, want)
 	}
@@ -497,9 +498,11 @@ func TestIgnoresWhileStartingKeepUserFile(t *testing.T) {
 	dir := filepath.Join(e.home, "docs")
 	noErr(t, os.Mkdir(filepath.Join(dir, ".stfolder"), 0o700))
 	noErr(t, os.WriteFile(filepath.Join(dir, ".stignore"), []byte("mine\n"), 0o600))
+	want := slices.Clone(DefaultIgnores)
 	for _, pat := range []string{"big", "huge"} {
-		want, err := e.m.AddIgnores(context.Background(), "docs", []string{pat})
+		_, err := e.m.AddIgnores(context.Background(), "docs", []string{pat})
 		noErr(t, err)
+		want = append(want, pat)
 		if got := readFile(t, filepath.Join(dir, ".stignore")); got != ignoreFile(want) {
 			t.Fatalf("%q, want %q", got, want)
 		}
@@ -537,8 +540,9 @@ func TestIgnoresBeforeSyncthingStarts(t *testing.T) {
 	file := filepath.Join(dir, ".stignore")
 	noErr(t, os.Mkdir(filepath.Join(dir, ".stfolder"), 0o700))
 	set(false)
-	want, err := e.m.AddIgnores(context.Background(), "docs", []string{"big"})
+	_, err := e.m.AddIgnores(context.Background(), "docs", []string{"big"})
 	noErr(t, err)
+	want := append(slices.Clone(DefaultIgnores), "big")
 	if strings.Contains(readFile(t, file), "big") {
 		t.Fatal("the tick does that while Syncthing runs")
 	}
@@ -583,7 +587,7 @@ func TestPausedIgnoresThatCannotBeWritten(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	have, err := e.m.Ignores(ctx, "docs")
-	if err != nil || !slices.Contains(have, "(?d)big") {
+	if err != nil || !slices.Contains(have, "big") {
 		t.Fatalf("%v %v", have, err)
 	}
 	// the list has it now, the folder still does not
@@ -598,8 +602,9 @@ func TestPausedIgnoresThatCannotBeWritten(t *testing.T) {
 		t.Fatalf("%q %v", d.Error, err)
 	}
 	noErr(t, os.RemoveAll(file))
-	want, err := e.m.AddIgnores(ctx, "docs", []string{"big"})
+	_, err = e.m.AddIgnores(ctx, "docs", []string{"big"})
 	noErr(t, err)
+	want := append(slices.Clone(DefaultIgnores), "big")
 	if got := readFile(t, file); got != strings.Join(want, "\n")+"\n" {
 		t.Fatalf("after the repair: %q, want %q", got, want)
 	}

@@ -66,7 +66,7 @@ h2 { font-size: 18px; font-weight: 700; margin: 20px 0 8px; }
 /* only for screen readers */
 .silent { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); font-weight: 600; text-decoration: none; cursor: pointer; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink); font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .btn:hover:not(:disabled, [aria-disabled='true']) { border-color: var(--ink); }
 .btn.primary { background: var(--acc); border-color: var(--acc); color: var(--accfg); }
 .btn.danger { color: var(--warn); }

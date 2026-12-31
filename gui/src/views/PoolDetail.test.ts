@@ -77,6 +77,44 @@ describe('PoolDetail: head and tabs', () => {
     expect(screen.getByRole('tab', { name: 'Conflicts (2)' })).toBeInTheDocument();
   });
 
+  // What stands above the tabs is one line or several, and that is known only with the pool.
+  it('the tabs come together with what stands above them, so that they stay where they are', async () => {
+    let answer!: (v: unknown) => void;
+    fake.on('GET', '/v1/pools', () => new Promise((yes) => { answer = yes; }));
+    fake.on('GET', '/v1/pools/p1', () => new Promise(() => {}));
+    render(PoolDetail, { props: { ref: 'p1' } });
+    await settle();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Loading…');
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.getByTestId('pool-detail')).toHaveAttribute('aria-busy', 'true');
+    answer([detail({ error: 'folder path missing' })]);
+    await settle();
+    expect(screen.getByText('Folder error: folder path missing')).toBeInTheDocument();
+    expect(tabs()).toHaveLength(5);
+    expect(screen.getByTestId('pool-detail')).toHaveAttribute('aria-busy', 'false');
+  });
+
+  it('the tabs are there too when the pool cannot be loaded, and stay while it is tried again', async () => {
+    fake.fail('GET', '/v1/pools/p1', { kind: 'internal', message: 'hiccup', code: null });
+    render(PoolDetail, { props: { ref: 'p1' } });
+    await settle();
+    expect(tabs()).toHaveLength(5);
+    connection.state = 'connecting';
+    await settle();
+    expect(tabs()).toHaveLength(5);
+  });
+
+  it('the number of conflicts is known before the search for them is over', async () => {
+    summary.value = inSummary(2);
+    fake.on('GET', '/v1/pools', [detail()]);
+    fake.on('GET', '/v1/pools/p1', detail());
+    fake.on('GET', '/v1/pools/p1/conflicts', () => new Promise(() => {}));
+    render(PoolDetail, { props: { ref: 'p1', tab: 'conflicts' } });
+    await settle();
+    expect(screen.getByRole('tab', { name: 'Conflicts (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Loading…');
+  });
+
   it('the open tab names what it shows', async () => {
     fake.on('GET', '/v1/pools/p1', detail());
     render(PoolDetail, { props: { ref: 'p1', tab: 'versions' } });

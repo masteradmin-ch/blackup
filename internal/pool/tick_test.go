@@ -37,7 +37,7 @@ func noErr(t *testing.T, err error) {
 
 func mustCreate(t *testing.T, e *env, name, dir string) model.CreateResult {
 	t.Helper()
-	res, err := e.m.CreatePool(context.Background(), name, dir)
+	res, err := e.m.CreatePool(context.Background(), name, dir, false)
 	noErr(t, err)
 	return res
 }
@@ -942,12 +942,12 @@ func TestTickDropsIncludeFromLedgerIgnores(t *testing.T) {
 	appendAs(t, e, id, peer, ledger.TypeIgnoresSet, ledger.IgnoresData{Patterns: []string{"(?d)a", "#include /etc/secret", "  #include x", "#escape=\\"}})
 	tick(t, e)
 	ign, _ := os.ReadFile(filepath.Join(e.home, "p", ".stignore"))
-	if string(ign) != "(?d)a\n#escape=\\\n" {
+	if string(ign) != "a\n#escape=\\\n" {
 		t.Fatalf(".stignore = %q", ign)
 	}
 	appendAs(t, e, id, peer, ledger.TypeIgnoresSet, ledger.IgnoresData{Patterns: []string{"#include /etc/other", "(?d)b"}})
 	tick(t, e)
-	if got := e.fake.IgnoresM[DataFolderID(id)]; !slices.Equal(got, []string{"(?d)b"}) {
+	if got := e.fake.IgnoresM[DataFolderID(id)]; !slices.Equal(got, []string{"b"}) {
 		t.Fatalf("ignores = %q", got)
 	}
 }

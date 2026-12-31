@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
@@ -25,16 +26,17 @@ type Devices interface {
 }
 
 type Deps struct {
-	Dir        string                             // notify/: notify.json, alarms.jsonl (0700)
-	DeviceName string                             // this device, in alarm titles
-	Devices    Devices                            // nil: no "not seen" hints
-	Pause      func() model.PauseView             // nil: never paused
-	ResumedAt  func() time.Time                   // since when this device can hear the others again after a pause; nil: never paused
-	DiskPaths  func(ctx context.Context) []string // nil: no disk check
-	StatDisk   func(string) (Disk, error)         // nil: StatDisk
-	ReadSecret func(string) ([]byte, error)       // nil: ReadSecret
-	HTTP       *http.Client                       // nil: 30s default client
-	MailTLS    *tls.Config                        // nil: system roots
+	Dir        string                                                          // notify/: notify.json, alarms.jsonl (0700)
+	DeviceName string                                                          // this device, in alarm titles
+	Devices    Devices                                                         // nil: no "not seen" hints
+	Pause      func() model.PauseView                                          // nil: never paused
+	ResumedAt  func() time.Time                                                // since when this device can hear the others again after a pause; nil: never paused
+	DiskPaths  func(ctx context.Context) []string                              // nil: no disk check
+	Aside      func(context.Context) (sets []model.AsideSet, unknown []string) // files that were kept, and the IDs of pools nobody can tell it of now; nil: no hints
+	StatDisk   func(string) (Disk, error)                                      // nil: StatDisk
+	ReadSecret func(string) ([]byte, error)                                    // nil: ReadSecret
+	HTTP       *http.Client                                                    // nil: 30s default client
+	MailTLS    *tls.Config                                                     // nil: system roots
 	Now        func() time.Time
 	Log        *slog.Logger
 	// Hub asks this device's hub (spec §6.4 "Vom Client"); configured is
@@ -84,6 +86,9 @@ type Service struct {
 
 	waiting time.Time // when Tick first saw Syncthing not back after a pause; zero: it is
 
+	asideBusy atomic.Bool               // still asking for the sets of files that were moved aside
+	hinted    map[string]model.AsideSet // alarm ID -> set, see noteHinted; only for Tick
+
 	statTimeout time.Duration
 	diskMu      sync.Mutex
 	diskLast    map[string]Disk // last answer per path
@@ -125,7 +130,7 @@ func NewService(d Deps) (*Service, error) {
 		d.Log.Error("notifications are off: cannot load the notification settings", "err", err)
 		s.cfgErr = model.Errorf(model.KindConflict, "notify.json is invalid: %v; fix or move it, then restart the blackup daemon", err)
 		s.selfConds["notify:config-file"] = model.AlarmCondition{Severity: model.SeverityAlarm,
-			Title: "Notifications are off: the notification settings file is invalid", Text: s.cfgErr.Error()}
+			Title: "Notifications are off: the notification settings file is invalid", Code: model.AlarmNotifyConfig, Text: s.cfgErr.Error()}
 		cfg = DefaultConfig() // all channels off
 	}
 	s.center = s.openCenter(filepath.Join(d.Dir, "alarms.jsonl"))
@@ -150,11 +155,11 @@ func (s *Service) openCenter(path string) *Center {
 	if rerr := os.Rename(path, aside); rerr != nil {
 		s.d.Log.Error("cannot read or move the alarm log; new alarms are kept in memory only", "path", path, "err", err, "move_err", rerr)
 		s.selfConds["notify:alarm-log"] = model.AlarmCondition{Severity: model.SeverityAlarm,
-			Title: "The alarm log cannot be used", Text: fmt.Sprintf("%v; new alarms are kept in memory only until the daemon restarts", err)}
+			Title: "The alarm log cannot be used", Code: model.AlarmLog, Text: fmt.Sprintf("%v; new alarms are kept in memory only until the daemon restarts", err)}
 	} else {
 		s.d.Log.Error("cannot read the alarm log; moved it aside and started a new one", "path", path, "moved_to", aside, "err", err)
 		s.selfConds["notify:alarm-log"] = model.AlarmCondition{Severity: model.SeverityHint,
-			Title: "The alarm log could not be read; earlier alarms are not shown", Text: fmt.Sprintf("%v; moved to %s", err, aside)}
+			Title: "The alarm log could not be read; earlier alarms are not shown", Code: model.AlarmLogRead, Text: fmt.Sprintf("%v; moved to %s", err, aside)}
 	}
 	return newCenter(path, s.d.Now, s.out, s.d.Log)
 }
@@ -259,12 +264,15 @@ func (s *Service) Tick(ctx context.Context) {
 			// answered for may belong to the silent path
 			for _, a := range s.center.Active() {
 				if _, ok := conds[a.Key]; strings.HasPrefix(a.Key, "disk:") && !ok && !answered[a.Key] {
-					conds[a.Key] = a.Condition()
+					c := a.Condition()
+					c.Code, c.Args = model.AlarmDiskLow, deviceArgs(s.d.DeviceName) // one raised before v0.8.1 has none
+					conds[a.Key] = c
 				}
 			}
 		}
 		s.center.Sync("disk:", conds)
 	}
+	s.syncIgnored(ctx)
 	// While paused, until Syncthing is back and shortly after that, this device
 	// has not heard the others: the hints stay as they are.
 	if s.d.Devices != nil && !pv.Paused && pv.Change == "" && !s.justResumed() {

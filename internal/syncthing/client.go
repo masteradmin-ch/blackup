@@ -38,6 +38,7 @@ type API interface {
 	Ignores(ctx context.Context, folder string) ([]string, error)
 	SetIgnores(ctx context.Context, folder string, lines []string) error
 	FolderStatus(ctx context.Context, folder string) (FolderStatus, error)
+	FolderErrors(ctx context.Context, folder string) ([]FolderError, error)
 	Completion(ctx context.Context, folder, device string) (Completion, error)
 	Need(ctx context.Context, folder string, page, perPage int) (NeedPage, error)
 	RemoteNeed(ctx context.Context, folder, device string, page, perPage int) ([]NeedFile, error)
@@ -47,6 +48,7 @@ type API interface {
 	DeviceStats(ctx context.Context) (map[string]DeviceStat, error)
 	Events(ctx context.Context, since int, types []string, timeout time.Duration) ([]Event, error)
 	Scan(ctx context.Context, folder string) error
+	ScanSub(ctx context.Context, folder, sub string) error
 }
 
 var _ API = (*Client)(nil)
@@ -381,6 +383,26 @@ func (c *Client) FolderStatus(ctx context.Context, folder string) (FolderStatus,
 	return out, err
 }
 
+const errorsPerPage = 1000
+
+// FolderErrors lists what Syncthing could not scan or sync in folder, all pages.
+// The list may change between two pages.
+func (c *Client) FolderErrors(ctx context.Context, folder string) ([]FolderError, error) {
+	all := []FolderError{}
+	for page := 1; ; page++ {
+		var out struct {
+			Errors []FolderError `json:"errors"`
+		}
+		if err := c.do(ctx, http.MethodGet, "/rest/folder/errors", pageQ(folderQ(folder), page, errorsPerPage), nil, &out); err != nil {
+			return nil, err
+		}
+		all = append(all, out.Errors...)
+		if len(out.Errors) < errorsPerPage {
+			return all, nil
+		}
+	}
+}
+
 func (c *Client) Completion(ctx context.Context, folder, device string) (Completion, error) {
 	var out Completion
 	err := c.do(ctx, http.MethodGet, "/rest/db/completion", url.Values{"folder": {folder}, "device": {device}}, nil, &out)
@@ -428,7 +450,8 @@ func (c *Client) Browse(ctx context.Context, folder string) ([]TreeEntry, error)
 }
 
 // LocalFile returns this device's own record of file (relative,
-// slash-separated) in folder; ok is false if Syncthing does not know it.
+// slash-separated) in folder; ok is false if no device has one. If only others
+// have one, ok is true and the info is None.
 func (c *Client) LocalFile(ctx context.Context, folder, file string) (FileInfo, bool, error) {
 	var out struct {
 		Local FileInfo `json:"local"`
@@ -485,4 +508,11 @@ func secondsCeil(d time.Duration) int {
 
 func (c *Client) Scan(ctx context.Context, folder string) error {
 	return c.do(ctx, http.MethodPost, "/rest/db/scan", folderQ(folder), nil, nil)
+}
+
+// ScanSub scans only sub (relative, slash-separated) of folder.
+func (c *Client) ScanSub(ctx context.Context, folder, sub string) error {
+	q := folderQ(folder)
+	q.Set("sub", sub)
+	return c.do(ctx, http.MethodPost, "/rest/db/scan", q, nil, nil)
 }

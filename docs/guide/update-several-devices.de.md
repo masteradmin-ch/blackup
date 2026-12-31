@@ -9,7 +9,9 @@ Das brauchst du, wenn es eine neue Version gibt und du mehr als ein Gerät hast,
 1. **Zuerst der Hub**, falls du einen hast. Manche Funktionen der Geräte brauchen einen Hub, der sie kennt.
 2. **Dann die anderen Geräte, eines nach dem anderen.** Prüfe jedes, bevor du weitergehst.
 
-Es eilt nicht. Geräte mit verschiedenen Versionen synchronisieren weiter miteinander.
+Geräte mit verschiedenen Versionen synchronisieren weiter miteinander, meistens eilt es also nicht.
+
+**Kommst du von 0.8.0 oder älter? Dann aktualisiere alle Geräte am selben Tag.** Seit Version 0.8.1 bleiben [ignorierte Dateien](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst) eine Zeit lang erhalten, wenn ihr Ordner auf einem anderen Gerät gelöscht wird. Jedes Gerät schützt nur seine eigenen Dateien, und erst, wenn es selbst aktualisiert ist. Bis dahin löscht es sie weiterhin endgültig.
 
 ## Den Hub aktualisieren
 
@@ -17,12 +19,12 @@ Den Hub aktualisierst du nicht im Fenster und nicht mit `blackup update`, sonder
 
 ```bash
 git fetch --tags
-git checkout v0.8.0
+git checkout v0.8.1
 scripts/hub/setup.sh blackup@hub.example.org --name home-server
 git checkout main
 ```
 
-Nimm dieselbe Adresse und dieselben Optionen wie beim ersten Mal. Lässt du `--name` jetzt weg, heisst der Hub wieder `hub`. Die Einstellungen und die Pools des Hubs bleiben.
+Nimm dieselbe Adresse und dieselben Optionen wie beim ersten Mal. Seit Version 0.8.1 darfst du `--name` weglassen: Der Hub behält seinen Namen. Eine ältere Version nennt ihn wieder `hub`. Die Einstellungen und die Pools des Hubs bleiben.
 
 Mehr: [Den Hub pflegen](look-after-the-hub.de.md).
 

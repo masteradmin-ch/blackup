@@ -9,9 +9,10 @@ import (
 	"github.com/masteradmin-ch/blackup/internal/invite"
 )
 
-// DefaultIgnores is the ignore list of a new pool.
+// DefaultIgnores is the ignore list of a new pool, as stored: throwaway names
+// only, see ignorelist.go.
 var DefaultIgnores = []string{
-	"(?d)node_modules", "(?d).venv", "(?d)venv", "(?d)__pycache__", "(?d)target", "(?d)dist", "(?d)build", "(?d).next",
+	"(?d)node_modules", "(?d).venv", "(?d)venv", "(?d)__pycache__", "(?d).next",
 	"(?d).cache", "(?d).pytest_cache", "(?d).mypy_cache", "(?d).ruff_cache", "(?d).gradle",
 	"(?d).DS_Store", "(?d)Thumbs.db", "(?d)*.swp",
 }

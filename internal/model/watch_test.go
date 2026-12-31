@@ -13,8 +13,8 @@ func TestAllTopicsOrder(t *testing.T) {
 	if !slices.Equal(AllTopics, want) {
 		t.Fatalf("AllTopics = %v, want %v", AllTopics, want)
 	}
-	if APILevel != 6 {
-		t.Fatalf("APILevel = %d, want 6", APILevel)
+	if APILevel != 7 {
+		t.Fatalf("APILevel = %d, want 7", APILevel)
 	}
 }
 
@@ -39,7 +39,7 @@ func TestStatusViewHasAPILevel(t *testing.T) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m["api_level"] != float64(6) {
+	if m["api_level"] != float64(7) {
 		t.Fatalf("api_level = %v in %s", m["api_level"], b)
 	}
 }
@@ -72,7 +72,8 @@ func TestRequestDTOsKeepJSONNames(t *testing.T) {
 		v    any
 		want string
 	}{
-		{CreatePoolRequest{Name: "a", Path: "/p"}, `{"name":"a","path":"/p"}`},
+		{CreatePoolRequest{Name: "a", Path: "/p"}, `{"name":"a","path":"/p"}`}, // without "software": daemons before API level 7 refuse it
+		{CreatePoolRequest{Name: "a", Path: "/p", Software: true}, `{"name":"a","path":"/p","software":true}`},
 		{JoinRequest{Code: "BLK1-X", Path: "/p", Name: "n"}, `{"code":"BLK1-X","path":"/p","name":"n"}`},
 		{RemoveMemberRequest{Device: "D"}, `{"device":"D"}`},
 		{DeviceNameRequest{Name: "lap"}, `{"name":"lap"}`},

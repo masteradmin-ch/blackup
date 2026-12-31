@@ -21,6 +21,7 @@ import (
 
 	"github.com/masteradmin-ch/blackup/internal/fsmove"
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/realdir"
 	"github.com/masteradmin-ch/blackup/internal/syncname"
 )
 
@@ -321,7 +322,7 @@ func newWorkFolder(poolDir, rel string) (_ *workFolder, err error) {
 	if err = holdFolder(versions, name); err != nil {
 		return nil, err
 	}
-	if w.root, err = enterFolder(versions, name); err != nil {
+	if w.root, err = realdir.Enter(versions, name); err != nil {
 		return nil, err
 	}
 	if !sameDevice(beside, w.root) {
@@ -340,7 +341,7 @@ func (w *workFolder) remove() error {
 	if w.name != "" {
 		err = removeWork(w.pool, w.name)
 	}
-	removeDirs(w.pool, w.made)
+	realdir.Remove(w.pool, w.made)
 	w.pool.Close()
 	return err
 }
@@ -354,72 +355,24 @@ func allNamesTaken(rel string) error {
 }
 
 func haveSameDevice(a, b *os.Root) bool {
-	x, errX := a.Stat(".")
-	y, errY := b.Stat(".")
-	if errX != nil || errY != nil {
-		return true // the move will tell
-	}
-	sx, okX := x.Sys().(*syscall.Stat_t)
-	sy, okY := y.Sys().(*syscall.Stat_t)
-	return !okX || !okY || sx.Dev == sy.Dev
+	same, err := realdir.SameMount(a, ".", b)
+	return err != nil || same // after an error the move will tell
 }
 
 // openFolder opens the folder dir of the pool, going only through real folders.
 // Missing ones are made if create is set (made, deepest first; none after an
 // error); otherwise it opens the last one that is there.
 func openFolder(pool *os.Root, dir string, create bool) (at *os.Root, made []string, err error) {
-	if at, err = pool.OpenRoot("."); err != nil || dir == "." {
-		return at, nil, err
+	missing := realdir.Last
+	if create {
+		missing = realdir.Make
 	}
-	p := ""
-	for seg := range strings.SplitSeq(dir, "/") {
-		p = path.Join(p, seg)
-		next, err := enterFolder(at, seg)
-		if errors.Is(err, fs.ErrNotExist) {
-			if !create {
-				return at, nil, nil
-			}
-			if err = at.Mkdir(seg, 0o755); err == nil {
-				made = append([]string{p}, made...)
-			}
-			if err == nil || errors.Is(err, fs.ErrExist) {
-				next, err = enterFolder(at, seg)
-			}
-		}
-		at.Close()
-		if err != nil {
-			removeDirs(pool, made)
-			if errors.Is(err, errNoFolder) {
-				err = model.Errorf(model.KindConflict, "%s is a link or a file, not a folder", display(p))
-			}
-			return nil, nil, err
-		}
-		at = next
+	at, made, err = realdir.Open(pool, dir, missing, 0o755)
+	var pe *fs.PathError
+	if errors.Is(err, realdir.ErrNoFolder) && errors.As(err, &pe) {
+		err = model.Errorf(model.KindConflict, "%s is a link or a file, not a folder", display(pe.Path))
 	}
-	return at, made, nil
-}
-
-var errNoFolder = errors.New("not a folder")
-
-// enterFolder opens the folder name in at, which must not be a link.
-func enterFolder(at *os.Root, name string) (*os.Root, error) {
-	named, err := at.Lstat(name)
-	if err != nil {
-		return nil, err
-	}
-	if !named.IsDir() {
-		return nil, errNoFolder
-	}
-	next, err := at.OpenRoot(name)
-	if err != nil {
-		return nil, err
-	}
-	// It may have been replaced by a link in between.
-	if opened, err := next.Stat("."); err != nil || !os.SameFile(named, opened) {
-		next.Close()
-		return nil, errors.Join(errNoFolder, err)
-	}
-	return next, nil
+	return at, made, err
 }
 
 // restoreBeside puts the version that g brings beside its original. state is the
@@ -522,7 +475,7 @@ func (w *workFolder) place(rel string, state, changed time.Time) (string, error)
 			break
 		}
 	}
-	removeDirs(w.pool, made)
+	realdir.Remove(w.pool, made)
 	switch {
 	case errors.Is(err, fs.ErrExist):
 		return "", allNamesTaken(rel)
@@ -615,8 +568,8 @@ func sweepWork(poolDir string, started time.Time) error {
 		return err
 	}
 	defer pool.Close()
-	versions, err := enterFolder(pool, ".stversions")
-	if errors.Is(err, errNoFolder) {
+	versions, err := realdir.Enter(pool, ".stversions")
+	if errors.Is(err, realdir.ErrNoFolder) {
 		return nil
 	}
 	if err != nil {

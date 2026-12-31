@@ -17,7 +17,7 @@ The first two need no backup. The third needs a hub with [backups turned on](tur
 ## What this means for you
 
 - **What you change or delete yourself is not kept on your own device.** If you overwrite or delete a file on the laptop, the laptop keeps no copy of it. The other devices do, because the change arrives there from outside. So look for it on the other device, on the hub or in the backup.
-- **Ignored files have no versions.** If you delete, rename or move a folder, ignored files inside it are deleted on the other devices, and no version of them is kept. See [Files that are not synced](ignored-files.md).
+- **Ignored files have no versions.** If you delete, rename or move a folder, the other devices move the ignored files inside it aside, for as many days as you keep versions there. They are not in the list of earlier versions: a hint under "Messages" says where they are. See [Files that are not synced](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it).
 - **A backup is a picture, not a film.** A backup runs shortly after changes stop, and at least every 6 hours while there are changes. What was saved and overwritten between two backups is not in any of them.
 - **Old backups become fewer.** By default every backup of the last 2 days stays, then one per day for 7 days, one per week for 4 weeks and one per month for 12 months.
 - **Versions on this device use space here.** They lie in the folder `.stversions` inside the pool folder. That folder is not synced.
@@ -28,7 +28,7 @@ The first two need no backup. The third needs a hub with [backups turned on](tur
 2. Under "Earlier versions on this device", change "Keep local versions for (days)".
 3. Click "Save".
 
-The number counts for this device only. With 0 nothing is kept, except what a reset replaces. A smaller number deletes older versions within the hour.
+The number counts for this device only. With 0 nothing is kept, except what a reset replaces, and ignored files that were moved aside: they stay for 7 days. A smaller number deletes older versions within the hour, and also ignored files that were moved aside.
 
 On the command line:
 

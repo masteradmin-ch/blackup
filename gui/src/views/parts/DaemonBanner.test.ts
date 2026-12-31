@@ -96,6 +96,7 @@ describe('DaemonBanner', () => {
     expect(screen.getByTestId('daemon-too-old')).toHaveTextContent(
       'blackup 0.3.0 is too old for this window 0.4.0-test. Please update it.',
     );
+    expect(screen.getByRole('link', { name: 'Go to Updates' })).toHaveAttribute('href', '#/updates');
   });
 
   it('shows an error when saving the program path fails', async () => {

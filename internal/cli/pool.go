@@ -26,8 +26,14 @@ func (a *App) poolCmd() *cobra.Command {
 	return pool
 }
 
+// softwareLevel is the API level from which the daemon knows --software.
+const softwareLevel = 7
+
+var errNoSoftware = errors.New("the running daemon is older and does not know --software; restart it")
+
 func (a *App) createCmd() *cobra.Command {
 	var path string
+	var software bool
 	cmd := &cobra.Command{Use: "create <name> --path <dir>", Short: "Create a pool from a folder and print its invite code", Args: nArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if path == "" {
@@ -37,7 +43,16 @@ func (a *App) createCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := s.CreatePool(cmd.Context(), args[0], path)
+			if software { // an older daemon would refuse the field with a decode error
+				sv, err := s.Status(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if sv.APILevel < softwareLevel {
+					return errNoSoftware
+				}
+			}
+			res, err := s.CreatePool(cmd.Context(), args[0], path, software)
 			if err != nil {
 				return err
 			}
@@ -48,6 +63,7 @@ func (a *App) createCmd() *cobra.Command {
 			})
 		}}
 	cmd.Flags().StringVar(&path, "path", "", "folder to share (created if missing)")
+	cmd.Flags().BoolVar(&software, "software", false, "do not sync folders named build, dist and target")
 	return cmd
 }
 
@@ -154,12 +170,33 @@ func (a *App) simpleCmd(action, short string) *cobra.Command {
 		}}
 }
 
+// yesHelp describes --yes of the commands that ask before they act.
+const yesHelp = "do not ask for confirmation (for scripts that run on a terminal)"
+
+// confirmed asks question, on stderr as confirm does, when somebody is there
+// to answer: not with --yes, --json or without a terminal.
+func (a *App) confirmed(cmd *cobra.Command, yes bool, question string) bool {
+	if yes || a.json || !a.terminal() {
+		return true
+	}
+	fmt.Fprintf(a.Stderr, "%s [y/N] ", question)
+	if a.saidYes(cmd) {
+		return true
+	}
+	fmt.Fprintln(a.Stderr, "Aborted.")
+	return false
+}
+
 func (a *App) leaveCmd() *cobra.Command {
-	return &cobra.Command{Use: "leave <pool>", Short: "Leave the pool on this device (files stay)", Args: nArgs(1),
+	var yes bool
+	c := &cobra.Command{Use: "leave <pool>", Short: "Leave the pool on this device (files stay)", Args: nArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := a.svc()
 			if err != nil {
 				return err
+			}
+			if !a.confirmed(cmd, yes, fmt.Sprintf(`Leave pool "%s" on this device? Its files stay here.`, escapeControl(args[0]))) {
+				return exitError{1}
 			}
 			res, err := s.LeavePool(cmd.Context(), args[0])
 			if err != nil {
@@ -175,22 +212,31 @@ func (a *App) leaveCmd() *cobra.Command {
 				}
 			})
 		}}
+	c.Flags().BoolVar(&yes, "yes", false, yesHelp)
+	return c
 }
 
 func (a *App) removeCmd() *cobra.Command {
-	return &cobra.Command{Use: "remove <pool> <device>", Short: "Remove another device from the pool (renews the invite code)", Args: nArgs(2),
+	var yes bool
+	c := &cobra.Command{Use: "remove <pool> <device>", Short: "Remove another device from the pool (renews the invite code)", Args: nArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := a.svc()
 			if err != nil {
 				return err
 			}
+			if !a.confirmed(cmd, yes, fmt.Sprintf(`Remove %s from pool "%s"? Its files stay on that device, and old invite codes stop working.`,
+				escapeControl(args[1]), escapeControl(args[0]))) {
+				return exitError{1}
+			}
 			if err := s.RemoveMember(cmd.Context(), args[0], args[1]); err != nil {
 				return err
 			}
 			return a.out(map[string]bool{"ok": true}, func(w io.Writer) {
-				fmt.Fprintf(w, "Removed %s from pool %q. Old invite codes no longer work; get a new one with: blackup pool invite %s\n", args[1], args[0], args[0])
+				fmt.Fprintf(w, "Removed %s from pool %q. Old invite codes no longer work; get a new one with: blackup pool invite %s\n", escapeControl(args[1]), args[0], escapeControl(args[0]))
 			})
 		}}
+	c.Flags().BoolVar(&yes, "yes", false, yesHelp)
+	return c
 }
 
 func (a *App) ignoresCmd() *cobra.Command {
@@ -254,7 +300,14 @@ func (a *App) editIgnores(cmd *cobra.Command, s api.Service, ref string) ([]stri
 		return nil, err
 	}
 	defer os.Remove(f.Name())
-	fmt.Fprintf(f, "# Ignore patterns for pool %s - one per line.\n# Lines starting with # are skipped. Save and close to apply.\n", ref)
+	// Only these two lines are skipped below: the name of a file may begin with
+	// "#", and a line that vanished would let it sync.
+	header := fmt.Sprintf("# Ignore patterns for pool %s - one per line. Save and close to apply.\n# These two lines are skipped. Your own comments begin with //.\n", ref)
+	fmt.Fprint(f, header)
+	skip := map[string]bool{}
+	for l := range strings.Lines(header) {
+		skip[strings.TrimSpace(l)] = true
+	}
 	for _, p := range cur {
 		fmt.Fprintln(f, p)
 	}
@@ -272,7 +325,7 @@ func (a *App) editIgnores(cmd *cobra.Command, s api.Service, ref string) ([]stri
 	sc.Buffer(make([]byte, 0, 64<<10), ledger.MaxLineBytes)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line != "" && !strings.HasPrefix(line, "#") {
+		if line != "" && !skip[line] {
 			next = append(next, line)
 		}
 	}

@@ -106,6 +106,21 @@ describe('alarms', () => {
     expect(needs.unacked).toBe(0);
   });
 
+  it('are translated by their code', () => {
+    setLanguage('de', '');
+    try {
+      const args = { pool: 'docs' };
+      problems([{ kind: 'alarm', pool_id: 'p1', pool: 'docs', count: 1 }], 1);
+      knowAlarms(status([alarm('a1', { code: 'backup-failing', args }), alarm('h1', { on_hub: true, code: 'backup-suspicious', args })]));
+      expect(texts()).toEqual(['Das Backup von docs schlägt fehl', 'Auf dem Hub: Beim Backup von docs bitte nachsehen']);
+      problems([{ kind: 'alarm', pool_id: 'p1', pool: 'docs', count: 2 }], 2);
+      knowAlarms(status([alarm('a1', { code: 'backup-failing', args }), alarm('a2', { title: 'Something new' })]));
+      expect(needs.items[0]!.hint).toBe('Das Backup von docs schlägt fehl, Something new');
+    } finally {
+      setLanguage('en', '');
+    }
+  });
+
   it('of this device show their title only while the list is current', () => {
     problems([{ kind: 'alarm', pool_id: 'p1', pool: 'docs', count: 1 }], 1);
     knowAlarms(status([alarm('a1')]));

@@ -116,7 +116,8 @@
     <div class="part" oninput={() => (saved.addresses = false)}>
       <Field id="addrs" label={t('device.addresses')} hint={t('device.addressesHelp')} error={failure.addresses} bind:value={addrText} multiline mono />
     </div>
-    {#if view && up && !addresses.error && view.pools.length > 0}
+    {#if view && up && !addresses.error && view.addresses.length > 0 && view.pools.length > 0}
+      <!-- without an address every pool counts as announced, or has an old one, or cannot be read: the answer does not say which -->
       <ul class="muted">
         {#each view.pools as p (p.pool)}
           <li>{p.announced ? t('device.announced', { pool: p.pool }) : t('device.notAnnounced', { pool: p.pool })}</li>

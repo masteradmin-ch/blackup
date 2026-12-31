@@ -3,7 +3,7 @@
 > **Hinweis:** Dies ist die deutsche Übersetzung von [architecture.md](architecture.md).
 > Massgeblich ist die englische Fassung; bei Abweichungen gilt sie.
 
-Diese Seite beschreibt, wie blackup gebaut ist, so wie es in v0.8.0
+Diese Seite beschreibt, wie blackup gebaut ist, so wie es in v0.8.1
 umgesetzt ist (Phasen 1 bis 4: Sync-Kern und CLI, Hub, Sicherung, GUI). Sie
 ist die lesbare Zusammenfassung mit Diagrammen. Werkzeuge,
 Make-Targets, Tests und der Release-Ablauf:
@@ -55,6 +55,8 @@ Ausweichorte: `daemon.lock` verhindert schon einen zweiten Daemon.
 | `internal/stats` | Transferstatistik pro Gerät und "zuletzt vollständig synchron" pro Mitglied, eine lokale `stats.json` |
 | `internal/syncthing` | REST-Client (Interface + HTTP-Implementierung), Prozess-Supervisor für den Syncthing-Kindprozess |
 | `internal/pool` | Anwendungsfälle (create/join/leave/remove/close/open/ignores), Beitrittswächter, Sollzustand (`Desire`) und Reconciler; alles verdrahtet in `Manager.Tick` |
+| `internal/aside` | ignorierte Dateien aufbewahren, die einer Löschung im Weg waren: in einen Satz in `.stversions` verschieben, Sätze auflisten und löschen ([§7](#ignorierte-dateien-im-weg-einer-löschung)) |
+| `internal/realdir` | Ordner unter einem `os.Root` einzeln öffnen, durch keinen Link und über keinen Mount |
 | `internal/daemon` | verdrahtet Config, Syncthing, `pool.Manager` und die lokale API, Event-/Reconcile-Schleife, sauberes Herunterfahren |
 | `internal/api` | Unix-Socket-Server und typisierter Client (HTTP/JSON), `GET /v1/watch` (SSE) |
 | `internal/watch` | Änderungs-Broadcaster für die GUI: Zusammenfassung, Fingerabdrücke pro Thema, Revisionszähler, Abonnenten (§11) |
@@ -349,6 +351,77 @@ ausführt, was den Store-Eintrag löscht.
 - Der `.stfolder`-Marker stoppt einen Ordner, dessen Platte verschwindet,
   sodass es keine Massenlöschung in anderen Pools gibt.
 
+### Ignorierte Dateien im Weg einer Löschung
+
+Ein Ordner wird auf einem anderen Gerät gelöscht, umbenannt oder verschoben,
+und hier liegen Dateien darin, die der Pool ignoriert. Vielleicht gibt es
+sie nur hier.
+
+**Kein `(?d)`.** Vor einem Ignoriermuster erlaubt es Syncthing, solche Dateien
+mit dem Ordner zu löschen. Bis v0.8.0 hatte es fast jede Zeile. Jetzt steht es in
+`.stignore` nur noch vor 13 Wegwerfnamen (`node_modules`, `.cache` …; `throwaway`
+in `internal/pool/ignorelist.go`), und nur, wenn die gespeicherte Zeile es hat;
+eine Zeile, die ein Benutzer hinzufügt, wird ohne gespeichert. Die Liste im
+Ledger wird nicht umgeschrieben: Es gibt nichts zu migrieren, ein aktualisiertes
+Gerät ist geschützt, und ältere machen weiter wie bisher, löschen also
+auch. CLI, API und GUI zeigen die Zeilen ohne `(?d)`, und beim Speichern behalten
+die Zeilen, die noch da sind, ihre gespeicherte Form.
+
+**Meldung, Verschieben, neuer Versuch** (`internal/pool/clearway.go`, am Ende
+jedes `Manager.Tick`, ausserhalb seiner Sperre):
+
+1. Ohne `(?d)` behält Syncthing den Ordner und meldet in `folder/errors`
+   "contains ignored files". Die Meldung muss 5 s bestehen.
+2. Der Inhalt des Ordners wird aufgelistet, der Ordner gescannt, die Fehler werden
+   neu gelesen, und jeder Eintrag wird in Syncthings Datenbank nachgeschlagen.
+   Verschoben wird nur, was ignoriert oder dort unbekannt ist, und nur, wenn es mit
+   demselben Inode in der Liste stand: Auch eine Datei, die erst nach dem Scan
+   geschrieben wurde, zum Beispiel von einer Wiederherstellung, ist unbekannt. Sie
+   wartet auf den nächsten Scan. Eine geteilte Datei oder ein Eintrag mit eigenem
+   Fehler bleibt, ebenso alles in einem Ordner, den Syncthing nicht lesen konnte.
+   Ein zweiter Scan, von `.stfolder`, kostet nichts und zeigt, dass der erste nicht
+   abgebrochen wurde: Das tut Syncthing ohne Fehler, wenn es den Ordner neu startet. Hat die Liste Ausnahmen (`!`), werden ignorierte Ordner
+   Datei für Datei geräumt.
+3. `internal/aside` verschiebt jeden Eintrag als Ganzes nach
+   `.stversions/.blackup-ignored/<UTC-Zeit>/<alter Pfad>`: eine Umbenennung, die
+   nichts ersetzt, die Grösse spielt also keine Rolle. Es folgt keinem Link und
+   verschiebt nichts, worin etwas eingehängt ist. Geht es nicht, bleibt alles, der
+   Pool zeigt den Grund, und nach 10 Minuten folgt ein neuer Versuch.
+4. Syncthing löscht den Ordner bei seinem eigenen nächsten Versuch. Dessen
+   Zeitgeber beginnt bei einer Minute und verdoppelt sich nach jedem Fehlschlag bis
+   auf etwa eine Stunde. Ein Scan beschleunigt das nicht, darum verlangt
+   blackup keinen.
+
+Nichts geschieht, während das Gerät pausiert ist, nachdem der Pool verlassen
+wurde oder ohne `.stfolder`.
+
+**In `.stversions`**, weil es auf demselben Dateisystem liegt, nicht
+synchronisiert wird und in keinem Backup ist. Syncthings stündliches Aufräumen
+kommt auch dort vorbei und löscht Dateien, deren Pfad wie der einer Version
+aussieht (`a~20261231-115229.txt`); diese erhalten die Endung `.kept`. Die
+Versionslisten lassen den Ordner aus. `<state>/aside.json` hält fest, zu
+welchen gelöschten Ordnern ein Satz gehört. Der Hinweis `ignored:<pool-id>`
+betrifft den neuesten Satz. Ein späterer Satz löst einen neuen aus, ausser
+Hinweise der letzten 24 Stunden haben seine Ordner schon genannt: Ein Programm,
+das weiter in einen gelöschten Ordner schreibt, erzeugt alle paar Minuten einen
+neuen Satz.
+
+**Aufräumen.** Einmal pro Stunde werden Sätze gelöscht, die älter sind als die
+Versionsaufbewahrung des Pools, oder als 7 Tage, wo diese 0 ist: Niemand hat
+sich entschieden, diese Dateien zu löschen. Der älteste kommt zuerst dran, damit
+der, um den es im Hinweis geht, am längsten bleibt. Dateien, die wie Versionen
+aussehen, bleiben: Sie gehören zu einem Pool-Ordner namens `.blackup-ignored`, und
+Syncthing löscht sie. Beim ersten Blick nach einem
+Start wird nichts gelöscht.
+
+**Die Uhr-Regel** (`strictClock`). Springt die Uhr eines Geräts vor, sähe jeder
+Satz alt aus. Das Aufräumen liest sie darum nicht direkt: Es rechnet von seiner
+eigenen letzten Zeit weiter, mit der Zeit seit dem Systemstart, die auch den
+Standby zählt. Ist die Uhr des Geräts dem 24 Stunden lang voraus, rückt die
+Zeit des Aufräumens um den kleinsten Vorsprung dieser Stunden vor. Sätze mit einem Datum in der
+Zukunft bleiben. Die erste Zeit nach einem Start lässt sich mit nichts
+vergleichen und wird geglaubt.
+
 ## 8. Tests
 
 Die Tests sind in Ebenen aufgeteilt: Go-Unit-Tests ohne Syncthing (`pool`
@@ -574,7 +647,8 @@ Checker (Sync per key prefix)            Center (alarms.jsonl)         Outbox �
   backup.Manager       "backup:"  ─┐
   disk space (statfs)  "disk:"    ─┤→ new / resolved / reminder ─→ per channel in parallel:
   not seen             "stale:"   ─┤                                ntfy, mail (retry
-  own problems         "notify:"  ─┘                                1/5/15 min, hourly, 24 h)
+  ignored files kept   "ignored:" ─┤                                1/5/15 min, hourly, 24 h)
+  own problems         "notify:"  ─┘
                                      └→ oldest unresolved alarm ─→ Kuma up/down
                                                                      (every 10 min + on change)
 ```
@@ -764,9 +838,16 @@ an (Alarm `backup:<pool-id>:status`), die anderen laufen weiter.
   Symlinks, keine Symlinks aus dem Ziel heraus oder nach
   `.stversions`/`.stfolder`, keine Gerätedateien/Hardlinks/Sparse-Einträge,
   ein abgebrochener Strom (ohne tar-Endemarke) ist ein Fehler. An Ort und
-  Stelle wird nie etwas gelöscht: Die neue Datei wird vollständig unter
-  `.syncthing.<name>.<random>.tmp` angelegt, die alte per Hardlink nach
-  `.stversions` gesichert, dann atomar umbenannt.
+  Stelle wird nie etwas gelöscht: Die neue Datei wird vollständig ohne
+  Namen (`O_TMPFILE`) in ihrem Ordner geschrieben und bekommt ihn dann in einem
+  Schritt, der nichts ersetzt. Syncthing löscht aus einem Ordner, der auf einem
+  anderen Gerät gelöscht wurde, alles mit seinen temporären Namen; dort wäre ein
+  solcher Name also nicht sicher. Ein Ordner, der inzwischen verschwindet, wird
+  wieder angelegt. Ist schon eine Datei da, bekommt die neue für einen Moment den
+  Namen `.syncthing.<name>.<random>.tmp`, die alte wird per Hardlink nach
+  `.stversions` gesichert, dann wird die neue atomar darüber umbenannt. Auf einem
+  Dateisystem ohne `O_TMPFILE` wird die neue Datei von Anfang an unter diesem
+  Namen geschrieben.
 - **Ziel ausserhalb aller Pools:** Eine Wiederherstellung ohne `--in-place` oder
   `--beside` verweigert jedes Ziel im Ordner eines Pools, dieses oder eines
   anderen (auch über Symlinks geschrieben, oder wenn der Ordner nicht da ist).
@@ -860,7 +941,9 @@ Remote-Einstellungen, `model.APILevel`), v0.5 Stufe 3 (Konflikte auflösen),
 v0.6 Stufe 4 (Angaben pro Konfliktdatei, Git-Einstellungen, Updates,
 Hub-Version), v0.7 Stufe 5 (Pause), v0.8 Stufe 6 (Explorer für frühere
 Versionen: `/v1/explorer/states`, `browse`, `history`; Wiederherstellungen, die im
-Daemon laufen: `/v1/restore/preview`, `start`, `job`, `cancel`). Die GUI kennt die Mindeststufe, die
+Daemon laufen: `/v1/restore/preview`, `start`, `job`, `cancel`), v0.8.1 Stufe 7 (Alarme mit
+`code` und `args`, die die GUI übersetzt, siehe `model.AlarmCodes`;
+`target_codes`; `software` beim Anlegen eines Pools). Die GUI kennt die Mindeststufe, die
 sie braucht, und zeigt bei einem älteren Daemon "blackup ist älter als
 dieses Fenster", statt einzelner Fehler. Jede spätere API-Erweiterung, auf die sich
 die GUI stützt, erhöht die Stufe; Endpunkte werden nie stillschweigend

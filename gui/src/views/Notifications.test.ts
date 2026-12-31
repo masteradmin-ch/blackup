@@ -5,7 +5,7 @@ import { setIpc } from '../lib/ipc';
 import { makeFakeIpc, settle } from '../test/fakeIpc';
 import { expectReadableBanners } from '../test/banner';
 import { CLEAR_AFTER_MS } from '../lib/clipboard';
-import { formatDate, t } from '../lib/i18n/index.svelte';
+import { formatDate, setLanguage, t } from '../lib/i18n/index.svelte';
 import { _resetNeedsForTests, needs } from '../lib/needs.svelte';
 import { connection } from '../lib/stores/connection.svelte';
 import { _resetTopicsForTests, reloadTopics } from '../lib/stores/topics.svelte';
@@ -649,6 +649,135 @@ describe('Messages: now', () => {
     const row = await screen.findByRole('listitem');
     expect([...row.querySelectorAll('bdi')].map((b) => b.textContent)).toEqual(['\u05de\u05d7\u05e9\u05d1', '\u05d3\u05e0\u05d4']);
   });
+});
+
+describe('Messages: files that were kept', () => {
+  const folder = '/home/u/docs/.stversions/.blackup-ignored/20261231-120000';
+  const kept = (over: Record<string, unknown> = {}, args: Record<string, string> = {}) => hint({
+    id: 'k1', key: 'ignored:p1', pool_id: 'p1', title: 'Files of docs that are not synced were kept', text: `daemon text: ${folder}.`,
+    code: 'ignored-kept', args: { folder, more: '0', path: 'House', pool: 'docs', until: '2027-01-07T12:00:00Z', ...args }, ...over,
+  });
+  const button = () => screen.queryByTestId('open-folder');
+
+  it('says where they are, and "Open folder" opens exactly that', async () => {
+    const odd = '/home/u/do\u202Ecs/.stversions/.blackup-ignored/20261231-120000';
+    const fake = withAlarms([kept({}, { folder: odd })]);
+    setIpc(fake);
+    render(Notifications);
+    const row = await screen.findByRole('listitem');
+    expect(row).toHaveTextContent('"House" was deleted or renamed on another device.');
+    expect(within(row).getByText('/home/u/do<U+202E>cs/.stversions/.blackup-ignored/20261231-120000')).toBeInTheDocument();
+    expect(button()).toHaveTextContent('Open folder');
+    await fireEvent.click(button()!);
+    await settle();
+    expect(fake.openedFolders).toEqual([odd]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('is in German', async () => {
+    setLanguage('de', '');
+    try {
+      setIpc(withAlarms([kept()]));
+      render(Notifications);
+      const row = await screen.findByRole('listitem');
+      expect(row).toHaveTextContent('Nicht synchronisierte Dateien von docs wurden aufbewahrt');
+      expect(row).toHaveTextContent('«House» wurde auf einem anderen Gerät gelöscht oder umbenannt.');
+      expect(button()).toHaveTextContent('Ordner öffnen');
+    } finally {
+      setLanguage('en', '');
+    }
+  });
+
+  it('on the hub: the path as text and no button', async () => {
+    setIpc(withAlarms([kept({ on_hub: true })]));
+    render(Notifications);
+    const row = await screen.findByRole('listitem');
+    expect(row).toHaveTextContent('They are kept on the hub until');
+    expect(within(row).getByText(folder)).toBeInTheDocument();
+    expect(button()).toBeNull();
+  });
+
+  it('of an older daemon: its own words and no button', async () => {
+    setIpc(withAlarms([kept({ code: undefined, args: undefined })]));
+    render(Notifications);
+    const row = await screen.findByRole('listitem');
+    expect(row).toHaveTextContent(`daemon text: ${folder}.`);
+    expect(button()).toBeNull();
+  });
+
+  it('under "Earlier" neither the path nor the button is left', async () => {
+    const old = kept({ resolved: '2027-01-03T00:00:00Z' });
+    setIpc(makeFakeIpc({ 'GET /v1/notify/status': () => status({ alarms: [] }), 'GET /v1/notify/history': () => [old] }));
+    render(Notifications, { props: { tab: 'earlier' } });
+    const row = await screen.findByRole('listitem');
+    expect(row).toHaveTextContent('Files that are not synced were in it.');
+    expect(row).not.toHaveTextContent(/are kept|\.stversions/);
+    expect(button()).toBeNull();
+  });
+
+  it('opens it once, however often it is clicked meanwhile, and keeps the focus', async () => {
+    const fake = withAlarms([kept(), kept({ id: 'k2', key: 'ignored:p2' }, { folder: `${folder}2` })]);
+    const asked: string[] = [];
+    let done = () => {};
+    fake.openKeptFolder = (path) => {
+      asked.push(path);
+      return new Promise((r) => { done = r; });
+    };
+    setIpc(fake);
+    render(Notifications);
+    const [one, two] = await screen.findAllByTestId('open-folder') as [HTMLElement, HTMLElement];
+    const first = one.closest('li')!.textContent!.includes(`${folder}2`) ? `${folder}2` : folder;
+    one.focus();
+    for (const b of [one, one, two]) await fireEvent.click(b);
+    expect(asked).toEqual([first]);
+    expect(one).toHaveAttribute('aria-busy', 'true');
+    expect(two).toHaveAttribute('aria-disabled', 'true');
+    expect(one).toHaveFocus();
+    done();
+    await settle();
+    expect(one).toHaveFocus();
+    await fireEvent.click(two);
+    expect(asked).toHaveLength(2);
+    done();
+    await settle();
+  });
+
+  it('says at the message why the folder does not open', async () => {
+    const fake = withAlarms([kept()]);
+    setIpc(fake);
+    render(Notifications);
+    await screen.findByRole('listitem');
+    const says = async (error: unknown) => {
+      fake.openError = error as never;
+      await fireEvent.click(button()!);
+      return (await within(screen.getByRole('listitem')).findByRole('alert')).textContent;
+    };
+    expect(await says({ kind: 'not_found', message: 'x', code: 'folder_gone' })).toBe('The folder is not there any more.');
+    expect(await says({ kind: 'refused', message: 'x', code: 'folder_refused' })).toBe('blackup does not open this folder: it is not one with files it has kept.');
+    expect(await says({ kind: 'internal', message: 'no program', code: null })).toBe('The folder could not be opened: no program');
+    // in a plain browser there is no such command
+    expect(await says(new TypeError('no shell'))).toBe('The folder could not be opened: no shell');
+    fake.openError = null;
+    await fireEvent.click(button()!);
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+it('a channel without a target says so in the language of the window', async () => {
+  const channels = [
+    { name: 'ntfy', enabled: false, events: [], target: 'https://ntfy.sh (no topic yet)', pending: 0, dropped: 0 },
+    { name: 'mail', enabled: false, events: [], target: 'not set up', pending: 0, dropped: 0 },
+  ];
+  setLanguage('de', '');
+  try {
+    setIpc(makeFakeIpc({ 'GET /v1/notify/status': () => status({ channels, target_codes: { ntfy: 'no-topic', mail: 'not-set-up' } }) }));
+    render(Notifications, { props: { tab: 'channels' } });
+    expect(await screen.findByText('https://ntfy.sh (noch kein Topic)')).toBeInTheDocument();
+    expect(screen.getByText('nicht eingerichtet')).toBeInTheDocument();
+  } finally {
+    setLanguage('en', '');
+  }
 });
 
 describe('Messages: earlier', () => {

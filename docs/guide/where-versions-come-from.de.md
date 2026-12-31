@@ -17,7 +17,7 @@ Die ersten beiden brauchen kein Backup. Der dritte braucht einen Hub mit [einges
 ## Was das für dich heisst
 
 - **Was du selbst änderst oder löschst, bewahrt dein eigenes Gerät nicht auf.** Überschreibst oder löschst du auf dem Laptop eine Datei, behält der Laptop keine Kopie davon. Die anderen Geräte schon, denn dort kommt die Änderung von aussen. Such sie also auf dem anderen Gerät, auf dem Hub oder im Backup.
-- **Ignorierte Dateien haben keine Versionen.** Löschst, verschiebst oder benennst du einen Ordner um, werden ignorierte Dateien darin auf den anderen Geräten gelöscht, und es bleibt keine Version davon. Siehe [Dateien, die nicht synchronisiert werden](ignored-files.de.md).
+- **Ignorierte Dateien haben keine Versionen.** Löschst, verschiebst oder benennst du einen Ordner um, legen die anderen Geräte die ignorierten Dateien darin beiseite, so viele Tage, wie dort Versionen bleiben. In der Liste der früheren Versionen stehen sie nicht: Ein Hinweis unter "Meldungen" sagt, wo sie sind. Siehe [Dateien, die nicht synchronisiert werden](ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst).
 - **Ein Backup ist ein Foto, kein Film.** Es läuft kurz nachdem sich nichts mehr ändert, und bei laufenden Änderungen spätestens alle 6 Stunden. Was zwischen zwei Backups gespeichert und wieder überschrieben wurde, ist in keinem davon.
 - **Alte Backups werden weniger.** Ohne Änderung bleiben alle Backups der letzten 2 Tage, dann eines pro Tag für 7 Tage, eines pro Woche für 4 Wochen und eines pro Monat für 12 Monate.
 - **Versionen auf diesem Gerät brauchen hier Platz.** Sie liegen im Ordner `.stversions` im Pool-Ordner. Dieser Ordner wird nicht synchronisiert.
@@ -28,7 +28,7 @@ Die ersten beiden brauchen kein Backup. Der dritte braucht einen Hub mit [einges
 2. Ändere unter "Frühere Versionen auf diesem Gerät" das Feld "Lokale Versionen behalten (Tage)".
 3. Klicke auf "Speichern".
 
-Die Zahl gilt nur für dieses Gerät. Bei 0 wird nichts aufbewahrt, ausser dem, was ein Zurücksetzen ersetzt. Eine kleinere Zahl löscht ältere Versionen innerhalb einer Stunde.
+Die Zahl gilt nur für dieses Gerät. Bei 0 wird nichts aufbewahrt, ausser dem, was ein Zurücksetzen ersetzt, und beiseitegelegten ignorierten Dateien: Sie bleiben 7 Tage. Eine kleinere Zahl löscht ältere Versionen innerhalb einer Stunde, auch beiseitegelegte ignorierte Dateien.
 
 Auf der Kommandozeile:
 

@@ -2,6 +2,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { type ApiError, backupStatus, hubBackupInfo, remoteInfo, remoteShow } from '../lib/api';
+  import { alarmTitle } from '../lib/alarmText';
   import type { HubBackupView, HubInfoView, RemoteView } from '../lib/gen/model';
   import { t } from '../lib/i18n/index.svelte';
   import { knowAlarms, needs } from '../lib/needs.svelte';
@@ -147,7 +148,7 @@
           {#each bareAlarms as a (a.id)}
             <li class="alarm">
               <div class="wrap">
-                <p class="state"><span class="dot problem" aria-hidden="true"></span><strong><bdi>{a.title}</bdi></strong></p>
+                <p class="state"><span class="dot problem" aria-hidden="true"></span><strong><bdi>{alarmTitle(a)}</bdi></strong></p>
                 {#if !up || needs.hubKept}<p class="muted">{t('needs.hubKept')}</p>{/if}
               </div>
               <a class="btn" href={href('/notifications')}>{t('backup.toMessage')}</a>

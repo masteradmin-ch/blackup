@@ -137,7 +137,7 @@ func TestPauseBothDirections(t *testing.T) {
 	assertFiles(t, map[string]string{"a.txt": "from A", "b.txt": "from B", "old.txt": "changed on A"}, dirA, dirB)
 	assertAbsent(t, dirA, "gone.txt")
 	assertAbsent(t, dirB, "gone.txt")
-	waitIgnores(t, c, []string{dirA, dirB}, "(?d)never", true)
+	waitIgnores(t, c, []string{dirA, dirB}, "never", true)
 	assertConflicts(t, c.Nodes, "proj", 0)
 	// the history has each of the changes once, and no gap (Syncthing calls
 	// a new file modified, too)
@@ -454,7 +454,7 @@ func TestPausedIgnoresHoldAtResume(t *testing.T) {
 	WriteFile(t, filepath.Join(dirA, "b.txt"), "b")
 	resumeNode(t, A)
 	WaitConverged(t, time.Minute, []string{"private"}, dirA, dirB)
-	waitIgnores(t, c, []string{dirA, dirB}, "(?d)private", true)
+	waitIgnores(t, c, []string{dirA, dirB}, "private", true)
 	assertAbsent(t, dirB, "private")
 	if h := historyOf(t, A, "proj"); slices.ContainsFunc(h, func(s string) bool { return strings.Contains(s, "private") }) {
 		t.Fatalf("scanned although ignored: %q", h)

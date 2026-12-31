@@ -249,3 +249,23 @@ func TestFakeNeedPaging(t *testing.T) {
 		t.Fatalf("%+v", r2)
 	}
 }
+
+func TestFakeFolderErrorsAndScanSub(t *testing.T) {
+	f := New("SELF")
+	ctx := context.Background()
+	if _, err := f.FolderErrors(ctx, "nope"); err == nil {
+		t.Fatal("expected error for errors of unknown folder")
+	}
+	f.FoldersM["x"] = syncthing.Folder{ID: "x"}
+	f.ErrorsM["x"] = []syncthing.FolderError{{Path: "a", Error: "e"}}
+	f.OnScanSub = func(folder, sub string) { delete(f.ErrorsM, folder) }
+	if st, err := f.FolderStatus(ctx, "x"); err != nil || st.PullErrors != 1 {
+		t.Fatalf("status = %+v, err = %v", st, err)
+	}
+	if err := f.ScanSub(ctx, "x", "a b"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.FolderErrors(ctx, "x"); err != nil || len(got) != 0 || f.SubScans[0] != "x/a b" {
+		t.Fatalf("errors = %v, scans = %v, err = %v", got, f.SubScans, err)
+	}
+}

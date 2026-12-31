@@ -74,6 +74,7 @@ This is useful for a device without a hub, or to hear about a full disk on this 
 - A pool is suddenly empty or much smaller
 - Less than 10 % of a disk is free
 - Syncing has been paused for over 24 hours, or did not start again after a pause
+- A hint: ignored files were [moved aside](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it), because their folder was deleted or renamed on another device
 - If you want: a device has not been seen for a long time. Turn it on per device: `blackup notify stale laptop 3d`
 
 Each alarm is sent once, and "Resolved: …" when it is over. The limits are under "When something is reported", on the command line `blackup notify set --alarm-after 6h --disk-min-free 10% --remind 1d`.

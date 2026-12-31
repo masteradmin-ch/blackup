@@ -11,12 +11,12 @@ Everything here works in a terminal. `blackup <command> --help` shows all option
 | `blackup status` | service, Syncthing and all pools |
 | `blackup pause [--for 1h\|--until 18:00]` / `resume` | stop syncing on this device for a while ([details](../operation.md#6-pausing)) |
 | `blackup pool list` / `show <pool>` | overview / details including members |
-| `blackup pool create <name> --path <folder>` | create a pool, print the code |
+| `blackup pool create <name> --path <folder> [--software]` | create a pool, print the code (`--software`: do not sync folders named `build`, `dist` and `target`) |
 | `blackup pool join <code>\|- [--path <folder>] [--name <n>]` | join a pool (`-`: code from standard input; default folder `~/blackup/<pool>`; `--name`: other local name) |
 | `blackup pool invite <pool>` | show the current code |
 | `blackup pool open` / `close <pool>` | allow / block joining |
-| `blackup pool leave <pool>` | leave (files stay) |
-| `blackup pool remove <pool> <device>` | remove a device, the code is renewed |
+| `blackup pool leave <pool> [--yes]` | leave (files stay); asks first in a terminal, `--yes` skips the question |
+| `blackup pool remove <pool> <device> [--yes]` | remove a device, the code is renewed; asks first in a terminal, `--yes` skips the question |
 | `blackup pool conflicts <pool>` | files changed on two devices at once; `… resolve` goes through them |
 | `blackup pool ignores <pool>` | the [ignore list](ignored-files.md): what is not synced |
 | `blackup pool ignores <pool> add <pattern>…` / `remove <pattern>…` / `edit` | change it; `edit` opens the whole list in `$VISUAL` or `$EDITOR`, otherwise `vi` |

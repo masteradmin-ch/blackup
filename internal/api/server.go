@@ -78,7 +78,7 @@ func (s *Server) Handler() http.Handler {
 		if err := decode(r, &req); err != nil {
 			return nil, err
 		}
-		return s.svc.Pool.CreatePool(r.Context(), req.Name, req.Path)
+		return s.svc.Pool.CreatePool(r.Context(), req.Name, req.Path, req.Software)
 	}))
 	mux.Handle("POST /v1/join", s.h(func(r *http.Request) (any, error) {
 		var req model.JoinRequest

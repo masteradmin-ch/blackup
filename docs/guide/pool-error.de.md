@@ -4,7 +4,7 @@
 
 Das brauchst du, wenn ein Pool "Ordnerfehler" oder "Vielleicht entfernt" zeigt oder in der Übersicht steht, dass mit ihm etwas nicht stimmt.
 
-Solange der Fehler da ist, rührt blackup die Dateien dieses Pools nicht an. Die anderen Pools laufen weiter.
+Solange der Fehler da ist, rührt blackup die Dateien dieses Pools nicht an. Die anderen Pools laufen weiter. Es gibt eine Ausnahme: Bleibt nur ein gelöschter Ordner stehen, läuft auch der Rest des Pools weiter.
 
 ## Die Meldung ansehen
 
@@ -20,6 +20,7 @@ Solange der Fehler da ist, rührt blackup die Dateien dieses Pools nicht an. Die
 | etwas mit `permission denied` | blackup darf dort nicht lesen oder schreiben. | Gib den Ordner wieder deinem Benutzer: `sudo chown -R "$USER" /home/you/documents` |
 | etwas mit `insufficient space` oder `no space left` | Die Platte ist voll. | Schaff Platz. Danach geht es von selbst weiter. |
 | `pool paused: …` | Der Ordner liegt jetzt in einem anderen Pool oder an einem geschützten Ort, zum Beispiel weil eine Verknüpfung geändert wurde. | Mach diese Änderung rückgängig. Der Pool läuft von selbst weiter. |
+| `cannot keep ignored files of …`, `… was deleted on another device but stays here …` oder `files that were moved aside …` | Ein Ordner wurde auf einem anderen Gerät gelöscht, und ignorierte Dateien darin sind hier im Weg. | [Ein gelöschter Ordner bleibt stehen](states-and-messages.de.md#ein-gelöschter-ordner-bleibt-stehen) |
 | `cannot read pool ledger; …` oder `stored invite is unreadable; …` | Die Liste der Geräte im Pool ist nicht vollständig angekommen. | Schalte ein anderes Gerät des Pools ein und warte. Bleibt es so, schau ins [Log](something-is-wrong.de.md#das-log). |
 | `own pool log is missing or behind, appends are refused: …` | Eine Datei mit blackups eigenen Notizen wurde gelöscht oder ist zu alt. | Verlasse den Pool und tritt mit einem neuen Code wieder bei. Deine Dateien bleiben. Der sorgfältige Weg ohne Verlassen steht unter [Betrieb, vollständig](../operation.de.md#55-ein-pool-zeigt-einen-fehler). |
 

@@ -40,7 +40,7 @@ The menu of the tray icon shows the same words.
 | | `sync-waiting` | Just joined, waiting for the list of files. |
 | "Joining" | `waiting-for-member` | Waiting for a device that lets this one in. |
 | "Not admitted" | status `rejected` | This device was not let in. [What to do](joining-does-not-finish.md) |
-| "Folder error" | `error` | The folder cannot be used. [What to do](pool-error.md) |
+| "Folder error" | `error` | The folder cannot be used: [What to do](pool-error.md). Or a [deleted folder stays](#a-deleted-folder-stays) here. |
 | "Possibly removed" | `removed (provisional)` | Another device says that this one was removed. [What to do](pool-error.md#possibly-removed) |
 | "Paused" | `paused` | This device is paused. |
 | "Paused, needs you" | `paused` | Paused, and something waits for you as well. |
@@ -49,6 +49,24 @@ The menu of the tray icon shows the same words.
 | "Unknown" | `unknown` | blackup does not know, for example because Syncthing is not running. |
 
 "Open for new devices" and "Closed for new devices" say whether somebody with an invite code can join.
+
+### A deleted folder stays
+
+If a folder is deleted, renamed or moved on another device, blackup moves the [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) in it aside on this one. If something goes wrong, the pool shows one of these messages. Everything else in the pool goes on syncing.
+
+| Message | What it means | What to do |
+|---|---|---|
+| `cannot keep ignored files of "House": …` | The files in `House` cannot be moved aside. The reason is at the end. | See below. |
+| `"House" was deleted on another device but stays here: …` | Something ignored is in `House`, but blackup does not find it. | Move what you need out of `House`, then delete `House` on this device. |
+| `files that were moved aside are not safe yet: …` | Files were moved aside, but some look like earlier versions, and Syncthing may delete them. blackup tries again every 10 minutes. | Copy the folder `.stversions/.blackup-ignored` to a place outside the pool. |
+
+For the first message, look at the reason:
+
+- `permission denied`: the folder belongs to another user. Give it back to yours: `sudo chown -R "$USER" /home/you/Documents/House`. blackup tries again after 10 minutes.
+- `is on another file system or mounted there`: another disk or another folder is mounted inside `House`. Unmount it.
+- Something else, or the message stays: move what you need out of `House` yourself, then delete `House` on this device.
+
+When the cause is gone, the message disappears by itself. That can take up to about an hour.
 
 ## States of a backup
 
@@ -64,7 +82,7 @@ The menu of the tray icon shows the same words.
 
 ## Messages
 
-These are the titles of messages, in the window under "Messages", by email and on the phone. They are always in English. "Documents" and "home-server" stand for your names.
+These are the titles of messages, in the window under "Messages", by email and on the phone. The window shows them in its own language; by email and on the phone they are always in English. "Backup settings of … changed", "Resolved: …" and "Reminder: …" are only sent and do not appear in the window. "Documents" and "home-server" stand for your names.
 
 | Title | What to do |
 |---|---|
@@ -77,6 +95,7 @@ These are the titles of messages, in the window under "Messages", by email and o
 | "Syncing on laptop has been paused for over 24 hours" | Resume, or leave it if you meant it. |
 | "Syncing on laptop has not started again after a pause" | [blackup does not start](does-not-start.md#after-a-pause) |
 | "laptop has not been seen for over 3 days" | A hint: switch it on once in a while, or remove it from the pool. |
+| "Files of Documents that are not synced were kept" | A hint: a folder was deleted or renamed on another device, and ignored files were in it. The text says where they are now and until when. If you need them, [get them back](ignored-files.md#get-the-files-back). |
 | "Backup settings of Documents changed" | A hint: another device has changed them. If it was not you, look which device it was. |
 | "Notifications are off: the notification settings file is invalid" | Set up the ways again: [Get told when something is wrong](alerts.md) |
 | "The alarm log cannot be used", "The alarm log could not be read; earlier alarms are not shown" | Check disk space and permissions of `~/.local/state/blackup/notify`. |

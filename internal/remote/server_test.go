@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/masteradmin-ch/blackup/internal/model"
+	"github.com/masteradmin-ch/blackup/internal/notify"
 	"github.com/masteradmin-ch/blackup/internal/version"
 	"github.com/masteradmin-ch/blackup/internal/versions"
 )
@@ -500,9 +501,11 @@ type pausedHub struct{ *hub }
 
 func (p pausedHub) NotifyStatus(context.Context) (model.NotifyStatusView, error) {
 	return model.NotifyStatusView{Alarms: []model.AlarmView{
-		{ID: "aaaa0010", Key: "pause:device", Title: "Syncing on vps has been paused for over 24 hours", Text: "Resume it in blackup or with 'blackup resume'."},
+		{ID: "aaaa0010", Key: "pause:device", Title: "Syncing on vps has been paused for over 24 hours", Text: "Resume it in blackup or with 'blackup resume'.",
+			Code: model.AlarmPausedLong, Args: map[string]string{"device": "vps"}},
 		{ID: "aaaa0011", Key: "pause:other", Title: "not listed"},
-		{ID: "aaaa0012", Key: "pause:syncthing", Title: "Syncing on vps has not started again after a pause", Text: "See 'blackup status'."},
+		{ID: "aaaa0012", Key: "pause:syncthing", Title: "Syncing on vps has not started again after a pause", Text: "See 'blackup status'.",
+			Code: model.AlarmPauseStuck, Args: map[string]string{"device": "vps"}},
 	}}, nil
 }
 
@@ -522,6 +525,44 @@ func TestServerShowsThePausedHub(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	if a := st.Alarms[0]; a.ID != "aaaa0010" || a.Title != "Syncing on vps has been paused for over 24 hours" || a.Text != "Resume it on the hub with 'blackup resume'." {
+		t.Fatalf("%+v", a)
+	}
+	// the window goes by the code and on_hub, and has the same words: alarm.….textHub in gui/src/lib/i18n
+	if a, b := st.Alarms[0], st.Alarms[1]; a.Code != model.AlarmPausedLong || b.Code != model.AlarmPauseStuck || a.Args["device"] != "vps" ||
+		b.Text != "Syncthing does not run on the hub, so nothing is synced through it. See 'blackup status' on the hub." {
+		t.Fatalf("%+v %+v", a, b)
+	}
+}
+
+// ignoredHub has a hint about files that were moved aside on the hub.
+type ignoredHub struct{ *hub }
+
+func (h ignoredHub) NotifyStatus(context.Context) (model.NotifyStatusView, error) {
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	var v model.NotifyStatusView
+	for i, pool := range []string{"abcd2345abcd2345", "zzzz2345zzzz2345"} {
+		set := model.AsideSet{PoolID: pool, Pool: "p", Folder: "/srv/p/.stversions/.blackup-ignored/20261231-120000", Paths: []string{"House"}, At: at, Until: at.Add(7 * 24 * time.Hour)}
+		for key, c := range notify.IgnoredConditions([]model.AsideSet{set}, at) {
+			v.Alarms = append(v.Alarms, model.AlarmView{ID: fmt.Sprintf("aaaa002%d", i), Key: key, PoolID: c.PoolID, Severity: c.Severity, Title: c.Title, Text: c.Text, Code: c.Code, Args: c.Args})
+		}
+	}
+	return v, nil
+}
+
+// Members of the pool see the hub's hint, with its code; "here" would be
+// read as their own device.
+func TestServerShowsFilesKeptOnTheHub(t *testing.T) {
+	s := newServer(&hub{})
+	s.Notify = ignoredHub{&hub{}}
+	var out bytes.Buffer
+	if err := s.Serve(context.Background(), lap, model.RemoteRequest{Op: "alarms"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var st model.NotifyStatusView
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil || len(st.Alarms) != 1 {
+		t.Fatalf("%s %v", out.String(), err)
+	}
+	if a := st.Alarms[0]; a.Code != model.AlarmIgnoredKept || a.Args["path"] != "House" || strings.Contains(a.Text, "here") || !strings.Contains(a.Text, "They are kept on the hub until 2027-01-0") {
 		t.Fatalf("%+v", a)
 	}
 }

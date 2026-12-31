@@ -46,19 +46,17 @@ const (
 // now. While Syncthing is not ready the client is blocked, so that nobody
 // waits for it or mistakes its silence for an answer.
 type engine struct {
-	bin, home string
-	sup       *syncthing.Supervisor
-	client    *syncthing.Client // everyone's
-	options   map[string]any
-	paused    func() bool
-	until     func() *time.Time // when the pause ends; nil: not by itself, or not paused
-	expire    func() bool       // whether a pause has run out since the last call
-	before    func()            // called before Syncthing is started after a pause
-	started   func()            // Syncthing runs again after a pause; nobody has asked it yet
-	changed   func()            // something may be different now
-	log       *slog.Logger
+	sup     *syncthing.Supervisor
+	client  *syncthing.Client // everyone's
+	options map[string]any
+	paused  func() bool
+	until   func() *time.Time // when the pause ends; nil: not by itself, or not paused
+	expire  func() bool       // whether a pause has run out since the last call
+	started func()            // Syncthing runs again after a pause; nobody has asked it yet
+	changed func()            // something may be different now
+	log     *slog.Logger
 
-	self string        // this device; set before run
+	self string        // this device, by its certificate; set before connect
 	poke chan struct{} // look at paused now
 	done chan struct{} // run has ended
 
@@ -121,11 +119,6 @@ func (e *engine) connect(ctx context.Context) error {
 	// the home directory's own certificate, never from the network. The
 	// shared client is pinned to it (ExpectDeviceID), but that alone would
 	// only refuse single answers, not this process.
-	if e.self == "" {
-		if e.self, err = syncthing.DeviceIDOf(ctx, e.bin, e.home); err != nil {
-			return fmt.Errorf("verify syncthing device id: %w", err)
-		}
-	}
 	if got != e.self {
 		return fmt.Errorf("syncthing API answered as device %q, but this home's certificate is device %q (%w)", got, e.self, errWrongDevice)
 	}
@@ -218,7 +211,6 @@ func (e *engine) start(ctx context.Context) {
 	err := e.err // stays until the start succeeds
 	e.mu.Unlock()
 	e.set(engineChanging, err) // from here on a pause has something to stop
-	e.before()
 	before := e.sup.State().Restarts
 	e.sup.Resume()
 	cctx, cancel := context.WithCancel(ctx)

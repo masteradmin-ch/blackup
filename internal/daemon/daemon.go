@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -162,34 +163,26 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	client := syncthing.NewUnixClient(sup.GUISocket(), sup.APIKey)
 	var mgr *pool.Manager // made below, before eng.run calls it
 	eng := newEngine(&engine{
-		bin: cfg.SyncthingPath, home: paths.SyncthingHome, sup: sup, client: client, options: SyncthingOptions(cfg),
+		sup: sup, client: client, options: SyncthingOptions(cfg),
 		paused: pz.Active, until: func() *time.Time { return pz.View().Until }, expire: pz.Expire,
-		before: func() { mgr.WriteIgnores() }, started: func() { mgr.SyncthingStarted() }, changed: func() { nudge(kick) },
+		started: func() { mgr.SyncthingStarted() }, changed: func() { nudge(kick) },
 		log: log.With("component", "engine"),
 	})
 	pauseView := func() model.PauseView { return eng.pauseView(pz.View()) }
+	// From the certificate, before Syncthing starts: the pools need it to write
+	// the ignores first, and connect compares it with who answers.
+	if eng.self, err = syncthing.DeviceIDOf(ctx, cfg.SyncthingPath, paths.SyncthingHome); err != nil {
+		return startupErr(ctx, fmt.Errorf("verify syncthing device id: %w", err))
+	}
 	startPaused := pz.Active()
 	// A pause that ran out while the daemon was off ends like any other: the
-	// engine stores its end, writes the ignores and starts Syncthing. Here it is
-	// only looked at: if this start fails, the next one must find it again.
+	// engine stores its end and starts Syncthing. Here it is only looked at: if
+	// this start fails, the next one must find it again.
 	afterPause := startPaused || pz.RanOut()
 	if afterPause {
 		// Syncthing is first started, and then checked, when the pause ends.
-		if eng.self, err = syncthing.DeviceIDOf(ctx, cfg.SyncthingPath, paths.SyncthingHome); err != nil {
-			return startupErr(ctx, err)
-		}
 		sup.Suspend(ctx)
 		eng.set(engineStopped, nil)
-	}
-	supCtx, stopSup := context.WithCancel(context.Background())
-	supDone := make(chan struct{})
-	go func() { sup.Run(supCtx); close(supDone) }()
-	defer func() { stopSup(); <-supDone }() // also on early error returns
-	if !afterPause {
-		if err := eng.connect(ctx); err != nil {
-			return startupErr(ctx, err)
-		}
-		eng.open()
 	}
 	self := eng.self
 	st, err := store.Open(paths.StateFile)
@@ -211,6 +204,19 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 		Pause:              pauseView, Paused: pz.Active, ResumedAt: pz.ResumedAt, Ready: eng.ready,
 		Log: log.With("component", "pool"),
 	})
+	// Syncthing scans as soon as it starts, before the first tick could give it
+	// the ignores.
+	sup.Before = mgr.WriteIgnores
+	supCtx, stopSup := context.WithCancel(context.Background())
+	supDone := make(chan struct{})
+	go func() { sup.Run(supCtx); close(supDone) }()
+	defer func() { stopSup(); <-supDone }() // also on early error returns
+	if !afterPause {
+		if err := eng.connect(ctx); err != nil {
+			return startupErr(ctx, err)
+		}
+		eng.open()
+	}
 	// Notifications come before the backup manager, which reports its
 	// alarms into their Center. Like backup, they never stop the daemon: a
 	// broken notify.json or alarms.jsonl is handled inside the service; only
@@ -219,7 +225,7 @@ func Run(ctx context.Context, paths config.Paths, log *slog.Logger) error {
 	// made below; they call it only at run time (spec §6.4 "Vom Client").
 	var vs *versions.Service
 	nt, err := newNotify(notify.Deps{
-		Dir: paths.NotifyDir(), DeviceName: cfg.DeviceName, Devices: mgr, DiskPaths: diskPaths(paths, mgr),
+		Dir: paths.NotifyDir(), DeviceName: cfg.DeviceName, Devices: mgr, DiskPaths: diskPaths(paths, mgr), Aside: mgr.AsideSets,
 		Hub:   notifyHub(func() *versions.Service { return vs }),
 		Pause: pauseView, ResumedAt: func() time.Time { return eng.later(pz.ResumedAt()) },
 		Log: log.With("component", "notify"),

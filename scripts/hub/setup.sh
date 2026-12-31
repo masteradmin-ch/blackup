@@ -6,8 +6,8 @@
 #                        [--address <ip>] [--name <device-name>] [--dry-run]
 #
 # Idempotent: run it again to update binaries and restart the service; config
-# and pool data stay. Runs as the instance's service user (see
-# create-service-user.sh); needs no sudo.
+# and pool data stay, without --name the device name too. Runs as the
+# instance's service user (see create-service-user.sh); needs no sudo.
 # See docs/hub.md.
 set -euo pipefail
 self=$(readlink -f "$0")
@@ -16,7 +16,6 @@ usage() { sed -n '2,11p' "$self" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 # shellcheck source=scripts/hub/lib.sh
 . scripts/hub/lib.sh
 parse_args "$@"
-NAME=${NAME:-$DEFAULT_NAME}
 
 log "build blackup for linux/amd64"
 GOOS=linux GOARCH=amd64 make build
@@ -57,7 +56,10 @@ python3 - \"\$cfg\" \"\$HOME/$BIN_REL/syncthing\" <<'__PY__'
 import json, os, sys
 path, st = sys.argv[1], sys.argv[2]
 cfg = json.load(open(path)) if os.path.exists(path) else {}
-cfg.update({$listen \"syncthing_path\": st, \"device_name\": \"$NAME\"})
+cfg.update({$listen \"syncthing_path\": st})
+# without --name (empty) a hub keeps the name it has
+if \"$NAME\" or not cfg.get(\"device_name\"):
+    cfg[\"device_name\"] = \"$NAME\" or \"$DEFAULT_NAME\"
 tmp = path + '.new'
 with open(tmp, 'w') as f:
     json.dump(cfg, f, indent=2)

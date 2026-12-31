@@ -1,4 +1,4 @@
-<!-- Everything that is set for this device or this window, on one page. /device and /traffic lead to their section. -->
+<!-- Everything that is set for this device or this window, on one page. /device, /updates and /traffic lead to their section. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -59,7 +59,7 @@
   <div data-section="device"><Device /></div>
   <GuiSettings>
     {#snippet middle()}
-      <Updates />
+      <div data-section="updates"><Updates /></div>
       <div data-section="traffic"><Traffic /></div>
     {/snippet}
   </GuiSettings>

@@ -162,6 +162,7 @@ type Supervisor struct {
 	Log        *slog.Logger
 	MinBackoff time.Duration // default 1s
 	MaxBackoff time.Duration // default 60s
+	Before     func()        // called before every start, also after a crash; optional
 
 	mu        sync.Mutex
 	state     State
@@ -297,6 +298,13 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		child, ok := s.next(ctx)
 		if !ok {
 			return nil
+		}
+		if s.Before != nil {
+			s.Before()
+			if child.Err() != nil { // suspended or stopped meanwhile
+				backoff = minB
+				continue
+			}
 		}
 		started := time.Now()
 		err := s.runOnce(child)

@@ -929,10 +929,100 @@ export interface PoolEvent {
 export const SeverityAlarm = "alarm";
 export const SeverityHint = "hint";
 /**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmDiskLow = "disk-low";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmDeviceStale = "device-stale";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmPausedLong = "paused-long";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmPauseStuck = "pause-stuck";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmNotifyConfig = "notify-config";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmLog = "alarm-log"; // cannot be used
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmLogRead = "alarm-log-read"; // could not be read, a new one was started
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmBackupConfig = "backup-config";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmBackupStatusFile = "backup-status-file";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmBackupConfigError = "backup-config-error";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmBackupSuspicious = "backup-suspicious";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmBackupFailing = "backup-failing";
+/**
+ * Codes of alarms and hints, by which the window finds its own words. Title and
+ * Text are for everybody else, and for a window that does not know the code.
+ */
+export const AlarmIgnoredKept = "ignored-kept";
+export const AlarmCodes = {
+  'alarm-log': [],
+  'alarm-log-read': [],
+  'backup-config': [],
+  'backup-config-error': ['pool'],
+  'backup-failing': ['pool'],
+  'backup-status-file': ['pool'],
+  'backup-suspicious': ['pool'],
+  'device-stale': ['device', 'duration'],
+  'disk-low': ['device'],
+  'ignored-kept': ['folder', 'more', 'path', 'pool', 'until'],
+  'notify-config': [],
+  'pause-stuck': ['device'],
+  'paused-long': ['device'],
+} as const;
+export type AlarmCode = keyof typeof AlarmCodes;
+/**
+ * Codes of NotifyStatusView.TargetCodes.
+ */
+export const TargetNotSetUp = "not-set-up";
+/**
+ * Codes of NotifyStatusView.TargetCodes.
+ */
+export const TargetNoTopic = "no-topic";
+/**
  * AlarmCondition is a problem a checker currently sees; notify turns it
  * into an alarm (Phase-3 spec §6.4). Since is when the problem began, if
  * the checker knows it (e.g. the first failed backup); it is kept apart from
- * Text so every reader shows it in its own time zone (G13).
+ * Text so every reader shows it in its own time zone (G13). Code and Args say
+ * the same as Title and Text for the window (see AlarmCodes).
  */
 export interface AlarmCondition {
   severity: string;
@@ -940,6 +1030,8 @@ export interface AlarmCondition {
   text: string;
   pool_id?: string;
   since?: string /* RFC 3339 */;
+  code?: string;
+  args?: { [key: string]: string};
 }
 /**
  * AlarmView is one alarm as the API shows it (spec §6.4). LastCheck is when
@@ -947,7 +1039,8 @@ export interface AlarmCondition {
  * marks an alarm of the hub that a client lists next to its own (F16).
  * Since is when the problem began (AlarmCondition.Since); unset when the
  * checker does not know it or the daemon predates it (an older daemon may
- * still name the start in Text).
+ * still name the start in Text). Code and Args are from AlarmCodes; daemons
+ * before API level 7 do not send them, and later ones may know more codes.
  */
 export interface AlarmView {
   id: string;
@@ -962,6 +1055,8 @@ export interface AlarmView {
   last_check?: string /* RFC 3339 */;
   on_hub?: boolean;
   since?: string /* RFC 3339 */;
+  code?: string;
+  args?: { [key: string]: string};
 }
 /**
  * ChannelView is a notification channel without its secrets: Target names
@@ -991,7 +1086,9 @@ export interface StaleView {
  * NotifyStatusView is `blackup notify status`. ConfigError is set while
  * notify.json cannot be loaded (all channels off, settings refused). On a
  * client that asks a hub, the hub's alarms are in Alarms (OnHub) and
- * HubError says why the hub could not be asked.
+ * HubError says why the hub could not be asked. TargetCodes says, by the name of
+ * the channel, why Target names no target (TargetNotSetUp, TargetNoTopic); it has
+ * no entry where there is one.
  */
 export interface NotifyStatusView {
   channels: ChannelView[];
@@ -1002,6 +1099,7 @@ export interface NotifyStatusView {
   stale: StaleView[];
   config_error?: string;
   hub_error?: string;
+  target_codes?: { [key: string]: string};
 }
 export interface NotifyAckRequest {
   id?: string;
@@ -1094,6 +1192,11 @@ export interface PauseRequest {
 export interface CreatePoolRequest {
   name: string;
   path: string;
+  /**
+   * Software leaves the build folders of software projects out, too. From API
+   * level 7 on; daemons before that refuse the field, so it is sent only when set.
+   */
+  software?: boolean;
 }
 export interface JoinRequest {
   code: string;
@@ -1500,7 +1603,7 @@ export interface RemoteView {
  * §4.2). Daemons before Phase 4 do not send api_level, which counts as 1.
  * Raise it whenever the GUI starts to rely on a new endpoint or field.
  */
-export const APILevel = 6;
+export const APILevel = 7;
 /**
  * Overall states of WatchSummary; "daemon down" exists only in the GUI.
  */

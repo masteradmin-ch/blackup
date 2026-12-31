@@ -106,6 +106,11 @@ type Manager struct {
 	syncthingSince time.Time
 	// deviceStats is Syncthing's last answer, shown while paused.
 	deviceStats map[string]syncthing.DeviceStat
+	// clearable: the pools whose way may be cleared after this Tick;
+	// asideIssues: pool ID -> what could not be moved aside (see clearWay).
+	clearable   []store.Pool // nil: not known
+	asideIssues map[string][]string
+	clear       clearing
 }
 
 func NewManager(d Deps) *Manager {
@@ -141,6 +146,8 @@ func NewManager(d Deps) *Manager {
 		lastChange:    map[string]time.Time{},
 		contentWait:   map[string]*contentWait{},
 		started:       d.Now(),
+		asideIssues:   map[string][]string{},
+		clear:         newClearing(d),
 	}
 }
 
@@ -360,7 +367,8 @@ func (m *Manager) memberPool(ref string) (store.Pool, *ledger.Ledger, ledger.Poo
 }
 
 // CreatePool creates a new pool on folder path and returns its first invite code.
-func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.CreateResult, error) {
+// With software, the build folders of software projects are ignored, too.
+func (m *Manager) CreatePool(ctx context.Context, name, path string, software bool) (model.CreateResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.ready(); err != nil {
@@ -402,8 +410,12 @@ func (m *Manager) CreatePool(ctx context.Context, name, path string) (model.Crea
 		rollback()
 		return model.CreateResult{}, err
 	}
+	ignores := slices.Clone(DefaultIgnores)
+	if software {
+		ignores = append(ignores, SoftwareIgnores...)
+	}
 	ev, err := m.appendOwn(ctx, id, ledger.TypeCreated, ledger.CreatedData{
-		Name: name, Secret: secret, Ignores: slices.Clone(DefaultIgnores), CreatorName: m.cfg.DeviceName,
+		Name: name, Secret: secret, Ignores: ignores, CreatorName: m.cfg.DeviceName,
 	})
 	if err != nil {
 		rollback()
@@ -692,11 +704,12 @@ func (m *Manager) summarize(ctx context.Context, p store.Pool, st ledger.PoolSta
 	if stErr != nil {
 		s.Error = stErr.Error()
 	} else {
-		s.Ignores = append([]string{}, st.Ignores...)
+		s.Ignores = shownList(st.Ignores)
 	}
 	if issues := m.issues[p.ID]; len(issues) > 0 {
 		s.Error = joinErrors(issues...) // includes the ledger error when that is the cause
 	}
+	s.Error = joinErrors(append([]string{s.Error}, m.asideIssues[p.ID]...)...)
 	for id := range st.Members {
 		if id != m.d.Self && conns[id].Connected {
 			s.Online++

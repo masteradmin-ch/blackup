@@ -40,4 +40,4 @@ The second command lists the states. Copy the text from the column `ID` into the
 - **"Nothing found."** Try a shorter part of the name. If it still does not appear, the file may have been deleted before the first backup, or its versions have expired. See [Where versions come from](where-versions-come-from.md).
 - **The search finds only a few files.** Without a hub, blackup knows only what this device kept, and it keeps nothing that you deleted on it yourself. Look on another device of the pool: it has kept the file. See [Without the hub](without-the-hub.md).
 - **"Not possible right now: the hub cannot be reached."** The state lies on the hub or in the backup. Try again when the hub is reachable. See [Earlier versions are missing](versions-missing.md).
-- **The file was never in the pool.** Files that match the ignore list are not synced and have no versions. See [Files that are not synced](ignored-files.md).
+- **The file was never in the pool.** Files that match the ignore list are not synced and have no versions. If their folder was deleted on another device, you may still [get them back](ignored-files.md#get-the-files-back) for a few days.

@@ -67,6 +67,8 @@ installed /home/you/.local/bin/blackup-gui (menu entry: blackup; it adds its own
 daemon restarted (systemd user unit blackup)
 ```
 
+Fehlt etwas, steht es in den letzten Zeilen: `Missing: Syncthing 2 …` heisst zurück zu Schritt 1, und `The window needs glibc 2.39 …` heisst, dass dieses System für das Fenster zu alt ist. Installiert ist blackup in beiden Fällen.
+
 Der "daemon" ist der Teil von blackup, der im Hintergrund arbeitet. Ab jetzt startet er, wenn du dich anmeldest, und läuft, solange du angemeldet bist.
 
 **Ohne das Fenster**, zum Beispiel auf einem Server oder einem älteren System:
@@ -85,7 +87,7 @@ Das sieht so aus (die Kommandozeile spricht Englisch):
 
 ```
 Device:    laptop (2BGCBH4-…)
-Version:   blackup v0.8.0
+Version:   blackup v0.8.1
 Syncthing: v2.2.0 running (pid 2750), 0 restart(s)
 
 No pools yet. Create one with: blackup pool create <name> --path <dir>
@@ -102,9 +104,9 @@ Weiter: [Dein erster Pool](first-pool.de.md)
 ## Was schiefgehen kann
 
 - **`blackup: command not found`.** Dein Terminal sucht noch nicht im Ordner `~/.local/bin`. Melde dich ab und wieder an. Hilft das nicht, führe `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile` aus und melde dich noch einmal neu an.
-- **`blackup daemon is not running`.** Meist fehlt Syncthing oder es ist zu alt. Das Installationsskript prüft das nicht. Führe `syncthing --version` aus und wiederhole Schritt 1. blackup versucht es alle paar Sekunden neu und startet dann von selbst. Den Grund zeigt `journalctl --user -u blackup -n 20`. Mehr: [blackup startet nicht](does-not-start.de.md).
+- **`blackup daemon is not running`.** Meist fehlt Syncthing oder es ist zu alt. Das Installationsskript sagt das in seinen letzten Zeilen. Führe `syncthing --version` aus und wiederhole Schritt 1. blackup versucht es alle paar Sekunden neu und startet dann von selbst. Den Grund zeigt `journalctl --user -u blackup -n 20`. Mehr: [blackup startet nicht](does-not-start.de.md).
 - **`curl: command not found`.** Installiere es: `sudo apt-get install curl` oder `sudo dnf install curl`.
-- **Das Fenster geht nicht auf.** Starte es im Terminal, dann siehst du die Meldung: `~/.local/bin/blackup-gui`. `GLIBC_2.39 not found` heisst, dass dein System für das Fenster zu alt ist. Die Kommandozeile geht trotzdem. Mehr: [Symbol neben der Uhr und Fenster](tray-and-window.de.md).
+- **Das Fenster geht nicht auf.** Starte es im Terminal, dann siehst du die Meldung: `~/.local/bin/blackup-gui`. `GLIBC_2.39 not found` heisst, dass dein System für das Fenster zu alt ist (auch das Installationsskript sagt das). Die Kommandozeile geht trotzdem. Mehr: [Symbol neben der Uhr und Fenster](tray-and-window.de.md).
 - **Unter GNOME siehst du kein Symbol.** GNOME zeigt solche Symbole nur mit einer Erweiterung, siehe [Tray-Symbol](tray-icon.de.md).
 - **`no systemd user session`.** Dein System startet Programme auf andere Art, zum Beispiel in einem Container. Starte blackup dann mit "blackup starten" im Fenster oder wie unter [Ohne systemd](other-ways-to-install.de.md#ohne-systemd) beschrieben.
 - **Du verwendest selbst schon Syncthing.** Beide wollen den Port 22000 (ein Port ist ein nummerierter Eingang für Netzwerkverbindungen). Sie können nebeneinander laufen, aber gib blackup einen anderen: [Geräte finden sich nicht](devices-do-not-connect.de.md).

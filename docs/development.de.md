@@ -107,7 +107,11 @@ Auf Fedora kommt `WebKitWebDriver` aus `webkitgtk6.0`; es steuert die
 **Unit-Tests** brauchen kein Syncthing: `pool` hängt nur vom
 Syncthing-Interface ab, darum laufen Reconciler, Beitrittswächter und
 Anwendungsfälle gegen einen Fake; `internal/borg` hat ein `borgfake` im
-Speicher mit echter Prune-Semantik.
+Speicher mit echter Prune-Semantik. Tests der Wiederherstellung an Ort und Stelle
+brauchen Dateien ohne Namen (`O_TMPFILE`) und werden übersprungen, wo der
+Temp-Ordner keine kann, etwa auf dem Overlay eines Containers; setze `TMPDIR` dann
+auf einen Ordner auf ext4, btrfs oder tmpfs. Mit `BLACKUP_TEST_NEED_TMPFILE=1`,
+wie in der CI, schlagen sie fehl, statt übersprungen zu werden.
 
 **Integrationstests** (`test/integration/`) starten vollständige Knoten, jeden
 mit eigenem `BLACKUP_HOME` in Temp-Ordnern. Jede Verbindung läuft über einen
@@ -128,13 +132,14 @@ flattern und drosseln kann, ohne root-Rechte.
 | `update_test.go` | `blackup update`: installieren und neu starten, zurückgehen, wenn der neue Daemon endet, stumm bleibt oder die Konfiguration geändert hat |
 | `join_status_test.go` | ein neues Mitglied gilt nicht als synchron, bevor die Dateiliste da ist; ein leerer Pool |
 | `conflict_resolve_test.go` | welches Gerät ein Konflikt nennt, die geltende Version behalten, die andere nehmen, eine Datei ändert sich inzwischen, behaltene Kopien überstehen das Aufräumen |
+| `ignored_test.go` | ignorierte Dateien in einem Ordner, der auf einem anderen Gerät gelöscht, umbenannt oder verschoben wird: beiseitegelegt, auch während ein Programm schreibt, nach einer Pause, mit einer Ausnahme in der Liste; Syncthings Aufräumen lässt sie in Ruhe; zusammen mit dem Release davor (`make integration-prev`) |
 | `prev_test.go` (`make integration-prev`) | zusammen mit dem Release davor: neuer Client und alter Hub, alter Client und neuer Hub, zurückgehen und wiederkommen |
 | `watch_test.go` | **W1–W2**: der Watch-Stream schickt Änderungen, endet beim Herunterfahren und bekommt ein neues `boot` |
 | `remotesettings_test.go` | **R1–R2**: Remote-Einstellungen für die Sicherung abgelehnt bzw. innerhalb der Grenzen erlaubt |
 
 **GUI-WebDriver-Tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
 `stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`, `stage5-explorer.e2e.ts`,
-`stage6-explorer-window.e2e.ts`)
+`stage6-explorer-window.e2e.ts`, `stage7-layout.e2e.ts`, `stage8-messages.e2e.ts`)
 starten zwei Test-Daemons auf freien Loopback-Ports (nie 22000) unter einem
 gemeinsamen Temp-Ordner, der am Ende gelöscht wird, und steuern die Debug-App
 über `tauri-driver`: Übersicht, Pool erstellen und beitreten mit
@@ -143,7 +148,12 @@ Ausschlussliste, eine Version wiederherstellen, ändern, wann etwas gemeldet wir
 Hub, der nicht erreichbar ist, Links älterer Versionen, die jetzt zu einem Abschnitt der
 Einstellungen führen, Sprache und Farbschema wechseln, bei drei
 Dateien auf einmal die gültige Version behalten, bei einer nach einem
-Blick auf die Unterschiede die andere verwenden, pausieren und fortsetzen.
+Blick auf die Unterschiede die andere verwenden, pausieren und fortsetzen, frühere
+Versionen mit einem Hub finden und zurückholen, dasselbe mit der Tastatur, mit langen
+Listen, ohne den Hub und mit einem älteren Daemon, dass die Tabs eines Pools beim
+Öffnen an ihrem Platz bleiben und Texte zwischen Wörtern umbrechen, die Meldung über
+aufbewahrte ignorierte Dateien, und ein neuer Pool mit und ohne das Häkchen für
+Softwareprojekte.
 
 ## Desktop-Ende-zu-Ende-Suite
 
@@ -220,6 +230,7 @@ beiden.
 | `test_stage1.py::test_07` | auf Deutsch umstellen, Tray und "blackup läuft nicht" auf Deutsch, zurück zur Systemsprache |
 | `test_stage1.py::test_08` | die Zwischenablage wird 60 s nach dem Kopieren des Codes geleert |
 | `test_stage1.py::test_09` | eine Konfliktkopie aus gleichzeitigen Änderungen (Daemon auf `peer` solange gestoppt) stellt das Tray auf "One thing needs you"; "Keep the one in use for all" und Bestätigen im Fenster stellen es innerhalb von 15 s zurück auf "Everything is fine", und die Kopie ist auch auf `peer` weg |
+| `test_stage1.py::test_10` | aufbewahrte ignorierte Dateien: "Open folder" startet `xdg-open` (ein Ersatzprogramm) mit genau ihrem Ordner und ohne die Variablen des AppImage; schlägt es fehl, sagt es das Fenster |
 | `test_hub_network.py::test_00` | Fixture: Pool auf `gui`, `peer` und `hub`, Hub-Sicherung mit einem Archiv, eine lokale Version auf `gui` |
 | `test_hub_network.py::test_01` | Hub auf der Seite "Hub & backup" einrichten, die `authorized_keys`-Zeile kopieren; Hub-Versionen werden sichtbar |
 | `test_hub_network.py::test_02` | Versionen von diesem Gerät, vom Hub und aus der Sicherung; Wiederherstellen in einen im GTK-Dateidialog gewählten Ordner |

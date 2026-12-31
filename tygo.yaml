@@ -5,6 +5,7 @@ packages:
     output_path: "gui/src/lib/gen/model.ts"
     exclude_files:
       - "notes.go" # request-scoped helpers, not part of the wire format
+      - "aside.go" # only inside the daemon
     type_mappings:
       time.Time: "string /* RFC 3339 */"
       # only used where it is embedded: daemons before API level 5 send none

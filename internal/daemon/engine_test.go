@@ -580,10 +580,10 @@ func TestEngineChecksRegularly(t *testing.T) {
 	paused.Store(true)
 	sup := &syncthing.Supervisor{Bin: bin, Home: home, Log: quiet()}
 	ignoresFirst := make(chan bool, 1)
-	e := newEngine(&engine{bin: bin, home: home, sup: sup, client: syncthing.NewUnixClient(sup.GUISocket(), sup.APIKey),
+	sup.Before = func() { ignoresFirst <- sup.State().PID == 0 }
+	e := newEngine(&engine{self: "SAME-ID", sup: sup, client: syncthing.NewUnixClient(sup.GUISocket(), sup.APIKey),
 		paused: paused.Load, expire: func() bool { return false },
 		until:   func() *time.Time { far := time.Now().Add(time.Hour); return &far },
-		before:  func() { ignoresFirst <- sup.State().PID == 0 },
 		started: func() {}, changed: func() {}, log: quiet()})
 	sup.Suspend(ctx)
 	e.set(engineStopped, nil)

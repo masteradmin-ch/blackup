@@ -141,6 +141,38 @@ describe('Device', () => {
       .toEqual({ addresses: ['tcp://203.0.113.5:22000', 'quic://203.0.113.5:22000'] }));
   });
 
+  describe('where the fixed addresses are announced', () => {
+    const addr = 'tcp://203.0.113.5:22000';
+    const said = () => screen.queryAllByRole('listitem').map((li) => li.textContent);
+    const both = (announced: boolean) => ['projects', 'photos'].map((pool) => ({ pool, announced }));
+
+    it.each([
+      ['none, and none announced', [], both(true), []], // "announced" says that the pool has the same as this device
+      ['one', [addr], both(true), ['announced in projects', 'announced in photos']],
+      ['one that no pool has yet', [addr], both(false), ['not yet announced in projects', 'not yet announced in photos']],
+      // a pool still has an old address, or its log cannot be read: the answer is the same for both
+      ['none, and a pool that has not the same', [], [{ pool: 'projects', announced: false }], []],
+    ])('%s', async (_, addresses, pools, want) => {
+      setup({ 'GET /v1/device/addresses': () => ({ addresses, pools }) });
+      render(Device);
+      await screen.findByDisplayValue('desktop');
+      await settle();
+      expect(said()).toEqual(want);
+    });
+
+    it('comes with the first address that is saved, not while it is typed', async () => {
+      let answer = { addresses: [] as string[], pools: both(true) };
+      setup({ 'GET /v1/device/addresses': () => answer, 'PUT /v1/device/addresses': (b) => (answer = { ...(b as { addresses: string[] }), pools: both(false) }) });
+      render(Device);
+      await screen.findByDisplayValue('desktop');
+      await fireEvent.input(screen.getByLabelText(t('device.addresses')), { target: { value: addr } });
+      expect(said()).toEqual([]);
+      await fireEvent.click(screen.getByRole('button', { name: t('device.saveAddresses') }));
+      await settle();
+      expect(said()).toHaveLength(2);
+    });
+  });
+
   it('does not send a second rename while one is running', async () => {
     let n = 0;
     let release: (v: unknown) => void = () => {};

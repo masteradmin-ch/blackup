@@ -27,7 +27,7 @@ including the hub, is in [`operation.md`](operation.md).
 machine in a checkout of this repository and reach the hub over SSH.
 `setup.sh` builds blackup from that checkout (`make build`, so Go must be
 installed), so check out the release tag you want to run first, e.g.
-`git checkout v0.8.0`. The `blackup` commands run where each step says: on a
+`git checkout v0.8.1`. The `blackup` commands run where each step says: on a
 client, or on the hub itself after `ssh <hub>`.
 
 ## 1. What the hub is
@@ -145,7 +145,8 @@ that `create-service-user.sh` rejects).
 `setup.sh <hub>` runs as the service user. More options: `--address <ip>`
 (otherwise the IPv4 with which the hub goes to the internet; an IPv6 address
 is put into `[…]` in the URLs automatically) and `--name <device-name>`
-(default `hub` or `hub-test`).
+(a new hub without it is called `hub` or `hub-test`; an existing one keeps
+its name).
 
 The script builds blackup (linux/amd64) from your checkout, downloads
 Syncthing v2.1.3 with a pinned SHA256 sum (cache `~/.cache/blackup-hub`),
@@ -234,8 +235,8 @@ The pool lands in `<default_pool_dir>/<pool name>`, so by default
    git checkout vX.Y.Z`). `setup.sh` builds from the working tree, and the
    version the hub shows comes from `git describe`.
 2. Run `scripts/hub/setup.sh <hub>` again with the same options as the first
-   time (it writes the device name into `config.json` on every run, the
-   default `hub` or `hub-test` if `--name` is missing). It
+   time (it sets the device name only with `--name`; a new hub without it is
+   called `hub` or `hub-test`, an existing one keeps its name). It
    replaces the binaries and the unit and restarts the service;
    configuration and pool data stay. Changes to the unit template reach the
    hub only with this run.
@@ -256,6 +257,16 @@ affected):
 |---|---|---|
 | v0.7.0 | v0.8.0 | `pool versions` and `pool restore` as before, also from the hub; `--beside` with a version from the hub needs `--yes`, because its size is not known, and `--dry-run` cannot preview it. `pool browse` shows the folder as it is now with this device's versions only, no past states, and says to update the hub |
 | v0.8.0 | v0.7.0 | `pool versions` and `pool restore` as before; `pool browse` and `--beside` come with updating the client |
+
+**v0.8.0 and v0.8.1 side by side** ([ignored
+files](guide/ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it)
+in a folder that is deleted, renamed or moved on another device; each device
+protects only its own, and only once it is updated itself):
+
+| Hub | Client | What works |
+|---|---|---|
+| v0.8.0 | v0.8.1 | the client keeps its ignored files; the hub still deletes its own for good |
+| v0.8.1 | v0.8.0 | the hub keeps its ignored files; the client still deletes its own for good |
 
 **Syncthing upgrade:** deliberately a code change via PR:
 

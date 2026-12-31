@@ -611,7 +611,7 @@ func TestBrokenConfigFileDegrades(t *testing.T) {
 	if k := e.alarms.keys(); len(k) != 1 || k[0] != "backup:config-file" {
 		t.Fatalf("alarms %v", k)
 	}
-	if c := e.alarms.active["backup:config-file"]; c.Severity != model.SeverityAlarm || !strings.Contains(c.Text, "fix or move it") {
+	if c := e.alarms.active["backup:config-file"]; c.Severity != model.SeverityAlarm || c.Code != model.AlarmBackupConfig || !strings.Contains(c.Text, "fix or move it") {
 		t.Fatalf("%+v", c)
 	}
 	if len(e.fake.Calls()) != 0 {

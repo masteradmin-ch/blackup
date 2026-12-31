@@ -1,4 +1,5 @@
-"""Stage 1 of the GUI acceptance, plus language (spec §5, test_stage1.py)."""
+"""Stage 1 of the GUI acceptance, plus language (spec §5, test_stage1.py), and "Open folder"."""
+import json
 import os
 import re
 import sys
@@ -7,7 +8,7 @@ import time
 import engine as eng
 import gui
 import poll
-from cluster import POOLS, expect
+from cluster import HOME, POOLS, expect
 
 SHARED = "shared"
 STATE = {}
@@ -235,3 +236,51 @@ def test_09_resolve_conflict_turns_tray_green(cluster):
     assert a.read(base) == "from a\n", a.read(base)                              # current kept
     stashed = a.sh(f"ls -A {POOLS}/{SHARED}/.stversions 2>/dev/null || true").split()
     assert any(s.startswith(copy.removesuffix(".txt") + "~") for s in stashed), stashed  # the copy kept under its own name
+
+
+XDG_OPEN = HOME + "/.local/bin/xdg-open"          # first in the PATH; the images have no other one
+OPENED = HOME + "/.desk/opened.json"
+STAND_IN = f"""#!/usr/bin/python3 -I
+import json, os, sys
+with open({OPENED!r} + ".tmp", "w") as f:
+    json.dump({{"args": sys.argv[1:], "env": dict(os.environ)}}, f)
+os.rename({OPENED!r} + ".tmp", {OPENED!r})
+"""
+
+
+def _set_xdg_open(d, script):
+    d.write(XDG_OPEN, script)
+    d.sh(f"chmod 755 {XDG_OPEN}")
+
+
+def _appimage_env(d):
+    """The names of the variables that only the AppImage has set for the GUI."""
+    gui_env = d.sh("tr '\\0' '\\n' </proc/$(pgrep -u bk -x blackup-gui)/environ")
+    names = [{line.split("=", 1)[0] for line in env.splitlines()} for env in (gui_env, d.sh("env"))]
+    # a shell sets the first four; of XDG_DATA_DIRS the folders of the system stay
+    return names[0] - names[1] - {"PWD", "OLDPWD", "SHLVL", "_", "XDG_DATA_DIRS"}
+
+
+def test_10_open_folder_with_kept_files(cluster):
+    d = cluster.gui
+    # as the daemon keeps ignored files of a folder that was deleted on another device
+    kept = f"{POOLS}/solo/.stversions/.blackup-ignored/" + time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    d.write(f"{kept}/House/plan.tmp", "kept")
+    _set_xdg_open(d, "#!/bin/sh\nexit 3\n")                                     # as without a file manager
+    gui.open_window(d)
+    gui.nav(d, r"Messages( \d+)?")
+    row = r"^Files of solo that are not synced were kept\b"
+    gui.wait_row(d, row + ".*" + re.escape(kept), 60)
+    gui.click_in(d, row, "Open folder")
+    failed = r"The folder could not be opened: xdg-open ended with exit status: 3"
+    gui.wait_text(d, failed, 15)
+
+    _set_xdg_open(d, STAND_IN)
+    gui.click_in(d, row, "Open folder")
+    opened = json.loads(poll.until(lambda: d.read(OPENED), 15, "xdg-open started", retry_on=eng.EngineError))
+    assert opened["args"] == [kept], opened["args"]
+    env, bundled = opened["env"], _appimage_env(d)
+    assert {"APPDIR", "LD_LIBRARY_PATH"} <= bundled, bundled                     # else the next line proves nothing
+    assert not bundled & set(env), sorted(bundled & set(env))
+    assert not [k for k, v in env.items() if "/opt/blackup-gui" in v], env
+    gui.wait_gone(d, failed, anchor="Open folder")

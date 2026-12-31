@@ -153,7 +153,7 @@ func TestTickDropsIncludeHiddenBehindLineBreak(t *testing.T) {
 		"(?d)a\n#include /etc/secret", "(?d)b\r\n  #include x", "#include y\n(?d)c", "(?d)d\r#include z",
 	}})
 	tick(t, e)
-	want := []string{"(?d)a", "(?d)b", "(?d)c", "(?d)d"}
+	want := []string{"a", "b", "c", "d"}
 	if got := e.fake.IgnoresM[DataFolderID(id)]; !slices.Equal(got, want) {
 		t.Fatalf("ignores = %q, want %q", got, want)
 	}

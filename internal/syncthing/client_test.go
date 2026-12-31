@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +187,7 @@ func TestClientEndpoints(t *testing.T) {
 		{"DeviceStats", func(ctx context.Context, c *Client) error { _, err := c.DeviceStats(ctx); return err }, http.MethodGet, "/rest/stats/device", "", ""},
 		{"Events", func(ctx context.Context, c *Client) error { _, err := c.Events(ctx, 4, nil, time.Second); return err }, http.MethodGet, "/rest/events", "since=4&timeout=1", "[]"},
 		{"Scan", func(ctx context.Context, c *Client) error { return c.Scan(ctx, "bk-x") }, http.MethodPost, "/rest/db/scan", "folder=bk-x", ""},
+		{"ScanSub", func(ctx context.Context, c *Client) error { return c.ScanSub(ctx, "bk-x", "My photos/a&b") }, http.MethodPost, "/rest/db/scan", "folder=bk-x&sub=My+photos%2Fa%26b", ""},
 	}
 
 	for _, tc := range tests {
@@ -334,10 +337,10 @@ func TestClientEventsUsesLongPollDeadline(t *testing.T) {
 // /rest/db/status response.
 func TestClientFolderStatusDecodes(t *testing.T) {
 	c, _ := testServer(t, func(r *http.Request) (int, string) {
-		return 200, `{"state":"idle","needFiles":1,"needBytes":7,"needDeletes":2,"needTotalItems":3,"globalBytes":10,"inSyncBytes":3,"globalFiles":4,"globalDirectories":5,"globalSymlinks":6}`
+		return 200, `{"state":"idle","needFiles":1,"needBytes":7,"needDeletes":2,"needTotalItems":3,"pullErrors":2,"globalBytes":10,"inSyncBytes":3,"globalFiles":4,"globalDirectories":5,"globalSymlinks":6}`
 	})
 	fs, err := c.FolderStatus(context.Background(), "bk-x")
-	want := FolderStatus{State: "idle", NeedFiles: 1, NeedBytes: 7, NeedTotalItems: 3, GlobalBytes: 10, InSyncBytes: 3, GlobalFiles: 4, GlobalDirectories: 5, GlobalSymlinks: 6}
+	want := FolderStatus{State: "idle", NeedFiles: 1, NeedBytes: 7, NeedTotalItems: 3, PullErrors: 2, GlobalBytes: 10, InSyncBytes: 3, GlobalFiles: 4, GlobalDirectories: 5, GlobalSymlinks: 6}
 	if err != nil || fs != want {
 		t.Fatalf("status = %+v err = %v", fs, err)
 	}
@@ -535,5 +538,58 @@ func TestBrowse(t *testing.T) {
 	status, body = http.StatusInternalServerError, "no such folder" // a paused one
 	if _, err := c.Browse(context.Background(), "bk-x"); err == nil {
 		t.Fatal("no error")
+	}
+}
+
+func TestFolderErrors(t *testing.T) {
+	entry := func(i int) FolderError {
+		return FolderError{Path: fmt.Sprintf("My photos/%d", i), Error: "contains ignored files"}
+	}
+	const n = errorsPerPage + 3
+	c, calls := testServer(t, func(r *http.Request) (int, string) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		out := struct {
+			Errors []FolderError `json:"errors"`
+		}{}
+		for i := (page - 1) * errorsPerPage; i < min(page*errorsPerPage, n); i++ {
+			out.Errors = append(out.Errors, entry(i))
+		}
+		b, _ := json.Marshal(out)
+		return 200, string(b)
+	})
+	got, err := c.FolderErrors(context.Background(), "bk-x")
+	if err != nil || len(got) != n || got[0] != entry(0) || got[n-1] != entry(n-1) {
+		t.Fatalf("%d errors, err = %v", len(got), err)
+	}
+	if len(*calls) != 2 || (*calls)[0].path != "/rest/folder/errors" || (*calls)[1].query != "folder=bk-x&page=2&perpage=1000" {
+		t.Fatalf("calls = %+v", *calls)
+	}
+
+	c, _ = testServer(t, func(*http.Request) (int, string) { return 200, `{"errors":null}` })
+	if got, err := c.FolderErrors(context.Background(), "bk-x"); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("none: %v, err = %v", got, err)
+	}
+
+	c, _ = testServer(t, func(*http.Request) (int, string) { return 404, "no such folder" })
+	var he *HTTPError
+	if _, err := c.FolderErrors(context.Background(), "bk-x"); !errors.As(err, &he) || he.Status != 404 {
+		t.Fatalf("unknown folder: err = %v", err)
+	}
+}
+
+// Syncthing answers 200 also if only other devices have the file; what this one
+// has is empty then.
+func TestLocalFileOnlyElsewhere(t *testing.T) {
+	const others = `{"availability":[{"id":"X","fromTemporary":false}],"global":{"name":"a","size":8,"version":["XXXXXXX:1"]},`
+	for local, want := range map[string]bool{
+		`{"deleted":false,"ignored":false,"invalid":false,"localFlags":0,"modified":"1970-01-01T01:00:00+01:00","modifiedBy":"","name":"","size":0,"type":"FILE_INFO_TYPE_FILE","version":[]}`: false,
+		`{"name":"a","version":[]}`:                           true, // in conflict with the others
+		`{"name":"a","deleted":true,"version":["XXXXXXX:1"]}`: true,
+	} {
+		c, _ := testServer(t, func(*http.Request) (int, string) { return 200, others + `"local":` + local + "}" })
+		info, ok, err := c.LocalFile(context.Background(), "bk-x", "a")
+		if err != nil || !ok || info.None() == want {
+			t.Errorf("%s: %+v %v %v", local, info, ok, err)
+		}
 	}
 }

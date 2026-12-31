@@ -26,11 +26,11 @@ Update the hub first, then your other devices. The hub does not update itself, a
 
 ```bash
 git fetch --tags
-git checkout v0.8.0            # the version you want
+git checkout v0.8.1            # the version you want
 scripts/hub/setup.sh blackup@hub.example.org --name home-server
 ```
 
-**Always give the same `--name` as the first time.** Without it the hub is called `hub` again. Files and settings stay as they are.
+Since version 0.8.1 the hub keeps its name if you leave out `--name`. With an older version, **always give the same `--name` as the first time**: without it the hub is called `hub` again. Files and settings stay as they are.
 
 Then update the other devices, see [Updates](updates.md). For the operating system of the hub you are responsible yourself.
 
@@ -87,7 +87,7 @@ Look first with `--dry-run` if you are not sure.
 
 ## What can go wrong
 
-- **The hub is suddenly called `hub`.** An update ran without `--name`. Run `setup.sh` again with the right name.
+- **The hub is suddenly called `hub`.** An update with a version before 0.8.1 ran without `--name`. Run `setup.sh` again with the right name.
 - **The hub shows an old version after the update.** The scripts install what is checked out in the folder. Look with `git describe` and check out the version you want.
 - **The hub does not come back.** On the hub: `systemctl --user status blackup` and `journalctl --user -u blackup`. See [blackup does not start](does-not-start.md).
 - **The disk is full.** Syncing on the hub stops, nothing is deleted. Free some space or take a pool off the hub.

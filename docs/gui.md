@@ -13,7 +13,7 @@ is set there: language, theme, device icons, desktop notifications and starting 
 On each device, one after another:
 
     scripts/install.sh                 # latest release, daemon + GUI
-    scripts/install.sh --version v0.8.0
+    scripts/install.sh --version v0.8.1
 
 | Option | Effect |
 |---|---|
@@ -133,7 +133,9 @@ goes on, and the command line: [operation.md, section 6](operation.md#6-pausing)
 
 ### Add pool
 
-- **Create a new pool:** name and folder; afterwards the invite code is shown.
+- **Create a new pool:** name and folder; afterwards the invite code is shown. Tick "This
+  folder contains software projects" if that is so: then folders named `build`, `dist` and
+  `target` are not synced (from blackup 0.8.1 on this device).
 - **Join with a code:** paste the invite code; target folder and local name are
   optional.
 
@@ -312,7 +314,8 @@ The tab "Settings" has:
   list", or save again to replace it with your text.
 - **Earlier versions on this device:** how many days replaced and deleted files
   can be brought back from this device. With 0 none are kept, except what a reset
-  replaces.
+  replaces and, for 7 days, [ignored files that were moved
+  aside](guide/ignored-files.md#where-the-files-are-and-for-how-long).
 - **New devices:** open or close the pool. A closed pool rejects new devices
   even with a valid invite code.
 - **Remove a device:** remove another device (its files stay on that device).
@@ -357,6 +360,8 @@ The tab "Settings" has:
   for a full disk.
   Acknowledge one message or all of them: it stays until its cause is gone, but no longer
   counts or reminds you. Hints ("not seen for a long time") are listed on their own.
+  The hint about ignored files that were kept has a button "Open folder", which shows
+  them in the file manager. For files kept on the hub there is only the path.
 - **Earlier:** what has been resolved.
 - **Where messages go:** e-mail, phone (ntfy) and monitor (Uptime Kuma), each with a
   switch that takes effect at once, "Change" for its settings and a "Send test" button,
@@ -370,8 +375,8 @@ The tab "Settings" has:
 - **This device:** the device name, which renames this device in all pools (while a
   pool's control folder is not synced yet blackup refuses, and the window shows its
   text), and fixed addresses, one per line, for a device that others cannot find
-  themselves (for example a server with a fixed IP). The window shows per
-  pool whether the addresses are announced yet.
+  themselves (for example a server with a fixed IP). If there
+  are any, the window shows per pool whether they are announced yet.
 - **Appearance:** language ("System language" or one of the included languages) and theme
   (like the system, light or dark). Both apply at once; the language also changes the
   tray menu.
@@ -420,8 +425,9 @@ which starts it at login with only the tray icon (`--hidden`).
 ## Language
 
 The GUI follows the system language (English and German are included) and
-falls back to English. Messages that come from the daemon stay English, as in
-the CLI.
+falls back to English. The titles of messages are in the language of the window, too.
+Details that come from the daemon, such as why a backup failed, stay English, as in the
+CLI, and so does every message of a daemon or a hub older than 0.8.1.
 
 ## Files
 

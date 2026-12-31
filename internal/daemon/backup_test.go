@@ -168,7 +168,7 @@ func (d *testDaemon) setupPool(t *testing.T, enable bool) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	if _, err := d.c.CreatePool(bg, "bk", dir); err != nil {
+	if _, err := d.c.CreatePool(bg, "bk", dir, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.c.BackupInit(bg, model.BackupInitRequest{Target: filepath.Join(filepath.Dir(d.paths.ConfigFile), "target")}); err != nil {
@@ -300,7 +300,7 @@ func TestRunStartsWithBrokenBackupConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	if _, err := d.c.CreatePool(bg, "bk", dir); err != nil {
+	if _, err := d.c.CreatePool(bg, "bk", dir, false); err != nil {
 		t.Fatal(err)
 	}
 	if ps, err := d.c.ListPools(bg); err != nil || len(ps) != 1 {

@@ -93,7 +93,7 @@ describe('Settings', () => {
     expect(scrolls).toEqual([]);
   });
 
-  it.each([['device', 'This device'], ['traffic', 'Traffic']] as const)('/%s scrolls to its section and focuses its heading', async (section, name) => {
+  it.each([['device', 'This device'], ['updates', 'Updates'], ['traffic', 'Traffic']] as const)('/%s scrolls to its section and focuses its heading', async (section, name) => {
     setup();
     render(Settings, { section });
     await settle();
@@ -285,7 +285,7 @@ describe('Settings', () => {
   });
 
   it('claims nothing as current without a connection', async () => {
-    setup({ 'GET /v1/device/addresses': () => ({ addresses: [], pools: [{ pool: 'projects', announced: true }] }),
+    setup({ 'GET /v1/device/addresses': () => ({ addresses: ['tcp://203.0.113.5:22000'], pools: [{ pool: 'projects', announced: true }] }),
       'GET /v1/update': () => ({ enabled: true, current: 'v0.7.0', latest: 'v0.7.0', available: false, checked_at: '2026-12-28T10:00:00Z' }) });
     render(Settings);
     await settle();

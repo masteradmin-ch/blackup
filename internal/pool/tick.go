@@ -35,15 +35,25 @@ const leaveSettle = 5 * time.Second
 // Syncthing may also be stopped in the middle of a cycle; that is no failure,
 // the first one after the pause does the rest.
 func (m *Manager) Tick(ctx context.Context) error {
+	pools, err := m.tickLocked(ctx)
+	m.clearWay(ctx, pools) // takes a while, others need m.mu meanwhile
+	return err
+}
+
+// tickLocked is the part of Tick that holds m.mu. It returns the pools for
+// clearWay.
+func (m *Manager) tickLocked(ctx context.Context) ([]store.Pool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.clearable = nil
 	if m.ready() != nil {
-		return nil
+		return nil, nil
 	}
-	if err := m.tick(ctx); !syncthing.IsNotReady(err) {
-		return err
+	err := m.tick(ctx)
+	if syncthing.IsNotReady(err) {
+		return nil, nil
 	}
-	return nil
+	return m.clearable, err
 }
 
 func (m *Manager) tick(ctx context.Context) error {
@@ -62,6 +72,12 @@ func (m *Manager) tick(ctx context.Context) error {
 	if m.guardStep(ctx, views, pendingDev, pendingFld) {
 		if views, hold, err = m.views(ctx, pendingFld); err != nil {
 			return err
+		}
+	}
+	m.clearable = []store.Pool{}
+	for _, v := range views {
+		if v.Local.Status == store.StatusMember && !v.Paused {
+			m.clearable = append(m.clearable, v.Local)
 		}
 	}
 	m.announceAddresses(ctx, views)
@@ -451,21 +467,25 @@ func (m *Manager) forgetLogged(p store.Pool) bool {
 	return true
 }
 
-// safeIgnores drops "#include" lines from a pool's shared ignore list: any
-// member could otherwise make this device read an arbitrary local file into
-// its ignores. The CLI already refuses them; this catches other members'
-// logs. Patterns with embedded line breaks are split into their lines first
-// (each line becomes one line of .stignore), so an "#include" cannot hide
-// behind one. Each dropped line is logged once per pool.
+// safeIgnores is a pool's shared ignore list as it goes to the disk (see
+// diskPattern), without "#include" lines: any member could otherwise make this
+// device read an arbitrary local file into its ignores. The CLI already refuses
+// them; this catches other members' logs. Patterns with embedded line breaks
+// are split into their lines first (each line becomes one line of .stignore),
+// so an "#include" cannot hide behind one. Each dropped line is logged once per
+// pool.
 func (m *Manager) safeIgnores(p store.Pool, patterns []string) []string {
 	var out []string
 	for _, pat := range patterns {
 		for l := range strings.FieldsFuncSeq(pat, func(r rune) bool { return r == '\r' || r == '\n' }) {
-			if strings.HasPrefix(strings.TrimSpace(l), "#include") {
-				m.warnOnce(p.ID+"\x00include\x00"+l, "ignoring #include line in the pool's ignore list", "pool", p.Name, "line", l)
+			disk := diskPattern(l)
+			if strings.HasPrefix(disk, includeLine) {
+				m.warnOnce(p.ID+"\x00include\x00"+l, "ignoring #include line in the pool's ignore list", "pool", p.Name, "line", disk)
 				continue
 			}
-			out = append(out, l)
+			if disk != "" {
+				out = append(out, disk)
+			}
 		}
 	}
 	return out

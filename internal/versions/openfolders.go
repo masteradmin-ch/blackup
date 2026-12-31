@@ -7,6 +7,8 @@ import (
 	"path"
 	"strings"
 	"syscall"
+
+	"github.com/masteradmin-ch/blackup/internal/realdir"
 )
 
 // openFolders looks entries up in the order of a list, in which those of a
@@ -47,8 +49,8 @@ func (o *openFolders) folder(dir string) (*os.Root, error) {
 		return at, nil
 	}
 	for seg := range strings.SplitSeq(strings.TrimPrefix(strings.TrimPrefix(dir, done), "/"), "/") {
-		next, err := enterFolder(at, seg)
-		if errors.Is(err, errNoFolder) {
+		next, err := realdir.Enter(at, seg)
+		if errors.Is(err, realdir.ErrNoFolder) {
 			return nil, syscall.ENOTDIR
 		}
 		if err != nil {

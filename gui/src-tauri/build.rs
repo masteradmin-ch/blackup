@@ -13,6 +13,7 @@ fn main() {
             "app_info",
             "has_battery",
             "download_target",
+            "open_kept_folder",
             "run_update",
             "restart_window",
         ]),

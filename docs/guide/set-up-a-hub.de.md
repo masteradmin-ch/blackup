@@ -31,7 +31,7 @@ Alle Befehle laufen auf deinem Computer.
    ```bash
    git clone https://github.com/masteradmin-ch/blackup
    cd blackup
-   git checkout v0.8.0
+   git checkout v0.8.1
    ```
 
 2. Leg auf dem Hub ein Konto für blackup an. Es heisst `blackup`, hat kein Passwort und keine besonderen Rechte:
@@ -46,7 +46,7 @@ Alle Befehle laufen auf deinem Computer.
    scripts/hub/setup.sh blackup@hub.example.org --name home-server
    ```
 
-   Am Schluss siehst du die Version, die Adressen des Hubs und ob er erreichbar ist. Schreib dir diesen Befehl auf: Du brauchst ihn für jedes Update wieder, mit demselben Namen.
+   Am Schluss siehst du die Version, die Adressen des Hubs und ob er erreichbar ist. Schreib dir diesen Befehl auf: Du brauchst ihn für jedes Update wieder. Seit Version 0.8.1 behält der Hub seinen Namen, wenn du `--name` dann weglässt.
 
 4. Hat dein Anbieter eine eigene Firewall, öffne dort Port 22000, für TCP und UDP. Die Skripte können das nicht.
 

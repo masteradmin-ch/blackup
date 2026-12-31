@@ -72,6 +72,48 @@ describe('CreatePool', () => {
     expect(screen.getByText('a pool named "docs" already exists')).toBeInTheDocument();
   });
 
+  describe('a folder with software projects', () => {
+    const box = () => screen.queryByRole('checkbox', { name: 'This folder contains software projects' });
+    async function create() {
+      fake.on('POST', '/v1/pools', { pool: { id: 'p1', name: 'code' }, code: 'BLK1-X' });
+      await fireEvent.input(screen.getByTestId('create-name'), { target: { value: 'code' } });
+      await fireEvent.input(screen.getByTestId('create-folder'), { target: { value: '/home/u/code' } });
+      await fireEvent.click(screen.getByTestId('create-submit'));
+      await settle();
+      return fake.calls.at(-1)?.body;
+    }
+
+    it('is off at first, says what it does, and is sent when it is ticked', async () => {
+      connection.apiLevel = 7;
+      render(CreatePool);
+      expect(box()).not.toBeChecked();
+      expect(box()).toHaveAccessibleDescription('Then folders named build, dist and target are not synced.');
+      expect(await create()).toEqual({ name: 'code', path: '/home/u/code' });
+      await fireEvent.click(box()!);
+      expect(await create()).toEqual({ name: 'code', path: '/home/u/code', software: true });
+    });
+
+    it('in German', () => {
+      setLanguage('de', '');
+      connection.apiLevel = 7;
+      render(CreatePool);
+      expect(screen.getByRole('checkbox', { name: 'Dieser Ordner enthält Softwareprojekte' }))
+        .toHaveAccessibleDescription('Dann werden Ordner namens build, dist und target nicht synchronisiert.');
+    });
+
+    it.each([6, null])('is not there with a daemon of API level %s, and not sent, also when it was ticked before', async (level) => {
+      connection.apiLevel = 7;
+      render(CreatePool);
+      await fireEvent.click(box()!);
+      connection.apiLevel = level;
+      await settle();
+      expect(box()).toBeNull();
+      connection.apiLevel ??= 6; // without a level nothing can be sent
+      await settle();
+      expect(await create()).toStrictEqual({ name: 'code', path: '/home/u/code' });
+    });
+  });
+
   it('cannot submit while the daemon is down', () => {
     connection.state = 'down';
     render(CreatePool);

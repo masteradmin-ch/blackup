@@ -736,8 +736,8 @@ blackup pool restore Projects . --at "2026-10-08 18:00" --to ~/projects-october
   Link dasselbe Ziel), wird nicht neu geschrieben und als "already the same"
   gezählt. Eine Datei, die beschädigt wurde, ohne dass sich Grösse oder Zeit
   geändert haben, repariert `--in-place` deshalb nicht; hole sie mit `--to`.
-- Neue Dateien werden zuerst vollständig unter einem temporären Namen angelegt
-  und dann atomar umbenannt; der aktuelle Stand verschwindet nie vorher.
+- Neue Dateien werden zuerst vollständig geschrieben und bekommen dann in einem
+  Schritt ihren Namen; der aktuelle Stand verschwindet nie vorher.
 - Dateien, die im wiederhergestellten Stand nicht existieren, werden **nicht**
   gelöscht, auch neuere nicht. Ein bestehender Ordner bleibt; nur Dateien darin
   werden ersetzt. Das Ergebnis ist also kein exaktes Abbild von damals.

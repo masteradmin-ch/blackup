@@ -2,7 +2,7 @@
 
 *Deutsch: [architecture.de.md](architecture.de.md)*
 
-This page describes how blackup is built, as implemented in v0.8.0
+This page describes how blackup is built, as implemented in v0.8.1
 (Phases 1 to 4: sync core and CLI, hub, backup, GUI). It is the readable
 summary with diagrams. Toolchain, make targets, tests and the release
 process: [`development.md`](development.md).
@@ -52,6 +52,8 @@ daemon.
 | `internal/stats` | transfer statistics per device and "last fully in sync" per member, one local `stats.json` |
 | `internal/syncthing` | REST client (interface + HTTP implementation), process supervisor for the Syncthing child process |
 | `internal/pool` | use cases (create/join/leave/remove/close/open/ignores), join guard, desired state (`Desire`) and reconciler; all wired in `Manager.Tick` |
+| `internal/aside` | keep ignored files that were in the way of a deletion: move them to a set in `.stversions`, list and delete sets ([§7](#ignored-files-in-the-way-of-a-deletion)) |
+| `internal/realdir` | open folders below an `os.Root` one by one, through no link and across no mount |
 | `internal/daemon` | wires config, Syncthing, `pool.Manager` and the local API, event/reconcile loop, clean shutdown |
 | `internal/api` | Unix socket server and typed client (HTTP/JSON), `GET /v1/watch` (SSE) |
 | `internal/watch` | change broadcaster for the GUI: summary, fingerprints per topic, revision counter, subscribers (§11) |
@@ -325,6 +327,70 @@ the store entry.
 - The `.stfolder` marker stops a folder whose disk disappears, so there is
   no mass deletion on other pools.
 
+### Ignored files in the way of a deletion
+
+A folder is deleted, renamed or moved on another device, and here it holds
+files that the pool ignores. They may be the only copies there are.
+
+**No `(?d)`.** In front of an ignore pattern it allows Syncthing to delete such
+files along with the folder. Up to v0.8.0 nearly every line had it. Now `.stignore`
+gets it only in front of 13 throwaway names (`node_modules`, `.cache` …; `throwaway`
+in `internal/pool/ignorelist.go`), and only if the stored line has it; a line
+that a user adds is stored without. The list in the ledger is not rewritten:
+there is nothing to migrate, an updated device is protected, and older
+ones go on as before, which includes deleting. CLI, API and GUI show the lines
+without `(?d)`, and saving a list keeps the stored form of the lines it still has.
+
+**Report, move, retry** (`internal/pool/clearway.go`, at the end of each
+`Manager.Tick`, outside its lock):
+
+1. Without `(?d)` Syncthing keeps the folder and reports "contains ignored
+   files" in `folder/errors`. The report must stand for 5 s.
+2. What is in the folder is listed, the folder is scanned, the errors are read
+   again, and each entry is looked up in Syncthing's database. Only what is
+   ignored, or unknown there, is moved, and only if it was in the list with the same
+   inode: a file written after the scan walked by, for example by a restore, is
+   unknown, too. It waits for the next scan. A shared file or an entry with an error
+   of its own stays, and so does all in a folder that Syncthing could not read. A
+   second scan, of `.stfolder`, costs nothing and shows that the first one was not
+   cut short: Syncthing does that without an error when it starts the folder anew. If the list has
+   exceptions (`!`), ignored folders are cleared file by file.
+3. `internal/aside` moves each entry as a whole to
+   `.stversions/.blackup-ignored/<UTC time>/<old path>`: one rename that replaces
+   nothing, so size does not matter. It follows no link and moves nothing that
+   has a mount in it. If it is not possible, all stays, the pool shows why,
+   and it is tried again after 10 minutes.
+4. Syncthing deletes the folder at its own next try. Its timer starts at one
+   minute and doubles after each failure, up to about an hour. A scan does not
+   bring that forward, so blackup asks for none.
+
+Nothing happens while the device is paused, after the pool was left, or
+without `.stfolder`.
+
+**In `.stversions`**, because it is on the same file system, not synced and in
+no backup. Syncthing's hourly cleanup also comes by there and deletes files whose path
+looks like that of a version (`a~20261231-115229.txt`); these get the suffix
+`.kept`. The version lists leave the folder out. `<state>/aside.json` records
+which deleted folders a set belongs to. The hint `ignored:<pool-id>` is about the
+newest set. A later set raises a new one, unless hints of the last 24 hours have
+named its folders already: a program that goes on writing into a deleted folder
+makes a new set every few minutes.
+
+**Sweep.** Once an hour sets are deleted that are older than the pool's version
+retention, or than 7 days where that is 0: nobody chose to delete these files.
+The oldest goes first, so that the one the hint is about stays longest. Files that
+look like versions stay: they belong to a pool folder called `.blackup-ignored`,
+and Syncthing deletes them. The first
+look after a start deletes nothing.
+
+**The clock rule** (`strictClock`). A device's clock that jumps ahead would make
+every set look old. So the sweep does not read it directly: it goes on from
+its own last time, by the time since boot, which also counts sleep. If the
+device's clock has been ahead of that for 24 hours, the sweep's time goes forward by
+the least it was ahead in these hours.
+Sets dated in the future stay. The first time after a start has nothing to be
+compared with and is believed.
+
 ## 8. Tests
 
 The tests come in layers: Go unit tests without Syncthing (`pool` depends
@@ -540,7 +606,8 @@ Checker (Sync per key prefix)            Center (alarms.jsonl)         Outbox �
   backup.Manager       "backup:"  ─┐
   disk space (statfs)  "disk:"    ─┤→ new / resolved / reminder ─→ per channel in parallel:
   not seen             "stale:"   ─┤                                ntfy, mail (retry
-  own problems         "notify:"  ─┘                                1/5/15 min, hourly, 24 h)
+  ignored files kept   "ignored:" ─┤                                1/5/15 min, hourly, 24 h)
+  own problems         "notify:"  ─┘
                                      └→ oldest unresolved alarm ─→ Kuma up/down
                                                                      (every 10 min + on change)
 ```
@@ -721,8 +788,14 @@ keep running.
   symlinks, no symlinks out of the target or into `.stversions`/`.stfolder`,
   no device files/hardlinks/sparse entries, an aborted stream (without the
   tar end marker) is an error. In place, nothing is ever deleted: the new
-  file is created completely under `.syncthing.<name>.<random>.tmp`, the old
-  one is saved to `.stversions` by hardlink, then renamed atomically.
+  file is written completely without a name (`O_TMPFILE`) in its folder and then
+  gets it in one step that replaces nothing. Syncthing deletes everything with its
+  temporary names from a folder that was deleted on another device, so such a name
+  would not be safe there; a folder that goes meanwhile is made again. If a file
+  is there, the new one gets the name `.syncthing.<name>.<random>.tmp` for a
+  moment, the old one is saved to `.stversions` by hardlink, then the new one is
+  renamed over it atomically. On a file system without `O_TMPFILE` the new file is
+  written under that name from the start.
 - **Target outside of all pools:** a restore without `--in-place` or `--beside`
   refuses any target inside the folder of a pool, this one or another (also
   written through symlinks, or where the folder is not there).
@@ -814,7 +887,9 @@ remote settings, `model.APILevel`), v0.5 level 3 (resolving conflicts), v0.6
 level 4 (facts per conflicted file, Git settings, updates, hub version), v0.7
 level 5 (pause), v0.8 level 6 (explorer for earlier versions:
 `/v1/explorer/states`, `browse`, `history`; restores that run in the daemon:
-`/v1/restore/preview`, `start`, `job`, `cancel`). The GUI knows the minimum level it needs
+`/v1/restore/preview`, `start`, `job`, `cancel`), v0.8.1 level 7 (alarms with
+`code` and `args`, which the GUI translates, see `model.AlarmCodes`;
+`target_codes`; `software` when a pool is created). The GUI knows the minimum level it needs
 and shows "blackup is older than this window" for an older daemon, instead
 of individual errors. Every later API extension the GUI relies on raises the
 level; endpoints are never silently redefined.

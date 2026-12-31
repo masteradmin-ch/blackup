@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/masteradmin-ch/blackup/internal/aside"
 	"github.com/masteradmin-ch/blackup/internal/model"
 )
 
@@ -363,5 +364,27 @@ func BenchmarkKept(b *testing.B) {
 		if ks, _, err := Kept(context.Background(), pool, model.SourceHub); err != nil || len(ks) != 12000 {
 			b.Fatal(len(ks), err)
 		}
+	}
+}
+
+// What was moved aside (internal/aside) is no version of a file. A folder of the
+// pool with a similar name has versions like any other.
+func TestKeptSkipsAside(t *testing.T) {
+	pool := t.TempDir()
+	at := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
+	for _, name := range []string{
+		aside.Dir + "/20261231-115229/d/a~20261001-100000.txt",
+		aside.Dir + "/a~20261001-100000.txt",
+		".stversions/ignored/b~20261001-100000.txt",
+		".stversions/sub/.blackup-ignored/c~20261001-100000.txt",
+	} {
+		touch(t, filepath.Join(pool, name), "x", at)
+	}
+	paths := []string{}
+	for _, k := range mustKept(t, pool, model.SourceLocal) {
+		paths = append(paths, k.Path)
+	}
+	if want := []string{"ignored/b.txt", "sub/.blackup-ignored/c.txt"}; !slices.Equal(paths, want) {
+		t.Fatalf("%q", paths)
 	}
 }

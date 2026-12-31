@@ -11,12 +11,12 @@ Alles hier geht im Terminal. `blackup <command> --help` zeigt alle Optionen eine
 | `blackup status` | Dienst, Syncthing und alle Pools |
 | `blackup pause [--for 1h\|--until 18:00]` / `resume` | Synchronisieren auf diesem Gerät eine Weile anhalten ([Details](../operation.de.md#6-pausieren)) |
 | `blackup pool list` / `show <pool>` | Übersicht / Details samt Mitgliedern |
-| `blackup pool create <name> --path <folder>` | Pool erstellen, Code ausgeben |
+| `blackup pool create <name> --path <folder> [--software]` | Pool erstellen, Code ausgeben (`--software`: Ordner namens `build`, `dist` und `target` nicht synchronisieren) |
 | `blackup pool join <code>\|- [--path <folder>] [--name <n>]` | einem Pool beitreten (`-`: Code von der Standardeingabe; Standardordner `~/blackup/<pool>`; `--name`: anderer lokaler Name) |
 | `blackup pool invite <pool>` | aktuellen Code anzeigen |
 | `blackup pool open` / `close <pool>` | Beitritt erlauben / sperren |
-| `blackup pool leave <pool>` | austreten (die Dateien bleiben) |
-| `blackup pool remove <pool> <device>` | ein Gerät entfernen, der Code wird erneuert |
+| `blackup pool leave <pool> [--yes]` | austreten (die Dateien bleiben); fragt im Terminal nach, `--yes` überspringt die Frage |
+| `blackup pool remove <pool> <device> [--yes]` | ein Gerät entfernen, der Code wird erneuert; fragt im Terminal nach, `--yes` überspringt die Frage |
 | `blackup pool conflicts <pool>` | auf zwei Geräten zugleich geänderte Dateien; `… resolve` geht sie durch |
 | `blackup pool ignores <pool>` | die [Ignorierliste](ignored-files.de.md): was nicht synchronisiert wird |
 | `blackup pool ignores <pool> add <pattern>…` / `remove <pattern>…` / `edit` | sie ändern; `edit` öffnet die ganze Liste in `$VISUAL` oder `$EDITOR`, sonst in `vi` |

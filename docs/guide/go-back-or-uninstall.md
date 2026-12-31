@@ -18,7 +18,7 @@ If an update fails, the old version comes back by itself. If the new version run
 
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/main/scripts/install.sh
-   bash install.sh --version v0.7.0
+   bash install.sh --version v0.8.0
    ```
 
 3. Check it with `blackup version` and `blackup status`.
@@ -26,6 +26,8 @@ If an update fails, the old version comes back by itself. If the new version run
 Go back only one version if you can. That the previous version works with the data of the new one is tested before each release. For older ones it is not.
 
 **To a version before 0.6:** first remove the line with `update_check` from `~/.config/blackup/config.json`, or run `blackup update --auto-check on`. Otherwise the old version does not start.
+
+**To a version before 0.8.1:** from then on this device again deletes [ignored files](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it) for good when their folder is deleted elsewhere. What was already moved aside stays until a newer version runs again or you delete it. The hint about it also stays in the list until then, even if you have deleted the files.
 
 **The window reminds you of an update every time?** Switch it off under "Settings" with "Look for a new version once a day".
 

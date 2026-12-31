@@ -85,7 +85,7 @@ func TestLeaveAtLamportCeilingForgetsAndFolderCanBeReused(t *testing.T) {
 		t.Fatalf("pool folder gone: %v", err)
 	}
 
-	again, err := e.m.CreatePool(ctx, "p2", dir)
+	again, err := e.m.CreatePool(ctx, "p2", dir, false)
 	if err != nil {
 		t.Fatalf("recreating the pool on the same folder: %v", err)
 	}

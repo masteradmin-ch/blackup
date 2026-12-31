@@ -35,6 +35,10 @@ func (p Paths) StatsFile() string { return filepath.Join(p.StateDir(), "stats.js
 // UpdateFile holds the result of the last look for a new release.
 func (p Paths) UpdateFile() string { return filepath.Join(p.StateDir(), "update.json") }
 
+// AsideFile says which folders the sets of files belong to that were moved
+// aside in the pools.
+func (p Paths) AsideFile() string { return filepath.Join(p.StateDir(), "aside.json") }
+
 // PauseFile holds the pause of this device.
 func (p Paths) PauseFile() string { return filepath.Join(p.StateDir(), "pause.json") }
 

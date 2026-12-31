@@ -30,7 +30,7 @@ steht in [`operation.de.md`](operation.de.md).
 eigenen Maschine in einem Checkout dieses Repositorys und erreichen den Hub
 per SSH. `setup.sh` baut blackup aus diesem Checkout (`make build`, Go muss
 also installiert sein); darum zuerst den Release-Tag auschecken, der laufen
-soll, z. B. `git checkout v0.8.0`. Die `blackup`-Befehle laufen dort, wo der
+soll, z. B. `git checkout v0.8.1`. Die `blackup`-Befehle laufen dort, wo der
 jeweilige Schritt es sagt: auf einem Client oder auf dem Hub selbst nach
 `ssh <hub>`.
 
@@ -155,8 +155,9 @@ ablehnt).
 
 `setup.sh <hub>` läuft als Dienstbenutzer. Weitere Optionen: `--address <ip>`
 (sonst die IPv4, mit der der Hub ins Internet geht; eine IPv6-Adresse wird in
-den URLs automatisch in `[…]` gesetzt) und `--name <device-name>` (Standard
-`hub` oder `hub-test`).
+den URLs automatisch in `[…]` gesetzt) und `--name <device-name>` (ein
+neuer Hub heisst ohne die Option `hub` oder `hub-test`; ein bestehender behält
+seinen Namen).
 
 Das Skript baut blackup (linux/amd64) aus deinem Checkout, lädt Syncthing
 v2.1.3 mit einer festgenagelten SHA256-Summe herunter (Cache
@@ -247,9 +248,9 @@ Der Pool landet in `<default_pool_dir>/<pool name>`, also standardmässig in
    git checkout vX.Y.Z`). `setup.sh` baut aus dem Arbeitsverzeichnis, und die
    Version, die der Hub zeigt, kommt aus `git describe`.
 2. `scripts/hub/setup.sh <hub>` mit denselben Optionen wie beim ersten Mal
-   erneut ausführen (es schreibt den Gerätenamen bei jedem Lauf in
-   `config.json`, den Standard `hub` oder `hub-test`, wenn `--name` fehlt). Es
-   ersetzt die Binaries und die Unit und startet den Dienst neu;
+   erneut ausführen (es setzt den Gerätenamen nur mit `--name`; ein neuer Hub
+   heisst ohne die Option `hub` oder `hub-test`, ein bestehender behält seinen
+   Namen). Es ersetzt die Binaries und die Unit und startet den Dienst neu;
    Konfiguration und Pool-Daten bleiben. Änderungen an der Unit-Vorlage
    erreichen den Hub nur mit diesem Lauf.
 3. Danach die Clients nacheinander aktualisieren, dort mit "Jetzt aktualisieren" im
@@ -269,6 +270,17 @@ Synchronisation):
 |---|---|---|
 | v0.7.0 | v0.8.0 | `pool versions` und `pool restore` wie bisher, auch vom Hub; `--beside` braucht bei einer Version vom Hub `--yes`, weil deren Grösse nicht bekannt ist, und `--dry-run` kann dafür keine Vorschau zeigen. `pool browse` zeigt nur den jetzigen Ordner mit den Versionen dieses Geräts, keine früheren Stände, und verlangt ein Update des Hubs |
 | v0.8.0 | v0.7.0 | `pool versions` und `pool restore` wie bisher; `pool browse` und `--beside` gibt es erst, wenn der Client aktualisiert ist |
+
+**v0.8.0 und v0.8.1 nebeneinander** (betrifft [ignorierte
+Dateien](guide/ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst)
+in einem Ordner, der auf einem anderen Gerät gelöscht, umbenannt oder verschoben
+wird; jedes Gerät schützt nur seine eigenen, und erst, wenn es selbst
+aktualisiert ist):
+
+| Hub | Client | Was geht |
+|---|---|---|
+| v0.8.0 | v0.8.1 | der Client behält seine ignorierten Dateien; der Hub löscht seine weiterhin endgültig |
+| v0.8.1 | v0.8.0 | der Hub behält seine ignorierten Dateien; der Client löscht seine weiterhin endgültig |
 
 **Syncthing-Upgrade:** bewusst eine Code-Änderung per PR:
 

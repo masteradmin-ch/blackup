@@ -22,6 +22,7 @@ describe('router', () => {
     ['#/notifications/channels', { name: 'messages', tab: 'channels' }],
     ['#/device', { name: 'settings', section: 'device' }],
     ['#/traffic', { name: 'settings', section: 'traffic' }],
+    ['#/updates', { name: 'settings', section: 'updates' }],
     ['#/settings', { name: 'settings' }],
   ])('%s', (hash, route) => {
     expect(parse(hash)).toStrictEqual(route);

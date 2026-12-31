@@ -9,7 +9,7 @@
   import { poolReason, refusedFor } from '../lib/poolReason';
   import { poolState } from '../lib/poolText';
   import { href, type Part, type PoolTab } from '../lib/router.svelte';
-  import { canAct, connection } from '../lib/stores/connection.svelte';
+  import { canAct, connection, summary } from '../lib/stores/connection.svelte';
   import { findPool, MEMBER_LIST_LEVEL, poolsStore } from '../lib/stores/pools.svelte';
   import { topicStore, type TopicStore } from '../lib/stores/topics.svelte';
   import Tabs from '../lib/ui/Tabs.svelte';
@@ -62,6 +62,11 @@
   // the ID instead of the name only when that cannot be found out
   const title = $derived(pool?.name ?? (detail.error || !loading ? ref : t('common.loading')));
   const reason = $derived(pool && poolReason(pool));
+  // The tabs wait for what stands above them: one line or several, and only the pool says that. Once there they stay.
+  let headKnown = $state(false);
+  $effect.pre(() => {
+    if (pool || detail.error || !loading) headKnown = true;
+  });
   // whoever is not in the pool cannot take anybody in
   const canInvite = $derived(canAct() && pool?.status === 'member');
 
@@ -75,7 +80,9 @@
 
   const uid = $props.id();
   const panel = `${uid}-panel`;
-  const files = $derived(conflicts.value ? groupByFile(conflicts.value.items).length : 0);
+  // the list takes a search; their number is known before it, so that the tabs beside it do not move when it is over
+  const counted = $derived(summary.value?.problems.find((p) => p.kind === 'conflict' && p.pool_id === pool?.id)?.files ?? 0);
+  const files = $derived(conflicts.value ? groupByFile(conflicts.value.items).length : counted);
   // the conflicts are not asked for again after a change of the settings, so their number of days can be old
   const keptFor = $derived(listed?.keep_versions_s ?? detail.value?.keep_versions_s);
   const conflictsView = $derived(conflicts.value && { ...conflicts.value, ...(keptFor !== undefined && { keep_versions_s: keptFor }) });
@@ -102,7 +109,7 @@
 {:else if detail.error?.kind === 'not_found'}
   <p>{t('detail.notFound')} <a href={href('/')}>{t('common.back')}</a></p>
 {:else}
-  <section class="page" data-testid="pool-detail">
+  <section class="page" data-testid="pool-detail" aria-busy={!headKnown}>
     <header>
       <div class="what">
         <h1 class="ellipsis" title={title}><bdi>{title}</bdi></h1>
@@ -120,42 +127,44 @@
       >{t('detail.invite')}</a>
     </header>
 
-    <Tabs {tabs} current={tab} label={t('pooldetail.tabs')} {panel} />
+    {#if headKnown}
+      <Tabs {tabs} current={tab} label={t('pooldetail.tabs')} {panel} />
 
-    <div id={panel} role="tabpanel" aria-labelledby="{panel}-tab-{tab}">
-      {#if tab === 'devices'}
-        {#if detail.error || !members}{@render waiting(detail)}{/if}
-        {#if pool && members}
-          {#if members.length > 0}
-            <MemberList {pool} {members} stale={membersStale} paused={pausePhase() === 'paused'} alone={pausePhase() !== ''} />
+      <div id={panel} role="tabpanel" aria-labelledby="{panel}-tab-{tab}">
+        {#if tab === 'devices'}
+          {#if detail.error || !members}{@render waiting(detail)}{/if}
+          {#if pool && members}
+            {#if members.length > 0}
+              <MemberList {pool} {members} stale={membersStale} paused={pausePhase() === 'paused'} alone={pausePhase() !== ''} />
+            {:else}
+              <p class="muted">{t('detail.noMembers')}</p>
+            {/if}
+          {/if}
+          {#if pool}<dl><dt>{t('detail.id')}</dt><dd class="mono">{pool.id}</dd></dl>{/if}
+        {:else if tab === 'conflicts'}
+          {#if detail.value?.conflicts_error}
+            <p class="problem">{t('detail.conflictsError', { error: detail.value.conflicts_error })}</p>
           {:else}
-            <p class="muted">{t('detail.noMembers')}</p>
+            {@render waiting(conflicts)}
+          {/if}
+          <!-- after a failure the list stays, with what is selected in it, but it cannot say that there is nothing -->
+          {#if conflicts.value}
+            {@const failed = !!(conflicts.error || detail.value?.conflicts_error)}
+            <ConflictList {ref} view={conflictsView} apiLevel={connection.apiLevel} current={connection.state === 'up' && !failed} />
+            {#if files === 0 && !failed && connection.state !== 'up'}<p class="muted">{t('board.unknown')}</p>{/if}
+          {/if}
+        {:else if tab === 'activity'}
+          <PoolActivity id={ref} {part} />
+        {:else if tab === 'versions'}
+          <Versions id={ref} {path} />
+        {:else}
+          {@render waiting(detail)}
+          {#if settings}
+            <PoolSettings {ref} pool={settings} current={!stale && !detail.error} onleft={showLeft} />
           {/if}
         {/if}
-        {#if pool}<dl><dt>{t('detail.id')}</dt><dd class="mono">{pool.id}</dd></dl>{/if}
-      {:else if tab === 'conflicts'}
-        {#if detail.value?.conflicts_error}
-          <p class="problem">{t('detail.conflictsError', { error: detail.value.conflicts_error })}</p>
-        {:else}
-          {@render waiting(conflicts)}
-        {/if}
-        <!-- after a failure the list stays, with what is selected in it, but it cannot say that there is nothing -->
-        {#if conflicts.value}
-          {@const failed = !!(conflicts.error || detail.value?.conflicts_error)}
-          <ConflictList {ref} view={conflictsView} apiLevel={connection.apiLevel} current={connection.state === 'up' && !failed} />
-          {#if files === 0 && !failed && connection.state !== 'up'}<p class="muted">{t('board.unknown')}</p>{/if}
-        {/if}
-      {:else if tab === 'activity'}
-        <PoolActivity id={ref} {part} />
-      {:else if tab === 'versions'}
-        <Versions id={ref} {path} />
-      {:else}
-        {@render waiting(detail)}
-        {#if settings}
-          <PoolSettings {ref} pool={settings} current={!stale && !detail.error} onleft={showLeft} />
-        {/if}
-      {/if}
-    </div>
+      </div>
+    {/if}
   </section>
 {/if}
 

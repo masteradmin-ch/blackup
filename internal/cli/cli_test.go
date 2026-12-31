@@ -28,6 +28,7 @@ type fake struct {
 	pools          []model.PoolSummary // replaces the default pool list if set
 	nilLists       bool                // Status/ListPools/ShowPool return nil slices
 	leaveNote      string
+	apiLevel       int      // Status' API level if set (default model.APILevel)
 	keepS          int      // SetPoolSettings reports this as the previous value
 	runState       string   // BackupRun's state (default PENDING)
 	versionNotes   []string // Versions' notes
@@ -70,7 +71,11 @@ func (f *fake) Status(context.Context) (model.StatusView, error) {
 		pools = []model.PoolSummary{{Name: "projects", Status: "member", State: "idle", Members: 3, Online: 2, Completion: 99.7,
 			MembersSynced: 1, OtherMembers: 2, Path: "/home/u/p"}}
 	}
-	return model.StatusView{PauseView: f.pause, APILevel: model.APILevel, Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
+	level := model.APILevel
+	if f.apiLevel != 0 {
+		level = f.apiLevel
+	}
+	return model.StatusView{PauseView: f.pause, APILevel: level, Version: "blackup t", DeviceID: "AAAAAAA-B", DeviceName: "desktop",
 		Syncthing: model.SyncthingView{Running: true, PID: 42, Version: "v2.1.3"},
 		Pools:     pools}, f.rec("Status")
 }
@@ -101,8 +106,12 @@ func (f *fake) ListPools(ctx context.Context) ([]model.PoolSummary, error) {
 	s, _ := f.Status(ctx)
 	return s.Pools, f.rec("ListPools")
 }
-func (f *fake) CreatePool(_ context.Context, name, path string) (model.CreateResult, error) {
-	return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-CODE"}, f.rec("CreatePool:" + name + ":" + path)
+func (f *fake) CreatePool(_ context.Context, name, path string, software bool) (model.CreateResult, error) {
+	call := "CreatePool:" + name + ":" + path
+	if software {
+		call += ":software"
+	}
+	return model.CreateResult{Pool: model.PoolSummary{Name: name, Path: path}, Code: "BLK1-CODE"}, f.rec(call)
 }
 func (f *fake) JoinPool(_ context.Context, code, path, name string) (model.PoolSummary, error) {
 	return model.PoolSummary{Name: "projects", Path: path}, f.rec("JoinPool:" + code + ":" + path + ":" + name)
@@ -580,7 +589,7 @@ func TestIgnores(t *testing.T) {
 	run(t, f, "pool", "ignores", "p", "add", "coverage", "tmp")
 	run(t, f, "pool", "ignores", "p", "remove", "tmp")
 	run(t, f, "pool", "ignores", "p", "edit")
-	for _, want := range []string{"AddIgnores:coverage,tmp", "RemoveIgnores:tmp", "SetIgnores:(?d)node_modules,new"} {
+	for _, want := range []string{"AddIgnores:coverage,tmp", "RemoveIgnores:tmp", "SetIgnores:# comment,(?d)node_modules,new"} {
 		if !slices.Contains(f.calls, want) {
 			t.Errorf("missing %s in %v", want, f.calls)
 		}
@@ -590,6 +599,27 @@ func TestIgnores(t *testing.T) {
 	}
 	if code, _, _ := run(t, f, "pool", "ignores", "p", "add"); code != 2 {
 		t.Fatalf("add without pattern: code %d", code)
+	}
+}
+
+// A name may begin with "#". Only blackup's own two lines at the top are left
+// out of what comes back from the editor.
+func TestIgnoresEditKeepsHashNames(t *testing.T) {
+	f := &fake{ignores: []string{"#recycle", "tmp"}}
+	var out, errb bytes.Buffer
+	a := &App{Stdout: &out, Stderr: &errb, Connect: func() (api.Full, error) { return f, nil },
+		Editor: func(path string) error {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.Contains(string(b), "starting with # are skipped") {
+				t.Errorf("the text is not true: %s", b)
+			}
+			return os.WriteFile(path, append(b, "#snapshot\n"...), 0o600)
+		}}
+	if code := a.Run([]string{"pool", "ignores", "p", "edit"}); code != 0 || !slices.Contains(f.calls, "SetIgnores:#recycle,tmp,#snapshot") {
+		t.Fatalf("code %d %s, calls %v", code, errb.String(), f.calls)
 	}
 }
 

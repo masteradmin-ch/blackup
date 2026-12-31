@@ -299,3 +299,47 @@ func TestClientBlock(t *testing.T) {
 		t.Fatalf("session after the cancel: %v", err)
 	}
 }
+
+// Before runs ahead of every start: the first, after a crash and after Suspend.
+func TestSupervisorBeforeEveryStart(t *testing.T) {
+	dir := t.TempDir()
+	ready, seen := filepath.Join(dir, "ready"), filepath.Join(dir, "seen")
+	// says whether Before has run since the last start, and crashes once
+	bin := fakeBin(t, `[ -e `+ready+` ] && echo yes >> `+seen+` || echo no >> `+seen+`; rm -f `+ready+`
+[ "$(wc -l < `+seen+`)" = 1 ] && exit 3
+trap 'exit 0' TERM; while true; do sleep 0.02; done`)
+	starts := func() string { b, _ := os.ReadFile(seen); return string(b) }
+	s := &Supervisor{Bin: bin, Home: t.TempDir(), Log: quietLog(), MinBackoff: 10 * time.Millisecond,
+		Before: func() { os.WriteFile(ready, nil, 0o600) }}
+	runSupervisor(t, s)
+	eventually(t, "the start after the crash", func() bool { return starts() == "yes\nyes\n" })
+	if err := s.Suspend(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ready); err == nil {
+		t.Fatal("ran without a start")
+	}
+	s.Resume()
+	eventually(t, "the start after the resume", func() bool { return starts() == "yes\nyes\nyes\n" })
+}
+
+// A pause that comes while Before is still at work starts nothing.
+func TestSupervisorSuspendDuringBefore(t *testing.T) {
+	bin, starts := startsBin(t)
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	s := &Supervisor{Bin: bin, Home: t.TempDir(), Log: quietLog(), Before: func() { entered <- struct{}{}; <-release }}
+	runSupervisor(t, s)
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.Suspend(ctx) // wanted from here on; it cannot be done yet
+	close(release)
+	if err := s.Suspend(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if key := s.APIKey(); key != "" || starts() != 0 {
+		t.Fatalf("started %d times, key made: %v", starts(), key != "")
+	}
+	s.Resume()
+	eventually(t, "the start after the resume", func() bool { return starts() == 1 })
+}

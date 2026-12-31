@@ -81,10 +81,18 @@ type FolderStatus struct {
 	// NeedTotalItems also counts needed deletes and directories, which
 	// NeedFiles and NeedBytes miss.
 	NeedTotalItems int `json:"needTotalItems"`
+	// PullErrors counts what FolderErrors lists.
+	PullErrors int `json:"pullErrors"`
 	// What this device has, without what it ignores.
 	LocalFiles       int `json:"localFiles"`
 	LocalDirectories int `json:"localDirectories"`
 	LocalSymlinks    int `json:"localSymlinks"`
+}
+
+// FolderError is what Syncthing could not do with one path of a folder.
+type FolderError struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
 }
 
 // Completion is /rest/db/completion for one folder and device.
@@ -194,6 +202,7 @@ type Event struct {
 
 // FileInfo is what this device's Syncthing database records for one file.
 type FileInfo struct {
+	Name string `json:"name"`
 	// ModifiedBy is the short ID of the device that made this version.
 	ModifiedBy string    `json:"modifiedBy"`
 	Modified   time.Time `json:"modified"`
@@ -205,6 +214,10 @@ type FileInfo struct {
 	// device that ever changed it.
 	Version []string `json:"version"`
 }
+
+// None reports whether this device has no record of the file: Syncthing sends an
+// empty one if others have it.
+func (f FileInfo) None() bool { return f.Name == "" && len(f.Version) == 0 }
 
 // ChangedAt is when the device shortID last changed the file, in Unix
 // seconds by that device's clock: Syncthing sets a device's counter to the

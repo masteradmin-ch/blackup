@@ -15,7 +15,7 @@ Benachrichtigungen auf dem Desktop und den Start beim Anmelden.
 Auf jedem Gerät, nacheinander:
 
     scripts/install.sh                 # latest release, daemon + GUI
-    scripts/install.sh --version v0.8.0
+    scripts/install.sh --version v0.8.1
 
 | Option | Wirkung |
 |---|---|
@@ -135,7 +135,10 @@ und die Kommandozeile: [operation.de.md, Abschnitt 6](operation.de.md#6-pausiere
 
 ### Pool hinzufügen
 
-- **Neuen Pool anlegen:** Name und Ordner; danach wird der Einladungscode angezeigt.
+- **Neuen Pool anlegen:** Name und Ordner; danach wird der Einladungscode angezeigt. Setze
+  das Häkchen bei "Dieser Ordner enthält Softwareprojekte", wenn das stimmt: Dann werden
+  Ordner namens `build`, `dist` und `target` nicht synchronisiert (ab blackup 0.8.1 auf
+  diesem Gerät).
 - **Mit einem Code beitreten:** den Einladungscode einfügen; Zielordner und lokaler
   Name sind optional.
 
@@ -328,7 +331,8 @@ Der Tab "Einstellungen" hat:
   dann ersetzt dein Text sie.
 - **Frühere Versionen auf diesem Gerät:** wie viele Tage ersetzte und gelöschte
   Dateien von diesem Gerät zurückgeholt werden können. Mit 0 bleiben keine, ausser was
-  beim Zurücksetzen ersetzt wird.
+  beim Zurücksetzen ersetzt wird und, 7 Tage lang, [beiseitegelegte ignorierte
+  Dateien](guide/ignored-files.de.md#wo-die-dateien-sind-und-wie-lange).
 - **Neue Geräte:** den Pool öffnen oder schliessen. Ein geschlossener
   Pool weist neue Geräte auch mit gültigem Einladungscode ab.
 - **Gerät entfernen:** ein anderes Gerät entfernen (seine Dateien bleiben
@@ -375,6 +379,8 @@ Der Tab "Einstellungen" hat:
   "Zur Übersicht"; er fehlt, wenn das in diesem Fenster nicht geht, etwa bei einer vollen
   Platte. Du kannst eine Meldung oder alle quittieren: Sie bleibt, bis ihre Ursache weg ist, zählt
   und erinnert aber nicht mehr. Hinweise ("lange nicht gesehen") stehen für sich.
+  Beim Hinweis auf aufbewahrte ignorierte Dateien zeigt der Knopf "Ordner öffnen" sie im
+  Dateimanager. Liegen sie auf dem Hub, steht dort nur der Pfad.
 - **Früher:** was gelöst ist.
 - **Wohin Meldungen gehen:** E-Mail, Handy (ntfy) und Monitor (Uptime Kuma), je mit einem
   Schalter, der sofort wirkt, "Ändern" für die Einstellungen und einem Knopf
@@ -388,8 +394,8 @@ Der Tab "Einstellungen" hat:
 - **Dieses Gerät:** der Gerätename, der dieses Gerät in allen Pools umbenennt (solange der
   Steuerordner eines Pools noch nicht synchronisiert ist, lehnt blackup
   ab, und das Fenster zeigt dessen Text), und feste Adressen, eine pro Zeile, für ein
-  Gerät, das andere nicht von selbst finden (zum Beispiel ein Server mit fester IP). Das
-  Fenster zeigt pro Pool, ob die Adressen schon bekannt gemacht sind.
+  Gerät, das andere nicht von selbst finden (zum Beispiel ein Server mit fester IP). Gibt es
+  welche, zeigt das Fenster pro Pool, ob sie schon bekannt gemacht sind.
 - **Darstellung:** Sprache ("Systemsprache" oder eine der mitgelieferten Sprachen) und
   Farbschema (wie das System, hell oder dunkel). Beides wirkt sofort; die Sprache ändert
   auch das Tray-Menü.
@@ -442,8 +448,9 @@ das sie bei der Anmeldung nur mit dem Tray-Symbol startet (`--hidden`).
 ## Sprache
 
 Die GUI folgt der Systemsprache (Englisch und Deutsch sind enthalten) und
-fällt auf Englisch zurück. Meldungen, die vom Daemon kommen, bleiben
-englisch, wie in der CLI.
+fällt auf Englisch zurück. Auch die Titel der Meldungen sind in der Sprache
+des Fensters. Einzelheiten vom Daemon, etwa warum ein Backup fehlschlug, bleiben
+englisch, wie in der CLI, ebenso jede Meldung eines Daemons oder Hubs vor 0.8.1.
 
 ## Dateien
 

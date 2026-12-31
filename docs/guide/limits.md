@@ -34,7 +34,7 @@ You need this before you rely on blackup: here is what it does not do.
 - **Without a connection to the hub** only what this device kept itself can be brought back.
 - **A reset deletes nothing.** Files that did not exist then stay. So a folder is not an exact copy of that day.
 - **What you change or delete yourself is not kept on your own device,** only on the others, on the hub and in the backup.
-- **Ignored files have no versions.** If a folder is deleted, renamed or moved, ignored files inside it are [deleted on the other devices](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it), for good.
+- **Ignored files have no versions.** If a folder is deleted, renamed or moved, the other devices [move the ignored files inside it aside](ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it), normally for 7 days, and then delete them. What is in `node_modules` and similar folders is deleted at once. Devices with version 0.8.0 or older delete all of them at once.
 - **What a reset replaces** stays only on the device where you did it, normally for 7 days.
 - **A change that leaves size and time of a file the same** is not noticed as a new version.
 - **Very long paths** (over 4096 characters) are in the backup but not in the list.
