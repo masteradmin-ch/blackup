@@ -18,7 +18,7 @@ Misslingt ein Update, kommt die alte Version von selbst zurück. Läuft die neue
 
    ```bash
    curl -fsSLO https://raw.githubusercontent.com/masteradmin-ch/blackup/main/scripts/install.sh
-   bash install.sh --version v0.7.0
+   bash install.sh --version v0.8.0
    ```
 
 3. Prüfe sie mit `blackup version` und `blackup status`.
