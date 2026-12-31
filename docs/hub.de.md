@@ -30,7 +30,7 @@ steht in [`operation.de.md`](operation.de.md).
 eigenen Maschine in einem Checkout dieses Repositorys und erreichen den Hub
 per SSH. `setup.sh` baut blackup aus diesem Checkout (`make build`, Go muss
 also installiert sein); darum zuerst den Release-Tag auschecken, der laufen
-soll, z. B. `git checkout v0.8.0`. Die `blackup`-Befehle laufen dort, wo der
+soll, z. B. `git checkout v0.8.1`. Die `blackup`-Befehle laufen dort, wo der
 jeweilige Schritt es sagt: auf einem Client oder auf dem Hub selbst nach
 `ssh <hub>`.
 
@@ -270,6 +270,17 @@ Synchronisation):
 |---|---|---|
 | v0.7.0 | v0.8.0 | `pool versions` und `pool restore` wie bisher, auch vom Hub; `--beside` braucht bei einer Version vom Hub `--yes`, weil deren Grösse nicht bekannt ist, und `--dry-run` kann dafür keine Vorschau zeigen. `pool browse` zeigt nur den jetzigen Ordner mit den Versionen dieses Geräts, keine früheren Stände, und verlangt ein Update des Hubs |
 | v0.8.0 | v0.7.0 | `pool versions` und `pool restore` wie bisher; `pool browse` und `--beside` gibt es erst, wenn der Client aktualisiert ist |
+
+**v0.8.0 und v0.8.1 nebeneinander** (betrifft [ignorierte
+Dateien](guide/ignored-files.de.md#wenn-du-einen-ordner-mit-ignorierten-dateien-löschst)
+in einem Ordner, der auf einem anderen Gerät gelöscht, umbenannt oder verschoben
+wird; jedes Gerät schützt nur seine eigenen, und erst, wenn es selbst
+aktualisiert ist):
+
+| Hub | Client | Was geht |
+|---|---|---|
+| v0.8.0 | v0.8.1 | der Client behält seine ignorierten Dateien; der Hub löscht seine weiterhin endgültig |
+| v0.8.1 | v0.8.0 | der Hub behält seine ignorierten Dateien; der Client löscht seine weiterhin endgültig |
 
 **Syncthing-Upgrade:** bewusst eine Code-Änderung per PR:
 

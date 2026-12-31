@@ -763,6 +763,31 @@ func TestIgnoredFromOlderDevice(t *testing.T) {
 	}
 }
 
+// The pool is from v0.8.0, and House is deleted while B is being updated. B's new
+// program meets the deletion at its first start: by then the "(?d)" that v0.8.0
+// wrote in front of "build" must be gone.
+func TestIgnoredDeletedDuringUpdate(t *testing.T) {
+	prev := prevProgram(t)
+	c, dirA, dirB := mixedPool(t, prev, prev)
+	A, B := c.Node(0), c.Node(1)
+	waitIgnores(t, c, []string{dirA, dirB}, "(?d)build", true)
+	shareFiles(t, dirA, dirB, "House/plan.txt", "other.txt")
+	kept := ownFiles(t, dirB, "House/build/photo.jpg")
+
+	B.Stop()
+	remove(t, filepath.Join(dirA, "House"))
+	if err := syncthingAPI(t, A).Scan(apiCtx(t), pool.DataFolderID(A.Pool("proj").ID)); err != nil {
+		t.Fatal(err)
+	}
+	B.bin = ""
+	B.Start()
+	waitCleared(t, c, noFolder(dirB, "House"))
+	assertKept(t, dirA, dirB, kept, "other.txt")
+	if got := readStr(filepath.Join(dirB, ".stignore")); !strings.Contains(got, "\nbuild\n") {
+		t.Errorf(".stignore of B after the update: %q", got)
+	}
+}
+
 // The pool is from this version, B still runs v0.8.0. The new list alone saves
 // B's files; its update then clears the folder.
 func TestIgnoredOnOlderDevice(t *testing.T) {

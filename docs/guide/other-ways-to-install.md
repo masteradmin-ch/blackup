@@ -13,7 +13,7 @@ bash install.sh [--version vX.Y.Z] [--no-gui] [--no-service] [--from DIR] [--pre
 | Option | Effect |
 |---|---|
 | (none) | the latest version, with the window |
-| `--version v0.8.0` | exactly this version |
+| `--version v0.8.1` | exactly this version |
 | `--no-gui` | without the window |
 | `--no-service` | does not set up the start at login and does not restart blackup |
 | `--from DIR` | takes the files from the folder `DIR` instead of the internet |

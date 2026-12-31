@@ -15,7 +15,7 @@ Benachrichtigungen auf dem Desktop und den Start beim Anmelden.
 Auf jedem Gerät, nacheinander:
 
     scripts/install.sh                 # latest release, daemon + GUI
-    scripts/install.sh --version v0.8.0
+    scripts/install.sh --version v0.8.1
 
 | Option | Wirkung |
 |---|---|

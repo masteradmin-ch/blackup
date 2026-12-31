@@ -13,7 +13,7 @@ is set there: language, theme, device icons, desktop notifications and starting 
 On each device, one after another:
 
     scripts/install.sh                 # latest release, daemon + GUI
-    scripts/install.sh --version v0.8.0
+    scripts/install.sh --version v0.8.1
 
 | Option | Effect |
 |---|---|

@@ -31,7 +31,7 @@ All commands run on your computer.
    ```bash
    git clone https://github.com/masteradmin-ch/blackup
    cd blackup
-   git checkout v0.8.0
+   git checkout v0.8.1
    ```
 
 2. Create an account for blackup on the hub. It is called `blackup`, has no password and no special rights:

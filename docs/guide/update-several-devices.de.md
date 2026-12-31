@@ -19,7 +19,7 @@ Den Hub aktualisierst du nicht im Fenster und nicht mit `blackup update`, sonder
 
 ```bash
 git fetch --tags
-git checkout v0.8.0
+git checkout v0.8.1
 scripts/hub/setup.sh blackup@hub.example.org --name home-server
 git checkout main
 ```

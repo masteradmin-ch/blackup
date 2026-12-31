@@ -87,7 +87,7 @@ It looks like this:
 
 ```
 Device:    laptop (2BGCBH4-…)
-Version:   blackup v0.8.0
+Version:   blackup v0.8.1
 Syncthing: v2.2.0 running (pid 2750), 0 restart(s)
 
 No pools yet. Create one with: blackup pool create <name> --path <dir>

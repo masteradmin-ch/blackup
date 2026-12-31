@@ -31,7 +31,7 @@ Alle Befehle laufen auf deinem Computer.
    ```bash
    git clone https://github.com/masteradmin-ch/blackup
    cd blackup
-   git checkout v0.8.0
+   git checkout v0.8.1
    ```
 
 2. Leg auf dem Hub ein Konto für blackup an. Es heisst `blackup`, hat kein Passwort und keine besonderen Rechte:

@@ -26,7 +26,7 @@ Update the hub first, then your other devices. The hub does not update itself, a
 
 ```bash
 git fetch --tags
-git checkout v0.8.0            # the version you want
+git checkout v0.8.1            # the version you want
 scripts/hub/setup.sh blackup@hub.example.org --name home-server
 ```
 

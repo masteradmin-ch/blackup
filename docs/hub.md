@@ -27,7 +27,7 @@ including the hub, is in [`operation.md`](operation.md).
 machine in a checkout of this repository and reach the hub over SSH.
 `setup.sh` builds blackup from that checkout (`make build`, so Go must be
 installed), so check out the release tag you want to run first, e.g.
-`git checkout v0.8.0`. The `blackup` commands run where each step says: on a
+`git checkout v0.8.1`. The `blackup` commands run where each step says: on a
 client, or on the hub itself after `ssh <hub>`.
 
 ## 1. What the hub is
@@ -257,6 +257,16 @@ affected):
 |---|---|---|
 | v0.7.0 | v0.8.0 | `pool versions` and `pool restore` as before, also from the hub; `--beside` with a version from the hub needs `--yes`, because its size is not known, and `--dry-run` cannot preview it. `pool browse` shows the folder as it is now with this device's versions only, no past states, and says to update the hub |
 | v0.8.0 | v0.7.0 | `pool versions` and `pool restore` as before; `pool browse` and `--beside` come with updating the client |
+
+**v0.8.0 and v0.8.1 side by side** ([ignored
+files](guide/ignored-files.md#when-you-delete-a-folder-with-ignored-files-in-it)
+in a folder that is deleted, renamed or moved on another device; each device
+protects only its own, and only once it is updated itself):
+
+| Hub | Client | What works |
+|---|---|---|
+| v0.8.0 | v0.8.1 | the client keeps its ignored files; the hub still deletes its own for good |
+| v0.8.1 | v0.8.0 | the hub keeps its ignored files; the client still deletes its own for good |
 
 **Syncthing upgrade:** deliberately a code change via PR:
 
