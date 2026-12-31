@@ -44,6 +44,7 @@ export function buildConfigs(nodes: E2ENode[]): Record<string, unknown>[] {
     join_reject_after_s: 20,
     fs_watcher_delay_s: 1,
     reconnect_interval_s: 2,
+    notify_tick_s: 1,
     ...(i === 0 ? { ssh_path: sshPath(n) } : { borg_path: borgPath(n), backup_tick_s: 1 }),
   }));
 }

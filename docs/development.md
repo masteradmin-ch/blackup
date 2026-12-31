@@ -133,7 +133,7 @@ and throttle, without root privileges.
 
 **GUI WebDriver tests** (`gui/e2e/specs/stage1.e2e.ts`, `stage2.e2e.ts`,
 `stage3-conflicts.e2e.ts`, `stage4-pause.e2e.ts`, `stage5-explorer.e2e.ts`,
-`stage6-explorer-window.e2e.ts`, `stage7-layout.e2e.ts`)
+`stage6-explorer-window.e2e.ts`, `stage7-layout.e2e.ts`, `stage8-messages.e2e.ts`)
 start two test daemons on free loopback ports (never 22000) under one temp
 root, which is removed at the end, and drive the debug app through
 `tauri-driver`: overview, creating and joining a pool with push updates,
@@ -142,8 +142,9 @@ changing when something is reported, a hub that cannot be reached, links of olde
 that now lead to a section of the settings, switching the language and the theme, keeping the one in use for three files at once,
 using the other version of one after looking at the differences, pausing and resuming, finding and bringing back earlier
 versions with a hub, and the same tab by keyboard, with long lists, without the hub and
-with an older daemon, and that the tabs of a pool stay in their place when it opens and texts break
-between words.
+with an older daemon, that the tabs of a pool stay in their place when it opens and texts break
+between words, the message about ignored files that were kept, and a new pool with and
+without the checkbox for software projects.
 
 ## Desktop end-to-end suite
 
@@ -218,6 +219,7 @@ marked "Fedora" run only in the Fedora run; all others run in both.
 | `test_stage1.py::test_07` | switch to German, tray and "blackup is not running" in German, back to the system language |
 | `test_stage1.py::test_08` | the clipboard is cleared 60 s after copying the code |
 | `test_stage1.py::test_09` | a conflict copy from concurrent edits (daemon on `peer` stopped meanwhile) turns the tray to "One thing needs you"; "Keep the one in use for all" and confirming in the window turn it back to "Everything is fine" within 15 s, and the copy is gone on `peer` too |
+| `test_stage1.py::test_10` | ignored files that were kept: "Open folder" starts `xdg-open` (a stand-in) with exactly their folder and without the variables of the AppImage; if it fails, the window says so |
 | `test_hub_network.py::test_00` | fixture: pool on `gui`, `peer` and `hub`, hub backup with one archive, a local version on `gui` |
 | `test_hub_network.py::test_01` | set up the hub on the page "Hub & backup", copy the `authorized_keys` line; hub versions become visible |
 | `test_hub_network.py::test_02` | versions from this device, the hub and the backup; restore into a folder chosen in the GTK file dialog |
